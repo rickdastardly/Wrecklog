@@ -19,17 +19,17 @@ function glowTex(){if(gTex)return gTex;const c=document.createElement('canvas');
 
 function init(el){host=el;
  try{R=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){return false}
- R.setPixelRatio(Math.min(window.devicePixelRatio||1,2));R.outputColorSpace=THREE.SRGBColorSpace;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=1.1;
+ R.setPixelRatio(Math.min((window.devicePixelRatio||1)*1.25,2));R.outputColorSpace=THREE.SRGBColorSpace;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=1.18;
  R.domElement.className='gl';el.prepend(R.domElement);
  scene=new THREE.Scene();
- const pm=new THREE.PMREMGenerator(R);scene.environment=pm.fromScene(new RoomEnvironment(),.04).texture;scene.environmentIntensity=.55;
+ const pm=new THREE.PMREMGenerator(R);scene.environment=pm.fromScene(new RoomEnvironment(),.04).texture;scene.environmentIntensity=.7;
  cam=new THREE.PerspectiveCamera(32,1,.02,800);
  ctl=new OrbitControls(cam,R.domElement);ctl.enableDamping=true;ctl.dampingFactor=.07;ctl.rotateSpeed=.7;ctl.zoomSpeed=.9;ctl.autoRotate=auto;ctl.autoRotateSpeed=.5;ctl.minDistance=L*.12;ctl.maxDistance=L*4;
  ctl.addEventListener('start',()=>{anim=null});
  const key=new THREE.DirectionalLight(0xfff0dc,2.4);key.position.set(8,10,6);scene.add(key);
- const rim=new THREE.DirectionalLight(0x8cc8ff,1.6);rim.position.set(-9,3,-8);scene.add(rim);
+ const rim=new THREE.DirectionalLight(0x8cc8ff,2.1);rim.position.set(-9,3,-8);scene.add(rim);
  const und=new THREE.DirectionalLight(0x6a4a70,.6);und.position.set(0,-8,2);scene.add(und);
- scene.add(new THREE.AmbientLight(0x2a3846,.6));
+ scene.add(new THREE.AmbientLight(0x2a3846,.45));scene.add(new THREE.HemisphereLight(0x9cc4ff,0x2a1c14,.55));
  const n=1800,p=new Float32Array(n*3);let s=42;const r=()=>(s=s*16807%2147483647)/2147483647;
  for(let i=0;i<n;i++){const u=r()*2-1,a=r()*Math.PI*2,d=220+r()*140,q=Math.sqrt(1-u*u);p[i*3]=d*q*Math.cos(a);p[i*3+1]=d*u;p[i*3+2]=d*q*Math.sin(a)}
  const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(p,3));
@@ -45,7 +45,16 @@ function marker(){const g=new THREE.Group();
  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(),color:0x5fb4d6,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:.5}));sp.scale.setScalar(L*.06);g.add(sp);
  g.userData={ring,sp};return g}
 
-function place(root,n){
+/* sharper textures seen edge-on (anisotropic filtering), reflections a little stronger, lit windows and engines brighter */
+function polish(root,r){const an=Math.min(16,r.capabilities.getMaxAnisotropy?.()||1)
+ root.traverse(o=>{if(!o.isMesh)return
+  for(const m of Array.isArray(o.material)?o.material:[o.material]){if(!m)continue
+   for(const k of ['map','normalMap','roughnessMap','metalnessMap','emissiveMap','aoMap'])if(m[k]){m[k].anisotropy=an;m[k].needsUpdate=true}
+   if('envMapIntensity' in m)m.envMapIntensity=1.15
+   if(m.emissiveMap||(m.emissive&&m.emissive.getHex()))m.emissiveIntensity=(m.emissiveIntensity||1)*1.8
+   m.needsUpdate=true}})}
+function place(root,n){polish(root,R)
+
  root.scale.set(1,1,1);root.position.set(0,0,0);root.updateMatrixWorld(true);
  ship=new THREE.Group();const box=new THREE.Box3().setFromObject(root),sz=box.getSize(V(0,0,0)),c=box.getCenter(V(0,0,0));
  const k=L/Math.max(sz.x,sz.y,sz.z);root.scale.multiplyScalar(k);root.position.sub(c).multiplyScalar(k);ship.add(root);scene.add(ship);ship.updateMatrixWorld(true);
@@ -92,7 +101,7 @@ async function bake(id,px=1400){
  const fill=new THREE.DirectionalLight(0x8a7a9a,.45);fill.position.set(-4,-6,6);sc.add(fill)
  sc.add(new THREE.AmbientLight(0x303a46,.5))
  const gltf=await loader.loadAsync(`${document.body.dataset.assets||''}model.php?id=${id}`)
- const root=gltf.scene;root.updateMatrixWorld(true)
+ const root=gltf.scene;polish(root,r);root.updateMatrixWorld(true)
  const box=new THREE.Box3().setFromObject(root),sz=box.getSize(V(0,0,0)),c=box.getCenter(V(0,0,0)),k=L/Math.max(sz.x,sz.y,sz.z)
  root.scale.multiplyScalar(k);root.position.sub(c).multiplyScalar(k);sc.add(root);root.updateMatrixWorld(true)
  root.traverse(o=>{if(o.isMesh)o.frustumCulled=false})

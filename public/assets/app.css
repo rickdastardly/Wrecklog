@@ -955,3 +955,16 @@ html.rm body.bg-cut::after{transition:none}
 /* until a cut-out exists, CCP's render is multiplied into the scene: its pale backdrop all but disappears and the hull
    reads as a dark shape against the nebula, instead of a bright square */
 body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25) contrast(1.1) saturate(.6)}
+/* kill page: two independent columns, so the items list starts right under the fitting wheel however tall the facts are.
+   On narrow screens the columns dissolve and the panels go fitting, facts, items, the rest */
+.kcol{display:grid;gap:14px;align-content:start;min-width:0}
+.krest>.pn:first-child{margin-top:0}
+@media(max-width:900px){.kcol{display:contents}.kfit{order:1}.kfacts{order:2}.kitems{order:3}.krest{order:4}}
+/* the 3D view: the board's own space scene behind the hull (or Deep space), dimmed and vignetted into the ring */
+.gl{background:radial-gradient(circle,transparent 36%,color-mix(in srgb,var(--bg) 88%,transparent) 71%),linear-gradient(color-mix(in srgb,var(--bg) 22%,transparent),color-mix(in srgb,var(--bg) 22%,transparent)),radial-gradient(circle,color-mix(in srgb,var(--acd) 55%,transparent) 0,transparent 55%),var(--bgimg,url(bg/deep-space.jpg?r=3)) 72% 30%/cover no-repeat,var(--bg)}
+/* module icons on the wheel: bigger, brighter, lifted off a lighter slot, ringed in their slot's colour */
+.sk{background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--sc,#5fb4d6) 22%,#2c3a47),var(--deep) 72%)}
+.sk .mi{width:76%;height:76%;border-radius:3px;filter:brightness(1.14) contrast(1.08) saturate(1.1) drop-shadow(0 1px 2px rgba(0,0,0,.85))}
+.sk:not(.empty){box-shadow:inset 0 0 0 2px var(--bg),inset 0 0 0 3px color-mix(in srgb,var(--sc,#5fb4d6) 55%,transparent),0 0 10px color-mix(in srgb,var(--sc,#5fb4d6) 22%,transparent)}
+.sk:not(.empty):hover{box-shadow:inset 0 0 0 2px var(--bg),inset 0 0 0 3px var(--sc,#5fb4d6),0 0 14px color-mix(in srgb,var(--sc,#5fb4d6) 45%,transparent)}
+.sk.on{box-shadow:0 0 0 2px #5fb4d699,0 0 16px color-mix(in srgb,var(--ac) 67%,transparent)}

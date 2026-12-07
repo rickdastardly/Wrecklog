@@ -989,6 +989,12 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Kill page layout and the 3D wheel\n";
+ok(str_contains($js, '<div class="kcol kl">') && str_contains($js, '<div class="kcol kr">') && str_contains($css, '@media(max-width:900px){.kcol{display:contents}.kfit{order:1}.kfacts{order:2}.kitems{order:3}.krest{order:4}}'), 'the items list sits right under the fitting wheel (two independent columns), and phones keep fitting, facts, items order');
+ok(str_contains($css, '.sk .mi{width:76%;height:76%') && str_contains($js, '--sc:${SLOT_C[o.g] || \'#5fb4d6\'}'), 'module icons on the wheel are bigger and brighter, ringed in their slot colour');
+$vj = file_get_contents("$root/public/assets/viewer.js");
+ok(str_contains($vj, 'function polish(root,r)') && str_contains($vj, 'm[k].anisotropy=an') && str_contains($vj, 'HemisphereLight'), '3D hulls get anisotropic filtering, stronger reflections, brighter lights and a sky light');
+
 echo "Backgrounds\n";
 $missingBg = array_filter(array_keys(BG_SCENES), fn($k) => !is_file("$root/public/assets/bg/$k.jpg") || !is_file("$root/public/assets/bg/$k-t.jpg") || !isset(BG_TINT[$k]));
 ok(count(BG_SCENES) >= 8 && !$missingBg, count(BG_SCENES) . ' built-in scenes, each with its picture, thumbnail and light colour' . ($missingBg ? ': missing ' . implode(', ', $missingBg) : ''));
