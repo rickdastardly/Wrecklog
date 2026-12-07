@@ -102,6 +102,7 @@ function km_store(array $km, ?array $zkb, string $src): bool {
         stat_flush();
         db_commit();
     } catch (Throwable $e) { db_rollback(); throw $e; }
+    db_yield(10);
     return true;
 }
 

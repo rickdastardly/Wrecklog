@@ -1,0 +1,119 @@
+<?php
+/*
+ * Server statistics for Site admin.
+ *  - Every page and API request adds one line to data/stats/req-<UTC hour>.tsv: when, what, how long, the status, and
+ *    whether a save was skipped because the database was busy. Appending to a small file never waits on the database.
+ *  - The feed job takes a sample of the machine every 5 minutes (CPU, memory, disk, database size, killmails stored)
+ *    and keeps the last 24 hours in kv.
+ */
+const SRV_KEEP = 288;          // samples: 24 hours at one per 5 minutes
+const SRV_EVERY = 290;         // seconds between samples (a little under 5 minutes, so a run every minute catches it)
+
+function srv_dir(): string { return WL_ROOT . '/data/stats'; }
+
+/** One line per request, written as the request ends. $what: 'page' or 'api:<action>'. */
+function req_log(string $what): void {
+    $ms = (microtime(true) - (float)($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))) * 1000;
+    $what = substr(preg_replace('/[^\w:]/', '', $what), 0, 28);
+    $dir = srv_dir();
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    @file_put_contents("$dir/req-" . gmdate('YmdH') . '.tsv',
+        time() . "\t$what\t" . (int)round($ms) . "\t" . (int)(http_response_code() ?: 200) . "\t" . (int)($GLOBALS['WL_SOFT_SKIPS'] ?? 0) . "\n", FILE_APPEND | LOCK_EX);
+}
+
+/** The machine right now. Windows asks PowerShell (from the feed job, which runs as SYSTEM); Linux and Docker read /proc. */
+function srv_machine(): array {
+    $m = [];
+    if (PHP_OS_FAMILY === 'Windows') {
+        $ps = '$c=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average;'
+            . '$o=Get-CimInstance Win32_OperatingSystem;'
+            . 'Write-Output ("{0} {1} {2} {3} {4}" -f [int]$c,$o.TotalVisibleMemorySize,$o.FreePhysicalMemory,[int]((Get-Date)-$o.LastBootUpTime).TotalSeconds,$env:NUMBER_OF_PROCESSORS)';
+        $out = function_exists('shell_exec') ? @shell_exec('powershell -NoProfile -NonInteractive -EncodedCommand ' . base64_encode(mb_convert_encoding($ps, 'UTF-16LE', 'UTF-8')) . ' 2>NUL') : null;
+        if (preg_match('/(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/', (string)$out, $x))
+            $m = ['cpu' => (int)$x[1], 'memT' => (int)$x[2] * 1024, 'memU' => ((int)$x[2] - (int)$x[3]) * 1024, 'up' => (int)$x[4], 'cores' => (int)$x[5]];
+    } elseif (is_readable('/proc/stat')) {
+        $ticks = function () { $l = explode(' ', preg_replace('/\s+/', ' ', trim((string)strtok((string)@file_get_contents('/proc/stat'), "\n")))); array_shift($l); $l = array_map('intval', $l); return [array_sum($l), ($l[3] ?? 0) + ($l[4] ?? 0)]; };
+        [$t0, $i0] = $ticks(); usleep(500000); [$t1, $i1] = $ticks();
+        $m['cpu'] = $t1 > $t0 ? (int)round(100 * (1 - ($i1 - $i0) / ($t1 - $t0))) : null;
+        $mi = (string)@file_get_contents('/proc/meminfo');
+        if (preg_match('/MemTotal:\s+(\d+)/', $mi, $a) && preg_match('/MemAvailable:\s+(\d+)/', $mi, $b)) { $m['memT'] = (int)$a[1] * 1024; $m['memU'] = ((int)$a[1] - (int)$b[1]) * 1024; }
+        $m['up'] = (int)(float)@file_get_contents('/proc/uptime');
+        $m['cores'] = substr_count((string)@file_get_contents('/proc/cpuinfo'), "\nprocessor") + 1;
+        if (function_exists('sys_getloadavg')) $m['load'] = round(sys_getloadavg()[0], 2);
+    }
+    $d = realpath(WL_ROOT . '/data') ?: WL_ROOT . '/data';
+    $m['diskF'] = (int)@disk_free_space($d); $m['diskT'] = (int)@disk_total_space($d);
+    return $m;
+}
+
+/** Database size in bytes, and the size of SQLite's write-ahead log (it should stay small; a big one slows reads). */
+function srv_db_size(): array {
+    if (db_is_sqlite()) {
+        $f = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn'));
+        return ['db' => (int)@filesize($f), 'wal' => (int)@filesize("$f-wal")];
+    }
+    try { return ['db' => (int)db_val('SELECT SUM(data_length + index_length) FROM information_schema.tables WHERE table_schema = DATABASE()'), 'wal' => 0]; }
+    catch (Throwable $e) { return ['db' => 0, 'wal' => 0]; }
+}
+
+/** From the feed job: a sample every 5 minutes. */
+function srv_sample(): void {
+    $all = kv_get('srv_samples', []);
+    if ($all && (int)end($all)['t'] > time() - SRV_EVERY) return;
+    $s = ['t' => time()] + srv_machine() + srv_db_size() + ['kills' => (int)db_val('SELECT COUNT(*) FROM killmails')];
+    $all[] = $s;
+    kv_set('srv_samples', array_slice($all, -SRV_KEEP));
+}
+
+/** From the sync job: request logs older than two days go. A WAL that keeps growing is folded back into the database. */
+function srv_prune(): void {
+    foreach (glob(srv_dir() . '/req-*.tsv') ?: [] as $f) if (filemtime($f) < time() - 2 * 86400) @unlink($f);
+    if (db_is_sqlite() && srv_db_size()['wal'] > 256 * 1048576) { try { db()->exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch (Throwable $e) {} }
+}
+
+/** Everything the Server panel in Site admin shows. */
+function admin_server(): array {
+    $p95 = function (array $v) { if (!$v) return null; sort($v); return $v[max(0, (int)ceil(0.95 * count($v)) - 1)]; };
+    $hours = []; $act = []; $now = time(); $slow = [];
+    for ($i = 23; $i >= 0; $i--) {
+        $ht = $now - $i * 3600; $key = gmdate('YmdH', $ht);
+        $h = ['t' => intdiv($ht, 3600) * 3600, 'n' => 0, 'ms' => [], 'err' => 0, 'busy' => 0, 'pages' => 0];
+        $f = srv_dir() . "/req-$key.tsv";
+        if (is_file($f) && ($fh = @fopen($f, 'r'))) {
+            while (($line = fgets($fh)) !== false) {
+                $c = explode("\t", rtrim($line, "\n"));
+                if (count($c) < 5) continue;
+                [$t, $what, $ms, $st, $sk] = [(int)$c[0], $c[1], (int)$c[2], (int)$c[3], (int)$c[4]];
+                $h['n']++; if (count($h['ms']) < 50000) $h['ms'][] = $ms;
+                if ($st >= 500) $h['err']++;
+                if ($sk) $h['busy']++;
+                if ($what === 'page') $h['pages']++;
+                if ($t > $now - 3600) {
+                    $a = &$act[$what]; $a ??= ['n' => 0, 'ms' => [], 'max' => 0]; $a['n']++; $a['ms'][] = $ms; $a['max'] = max($a['max'], $ms); unset($a);
+                    if ($ms >= 1000) $slow[] = ['t' => $t, 'what' => $what, 'ms' => $ms, 'st' => $st];
+                }
+            }
+            fclose($fh);
+        }
+        $h['avg'] = $h['ms'] ? (int)round(array_sum($h['ms']) / count($h['ms'])) : null;
+        $h['p95'] = $p95($h['ms']); unset($h['ms']);
+        $hours[] = $h;
+    }
+    $acts = [];
+    foreach ($act as $w => $a) $acts[] = ['what' => $w, 'n' => $a['n'], 'avg' => (int)round(array_sum($a['ms']) / $a['n']), 'p95' => $p95($a['ms']), 'max' => $a['max']];
+    usort($acts, fn($x, $y) => $y['p95'] <=> $x['p95']);
+    usort($slow, fn($x, $y) => $y['t'] <=> $x['t']);
+    $samples = kv_get('srv_samples', []);
+    $op = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
+    $hs = hist_state();
+    return [
+        'samples' => $samples, 'hours' => $hours, 'actions' => array_slice($acts, 0, 12), 'slow' => array_slice($slow, 0, 15),
+        'now' => end($samples) ?: null, 'db' => srv_db_size() + ['driver' => db()->getAttribute(PDO::ATTR_DRIVER_NAME), 'queue' => (int)db_val('SELECT COUNT(*) FROM queue'),
+            'pulls' => (int)db_val('SELECT COUNT(*) FROM pulls WHERE done = 0')],
+        'php' => ['version' => PHP_VERSION, 'os' => PHP_OS_FAMILY . ' ' . php_uname('r'), 'sapi' => PHP_SAPI, 'memory' => ini_get('memory_limit'),
+            'opcache' => $op ? ['on' => !empty($op['opcache_enabled']), 'hit' => round((float)($op['opcache_statistics']['opcache_hit_rate'] ?? 0), 1),
+                'mem' => (int)($op['memory_usage']['used_memory'] ?? 0), 'scripts' => (int)($op['opcache_statistics']['num_cached_scripts'] ?? 0)] : null],
+        'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0)],
+        'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'day' => $hs['day'] ?? null, 'oldest' => $hs['oldest'] ?? null, 'kills' => (int)($hs['kills'] ?? 0)],
+    ];
+}

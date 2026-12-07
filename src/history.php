@@ -55,9 +55,11 @@ function hist_insert(array $kms): int {
     $have = [];
     foreach (array_chunk($ids, 500) as $chunk) foreach (db_all('SELECT id FROM killmails WHERE id IN (' . implode(',', $chunk) . ')') as $r) $have[(int)$r['id']] = 1;
     $pdo = db(); $n = 0;
-    db_begin();
+    db_begin(); $t0 = microtime(true);
     try {
         foreach ($kms as $km) {
+            // keep each transaction short (a quarter of a second), then let pages save what they need
+            if (microtime(true) - $t0 > 0.25) { stat_flush(); db_commit(); db_yield(); db_begin(); $t0 = microtime(true); }
             $id = (int)$km['killmail_id'];
             if (isset($have[$id]) || empty($km['victim']) || empty($km['killmail_time'])) continue;
             $att = $km['attackers'] ?? [];
@@ -71,6 +73,7 @@ function hist_insert(array $kms): int {
         stat_flush();
         db_commit();
     } catch (Throwable $e) { db_rollback(); throw $e; }
+    db_yield();
     return $n;
 }
 
