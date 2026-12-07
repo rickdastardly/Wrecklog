@@ -16,8 +16,8 @@ echo json_encode([
     'display' => 'standalone',
     'background_color' => '#05070a',
     'theme_color' => '#05070a',
-    'icons' => ($mi = (!$hs || isset($hs['missing'])) ? main_icon() : null)
-        ? [['src' => main_icon_url(), 'sizes' => "{$mi['w']}x{$mi['h']}", 'type' => $mi['mime'] ?? 'image/png']]   // the icon uploaded in Site admin
+    'icons' => ($mi = (!$hs || isset($hs['missing'])) ? main_icon_info() : null)
+        ? [['src' => $mi['url'], 'sizes' => "{$mi['w']}x{$mi['h']}", 'type' => $mi['mime']]]   // uploaded in Site admin, or the repository's default
         : [
             ['src' => 'assets/icons/icon-192.png', 'sizes' => '192x192', 'type' => 'image/png'],
             ['src' => 'assets/icons/icon-512.png', 'sizes' => '512x512', 'type' => 'image/png'],

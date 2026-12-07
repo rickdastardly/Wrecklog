@@ -172,12 +172,26 @@ function main_icon(): ?array {
     $i = kv_get('main_icon');
     return is_array($i) && !empty($i['file']) && is_file(WL_ROOT . '/data/logos/' . basename($i['file'])) ? $i : null;
 }
-/** Small icons are scaled up pixel by pixel rather than smoothed, so they stay sharp. */
-function main_icon_small(): bool { $i = main_icon(); return $i && max($i['w'], $i['h']) < 64; }
-function main_icon_url(): ?string {
-    $i = main_icon();
-    return $i ? rtrim((string)cfg('site_url', ''), '/') . '/logo.php?main=1&v=' . substr(md5($i['file']), 0, 8) : null;
+/**
+ * A default icon that comes with the code: public/assets/icons/site-icon.png (or .webp), if whoever keeps the
+ * repository has added one. It's used whenever nothing has been uploaded in Site admin.
+ */
+function icon_repo_default(): ?array {
+    foreach (['png' => 'image/png', 'webp' => 'image/webp'] as $ext => $mime) {
+        $f = WL_ROOT . "/public/assets/icons/site-icon.$ext";
+        if (!is_file($f) || !($info = @getimagesize($f))) continue;
+        return ['url' => rtrim((string)cfg('site_url', ''), '/') . "/assets/icons/site-icon.$ext?v=" . substr(md5_file($f), 0, 8), 'w' => (int)$info[0], 'h' => (int)$info[1], 'mime' => $mime, 'from' => 'repo'];
+    }
+    return null;
 }
+/** The icon in use: the one uploaded in Site admin, else the repository's default, else null for Wrecklog's own. */
+function main_icon_info(): ?array {
+    if ($i = main_icon()) return ['url' => rtrim((string)cfg('site_url', ''), '/') . '/logo.php?main=1&v=' . substr(md5($i['file']), 0, 8), 'w' => $i['w'], 'h' => $i['h'], 'mime' => $i['mime'] ?? 'image/png', 'from' => 'upload'];
+    return icon_repo_default();
+}
+/** Small icons are scaled up pixel by pixel rather than smoothed, so they stay sharp. */
+function main_icon_small(): bool { $i = main_icon_info(); return $i && max($i['w'], $i['h']) < 64; }
+function main_icon_url(): ?string { return main_icon_info()['url'] ?? null; }
 /** Upload a new icon (a data: URL), or null to go back to Wrecklog's own. */
 function main_icon_set(?string $data): ?string {
     $dir = WL_ROOT . '/data/logos';
