@@ -1,0 +1,33 @@
+<?php
+/* Configuration for the Docker setup: every value comes from the .env file next to docker-compose.yml. */
+$e = fn(string $k, $d = null) => ($v = getenv($k)) !== false && $v !== '' ? $v : $d;
+return [
+    'site_url' => rtrim((string)$e('SITE_URL', 'http://localhost:8080'), '/'),
+    'site_name' => $e('SITE_NAME', 'Wrecklog'),
+    'eve_client_id' => $e('EVE_CLIENT_ID', ''),
+    'eve_client_secret' => $e('EVE_CLIENT_SECRET', ''),
+    'contact' => $e('CONTACT', 'admin@example.com'),
+    'db_dsn' => $e('DB_DSN', 'sqlite:' . __DIR__ . '/../data/wrecklog.sqlite'),
+    'db_user' => $e('DB_USER'),
+    'db_pass' => $e('DB_PASS'),
+    'app_key' => $e('APP_KEY', ''),
+    'esi_compat_date' => '2026-05-19',
+    'redisq_url' => 'https://redisq.zkillboard.com/listen.php',
+    'redisq_queue' => $e('REDISQ_QUEUE', 'wrecklog-' . substr(md5((string)$e('SITE_URL', 'x')), 0, 8)),
+    'store_all' => $e('STORE_ALL', 'true') === 'true',
+    'keep_days' => (int)$e('KEEP_DAYS', 0),
+    'history_import' => $e('HISTORY_IMPORT', 'true') === 'true',
+    'history_from' => $e('HISTORY_FROM', '2007-12-05'),
+    'lookup_pages' => (int)$e('LOOKUP_PAGES', 3),
+    'backfill_pages' => (int)$e('BACKFILL_PAGES', 3),
+    'wars' => $e('WARS', 'true') === 'true',
+    'owner_id' => (int)$e('OWNER_ID', 0),
+    'hosted_domain' => $e('HOSTED_DOMAIN', ''),
+    'hosted_auto_approve' => $e('HOSTED_AUTO_APPROVE', 'true') === 'true',
+    'cf_api_token' => $e('CF_API_TOKEN', ''),
+    'public_repo' => $e('PUBLIC_REPO', ''),
+    'update_repo' => $e('UPDATE_REPO', ''),
+    'update_branch' => $e('UPDATE_BRANCH', 'main'),
+    'update_token' => $e('UPDATE_TOKEN', ''),
+    'model_source' => 'https://raw.githubusercontent.com/EstamelGG/EVE_Model_Gallery/main/docs/',
+];

@@ -1,0 +1,172 @@
+<?php
+/* How a site looks: a theme (10 built in, or your own colours) and an optional background.
+   The main site's look is set in Site admin; each hosted board's in its own admin panel.
+   Everything is checked here: colours must keep text readable, and only known scenes, ships or checked uploads
+   can be backgrounds. */
+
+const BG_SCENES = ['deep-space' => 'Deep space', 'amarr-dawn' => 'Amarr dawn', 'crimson-rift' => 'Crimson rift',
+    'jove-veil' => 'Jove veil', 'emerald-drift' => 'Emerald drift', 'grey-void' => 'Grey void'];
+/** Ships for backdrops, drawn from CCP's image server over a scene. */
+const BG_SHIPS = [11567 => 'Avatar', 671 => 'Erebus', 3764 => 'Leviathan', 23773 => 'Ragnarok', 17738 => 'Machariel', 17736 => 'Nightmare'];
+const BG_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+const BG_MAX = 6291456;   // 6 MB
+/** The colours text is drawn in on every theme; a custom theme has to keep these readable. */
+const LOOK_TEXT = '#c8d0d7', LOOK_DIM = '#7e8a95';
+
+/** A look with every default filled in. */
+function look_norm($raw): array {
+    $r = is_array($raw) ? $raw : [];
+    $hex = fn($v, $d) => preg_match('/^#[0-9a-f]{6}$/', strtolower((string)$v)) ? strtolower((string)$v) : $d;
+    $c = $r['custom'] ?? [];
+    $b = $r['bg'] ?? [];
+    $kind = in_array($b['kind'] ?? '', ['scene', 'ship', 'upload'], true) ? $b['kind'] : 'none';
+    $bg = ['kind' => $kind, 'id' => (string)($b['id'] ?? ''), 'scene' => isset(BG_SCENES[$b['scene'] ?? '']) ? $b['scene'] : 'deep-space',
+        'file' => preg_match('/^[\w-]+\.(jpg|png|webp)$/', (string)($b['file'] ?? '')) ? $b['file'] : '', 'dim' => max(30, min(92, (int)($b['dim'] ?? 55)))];
+    if ($kind === 'scene' && !isset(BG_SCENES[$bg['id']])) $bg['kind'] = 'none';
+    if ($kind === 'ship' && !isset(BG_SHIPS[(int)$bg['id']])) $bg['kind'] = 'none';
+    if ($kind === 'upload' && $bg['file'] === '') $bg['kind'] = 'none';
+    $theme = ($r['theme'] ?? '') === 'custom' || isset(THEMES[$r['theme'] ?? '']) ? $r['theme'] : 'wrecklog';
+    return [
+        'theme' => $theme,
+        'accent' => $hex($r['accent'] ?? '', ''),
+        'custom' => ['bg' => $hex($c['bg'] ?? '', '#07090c'), 'pa' => $hex($c['pa'] ?? '', '#10161c'), 'ln' => $hex($c['ln'] ?? '', '#26303a'), 'ac' => $hex($c['ac'] ?? '', '#5fb4d6')],
+        'bg' => $bg,
+    ];
+}
+
+function lum(string $hex): float {
+    $c = array_map(fn($i) => hexdec(substr($hex, $i, 2)) / 255, [1, 3, 5]);
+    $c = array_map(fn($v) => $v <= 0.03928 ? $v / 12.92 : (($v + 0.055) / 1.055) ** 2.4, $c);
+    return 0.2126 * $c[0] + 0.7152 * $c[1] + 0.0722 * $c[2];
+}
+function contrast(string $a, string $b): float { [$x, $y] = [lum($a), lum($b)]; return (max($x, $y) + 0.05) / (min($x, $y) + 0.05); }
+
+/** Would text stay readable on these colours? Returns a message, or null when it's fine. Uses the WCAG contrast ratios. */
+function look_custom_problem(array $c): ?string {
+    if (contrast(LOOK_TEXT, $c['pa']) < 7) return 'The panel colour is too light: text on it would be hard to read. Pick a darker one.';
+    if (contrast(LOOK_DIM, $c['pa']) < 3.6) return 'The panel colour is too light for the smaller grey text. Pick a darker one.';
+    if (contrast(LOOK_TEXT, $c['bg']) < 8) return 'The background colour is too light. Pick a darker one.';
+    if (contrast($c['ac'], $c['pa']) < 3) return 'The accent colour is too close to the panel colour to stand out. Pick a brighter accent.';
+    return null;
+}
+
+/**
+ * Apply changes from an admin to a look. Returns [new look, list of what changed]. Throws on anything not allowed.
+ * $in may hold: theme, accent, custom {bg, pa, ln, ac}, bg {kind, id, scene, dim}. Uploads go through look_bg_upload.
+ */
+function look_apply(array $cur, array $in): array {
+    $new = $cur; $ch = [];
+    $hex = function ($v, $what) { $v = strtolower(trim((string)$v)); if (!preg_match('/^#[0-9a-f]{6}$/', $v)) throw new RuntimeException("The $what colour must look like #5fb4d6."); return $v; };
+    if (array_key_exists('theme', $in)) {
+        $t = (string)$in['theme'];
+        if ($t !== 'custom' && !isset(THEMES[$t])) throw new RuntimeException('Unknown theme.');
+        if ($t !== $cur['theme']) { $new['theme'] = $t; $ch[] = 'theme to ' . ($t === 'custom' ? 'their own colours' : THEMES[$t]); }
+    }
+    if (array_key_exists('accent', $in)) {
+        $a = trim((string)$in['accent']) === '' ? '' : $hex($in['accent'], 'accent');
+        if ($a !== $cur['accent']) { $new['accent'] = $a; $ch[] = $a === '' ? "theme's own accent colour" : "accent colour $a"; }
+    }
+    if (isset($in['custom']) && is_array($in['custom'])) {
+        $c = $cur['custom'];
+        foreach (['bg' => 'background', 'pa' => 'panel', 'ln' => 'border', 'ac' => 'accent'] as $k => $what) if (isset($in['custom'][$k])) $c[$k] = $hex($in['custom'][$k], $what);
+        if ($p = look_custom_problem($c)) throw new RuntimeException($p);
+        if ($c !== $cur['custom']) { $new['custom'] = $c; $ch[] = 'their own theme colours'; }
+    }
+    if (isset($in['bg']) && is_array($in['bg'])) {
+        $b = $in['bg']; $nb = $cur['bg'];
+        $kind = (string)($b['kind'] ?? $nb['kind']);
+        if (!in_array($kind, ['none', 'scene', 'ship', 'upload'], true)) throw new RuntimeException('Unknown background.');
+        if ($kind === 'scene') { if (!isset(BG_SCENES[$b['id'] ?? ''])) throw new RuntimeException('Unknown scene.'); $nb['id'] = $b['id']; }
+        if ($kind === 'ship') {
+            if (!isset(BG_SHIPS[(int)($b['id'] ?? 0)])) throw new RuntimeException('Pick one of the listed ships.');
+            $nb['id'] = (string)(int)$b['id'];
+            if (isset($b['scene'])) { if (!isset(BG_SCENES[$b['scene']])) throw new RuntimeException('Unknown scene.'); $nb['scene'] = $b['scene']; }
+        }
+        if ($kind === 'upload' && $nb['file'] === '') throw new RuntimeException('Upload a picture first.');
+        $nb['kind'] = $kind;
+        if (isset($b['dim'])) $nb['dim'] = max(30, min(92, (int)$b['dim']));
+        if ($nb !== $cur['bg']) {
+            $new['bg'] = $nb;
+            $ch[] = match ($kind) { 'none' => 'removed the background', 'scene' => 'background to ' . BG_SCENES[$nb['id']], 'ship' => 'background to the ' . BG_SHIPS[(int)$nb['id']], default => 'background to their own picture' }
+                . ($nb['dim'] !== $cur['bg']['dim'] && $kind !== 'none' ? " ({$nb['dim']}% darkened)" : '');
+        }
+    }
+    return [$new, $ch];
+}
+
+/** Save an uploaded background (JPEG, PNG or WebP, 1280×720 to 6000 px, up to 6 MB). Returns the stored file name. */
+function look_bg_upload(string $prefix, string $data): string {
+    if (!preg_match('~^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$~', $data, $m)) throw new RuntimeException('Upload a JPEG, PNG or WebP picture.');
+    $bin = base64_decode($m[2], true);
+    if ($bin === false || strlen($bin) < 1024) throw new RuntimeException("That picture couldn't be read.");
+    if (strlen($bin) > BG_MAX) throw new RuntimeException('Backgrounds must be 6 MB or smaller. Save it as a JPEG to make it smaller.');
+    $info = @getimagesizefromstring($bin);
+    if (!$info || !isset(BG_TYPES[$info['mime']])) throw new RuntimeException("That file isn't a JPEG, PNG or WebP picture.");
+    if ($info[0] < 1280 || $info[1] < 720) throw new RuntimeException("Backgrounds need to be at least 1280 × 720 pixels, so they don't look blurry. That one is {$info[0]} × {$info[1]}.");
+    if ($info[0] > 6000 || $info[1] > 6000) throw new RuntimeException('Backgrounds can be at most 6000 pixels on each side.');
+    $dir = WL_ROOT . '/data/backgrounds';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $file = $prefix . '-' . bin2hex(random_bytes(6)) . '.' . BG_TYPES[$info['mime']];
+    file_put_contents("$dir/$file.tmp", $bin);
+    rename("$dir/$file.tmp", "$dir/$file");
+    return $file;
+}
+function look_bg_remove(string $file): void { if ($file !== '') @unlink(WL_ROOT . '/data/backgrounds/' . basename($file)); }
+
+/** Where a look's pictures come from. Everything is served from the main address, so every board shares one cached copy. */
+function look_bg_urls(array $look): array {
+    $base = rtrim((string)cfg('site_url', ''), '/') . '/';
+    $b = $look['bg'];
+    return match ($b['kind']) {
+        'scene' => ['scene' => $base . 'assets/bg/' . $b['id'] . '.jpg'],
+        'ship' => ['scene' => $base . 'assets/bg/' . $b['scene'] . '.jpg', 'ship' => 'https://images.evetech.net/types/' . (int)$b['id'] . '/render?size=1024'],
+        'upload' => ['scene' => $base . 'bg.php?f=' . rawurlencode($b['file'])],
+        default => [],
+    };
+}
+
+/** What the page shell puts on <body>: data-theme, an inline style of checked colours and picture addresses, and a class. */
+function look_body(array $look): array {
+    $st = [];
+    if ($look['theme'] === 'custom') {
+        $c = $look['custom'];
+        $st[] = "--bg:{$c['bg']};--pa:{$c['pa']};--ln:{$c['ln']};--ac:{$c['ac']};--pb:color-mix(in srgb,{$c['pa']} 90%,#fff);--ln2:color-mix(in srgb,{$c['ln']} 72%,#fff);"
+            . "--in:color-mix(in srgb,{$c['bg']} 55%,{$c['pa']});--hv:color-mix(in srgb,{$c['pa']} 84%,{$c['ac']});--ac2:color-mix(in srgb,{$c['ac']} 55%,#fff);"
+            . "--g1:color-mix(in srgb,{$c['ac']} 22%,{$c['bg']});--g2:color-mix(in srgb,{$c['pa']} 60%,{$c['bg']})";
+    } elseif ($look['accent'] !== '') {
+        $st[] = "--ac:{$look['accent']};--ac2:color-mix(in srgb,{$look['accent']} 55%,#fff)";
+    }
+    $u = look_bg_urls($look);
+    $cls = '';
+    if ($u) {
+        $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' : '');
+        $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "')" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
+    }
+    return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls];
+}
+
+/* ---------- the main site's look, set in Site admin ---------- */
+function main_look(): array {
+    $l = kv_get('main_look');
+    if (!$l) { $l = ['theme' => (string)kv_get('main_theme', 'wrecklog')]; }   // from before 1.16
+    return look_norm($l);
+}
+function main_theme(): string { return main_look()['theme']; }
+function main_look_save(array $in): array {
+    $cur = main_look();
+    [$new, $ch] = look_apply($cur, $in);
+    if ($ch) kv_set('main_look', $new);
+    return ['changed' => $ch, 'look' => $new];
+}
+function main_bg_upload(string $data): array {
+    $cur = main_look();
+    $file = look_bg_upload('main', $data);
+    if ($cur['bg']['kind'] === 'upload' || $cur['bg']['file'] !== '') look_bg_remove($cur['bg']['file']);
+    $cur['bg'] = ['kind' => 'upload', 'id' => '', 'scene' => $cur['bg']['scene'], 'file' => $file, 'dim' => $cur['bg']['dim']];
+    kv_set('main_look', $cur);
+    return $cur;
+}
+/** The choices an editor offers. */
+function look_options(): array {
+    return ['themes' => THEMES, 'scenes' => BG_SCENES, 'ships' => array_map(fn($id, $n) => ['id' => $id, 'name' => $n], array_keys(BG_SHIPS), BG_SHIPS)];
+}

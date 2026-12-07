@@ -1,0 +1,82 @@
+/* Wrecklog 3D hull viewer: three.js, OrbitControls, glTF with Draco and meshopt. Exposes window.SV. */
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches||document.documentElement.classList.contains('rm');
+const L=6,V=(x,y,z)=>new THREE.Vector3(x,y,z),HDIR=V(1.12,.5,1.24).normalize();let HOME=HDIR.clone().multiplyScalar(L*1.74);
+let ro=null,R,scene,cam,ctl,host,ship=null,marks=[],anim=null,hi=-1,active=false,auto=!reduce,loadId=0,gTex=null;
+const cache=new Map();
+/* hull models come from model.php, which caches EstamelGG's glTF conversions of the game files */
+const draco=new DRACOLoader();draco.setDecoderPath((document.body.dataset.assets||'')+'assets/draco/');
+const loader=new GLTFLoader();loader.setDRACOLoader(draco);loader.setMeshoptDecoder(MeshoptDecoder);
+
+function glowTex(){if(gTex)return gTex;const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d'),gr=g.createRadialGradient(32,32,0,32,32,32);
+ gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(.3,'rgba(255,255,255,.5)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(0,0,64,64);return gTex=new THREE.CanvasTexture(c)}
+
+function init(el){host=el;
+ try{R=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){return false}
+ R.setPixelRatio(Math.min(window.devicePixelRatio||1,2));R.outputColorSpace=THREE.SRGBColorSpace;R.toneMapping=THREE.ACESFilmicToneMapping;R.toneMappingExposure=1.1;
+ R.domElement.className='gl';el.prepend(R.domElement);
+ scene=new THREE.Scene();
+ const pm=new THREE.PMREMGenerator(R);scene.environment=pm.fromScene(new RoomEnvironment(),.04).texture;scene.environmentIntensity=.55;
+ cam=new THREE.PerspectiveCamera(32,1,.02,800);
+ ctl=new OrbitControls(cam,R.domElement);ctl.enableDamping=true;ctl.dampingFactor=.07;ctl.rotateSpeed=.7;ctl.zoomSpeed=.9;ctl.autoRotate=auto;ctl.autoRotateSpeed=.5;ctl.minDistance=L*.12;ctl.maxDistance=L*4;
+ ctl.addEventListener('start',()=>{anim=null});
+ const key=new THREE.DirectionalLight(0xfff0dc,2.4);key.position.set(8,10,6);scene.add(key);
+ const rim=new THREE.DirectionalLight(0x8cc8ff,1.6);rim.position.set(-9,3,-8);scene.add(rim);
+ const und=new THREE.DirectionalLight(0x6a4a70,.6);und.position.set(0,-8,2);scene.add(und);
+ scene.add(new THREE.AmbientLight(0x2a3846,.6));
+ const n=1800,p=new Float32Array(n*3);let s=42;const r=()=>(s=s*16807%2147483647)/2147483647;
+ for(let i=0;i<n;i++){const u=r()*2-1,a=r()*Math.PI*2,d=220+r()*140,q=Math.sqrt(1-u*u);p[i*3]=d*q*Math.cos(a);p[i*3+1]=d*u;p[i*3+2]=d*q*Math.sin(a)}
+ const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(p,3));
+ scene.add(new THREE.Points(sg,new THREE.PointsMaterial({color:0xcfe0ff,size:1.4,sizeAttenuation:false,transparent:true,opacity:.8,depthWrite:false})));
+ ro=new ResizeObserver(size);ro.observe(el);size();
+ cam.position.copy(HOME);ctl.update();
+ requestAnimationFrame(loop);return true}
+function size(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+
+/* marker for an approximate hardpoint: a flat ring and a soft glow */
+function marker(){const g=new THREE.Group();
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(L*.022,L*.0035,8,32),new THREE.MeshBasicMaterial({color:0x8fd8f2,transparent:true,opacity:.55,toneMapped:false}));ring.rotation.x=Math.PI/2;g.add(ring);
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(),color:0x5fb4d6,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:.5}));sp.scale.setScalar(L*.06);g.add(sp);
+ g.userData={ring,sp};return g}
+
+function place(root,n){
+ root.scale.set(1,1,1);root.position.set(0,0,0);root.updateMatrixWorld(true);
+ ship=new THREE.Group();const box=new THREE.Box3().setFromObject(root),sz=box.getSize(V(0,0,0)),c=box.getCenter(V(0,0,0));
+ const k=L/Math.max(sz.x,sz.y,sz.z);root.scale.multiplyScalar(k);root.position.sub(c).multiplyScalar(k);ship.add(root);scene.add(ship);ship.updateMatrixWorld(true);
+ const s=sz.multiplyScalar(k),ax=s.x>=s.z?'x':'z',len=Math.max(s.x,s.z);
+ HOME=HDIR.clone().multiplyScalar(s.length()/2/Math.sin(16*Math.PI/180)*.98);
+ const meshes=[];root.traverse(o=>{if(o.isMesh){meshes.push(o);o.frustumCulled=false}});
+ const ray=new THREE.Raycaster();marks=[];
+ const cand=[];for(let j=0;j<=48;j++){const a=(j/48-.5)*len*.92,o=ax==='x'?V(a,L*2,0):V(0,L*2,a);ray.set(o,V(0,-1,0));const h=ray.intersectObjects(meshes,false)[0];if(h)cand.push(h.point.clone())}
+ if(!cand.length)return;const lo=Math.floor(cand.length*.12),hiI=Math.max(lo,Math.ceil(cand.length*.88)-1);
+ for(let i=0;i<n;i++){const q=cand[Math.round(lo+(hiI-lo)*(n<2?.5:i/(n-1)))];const m=marker();m.position.set(q.x,q.y+L*.006,q.z);ship.add(m);marks.push(m)}}
+
+function load(spec,cb={}){if(!R)return;const my=++loadId;
+ if(ship){scene.remove(ship);ship=null}marks=[];hi=-1;anim=null;
+ let p=cache.get(spec.id);
+ if(!p){const prog=e=>{if(my===loadId&&cb.onProgress)cb.onProgress(e.loaded,e.total)},get=u=>new Promise((res,rej)=>loader.load(u,res,prog,rej));
+  p=get(`${document.body.dataset.assets||''}model.php?id=${spec.id}`);cache.set(spec.id,p);p.catch(()=>cache.delete(spec.id))}
+ p.then(gltf=>{if(my!==loadId)return;place(gltf.scene,spec.n||0);ctl.target.set(0,0,0);cam.position.copy(HOME);ctl.update();if(cb.onDone)cb.onDone()})
+  .catch(e=>{if(my===loadId&&cb.onError)cb.onError(e)})}
+
+const ease=k=>k<.5?2*k*k:1-((2-2*k)**2)/2;
+function mk(tT,tC,keep){if(!keep){auto=false;ctl.autoRotate=false}return{t0:performance.now(),d:reduce?1:750,fT:ctl.target.clone(),tT,fC:cam.position.clone(),tC}}
+function focus(w){if(!ship)return;
+ if(typeof w!=='number'||!marks[w]){hi=-1;anim=mk(V(0,0,0),HOME.clone(),true);return}
+ hi=w;const p=marks[w].getWorldPosition(V(0,0,0));let dir=cam.position.clone().sub(ctl.target).normalize();if(dir.y<.45){dir.y=.45;dir.normalize()}
+ anim=mk(p,p.clone().addScaledVector(dir,L*.55))}
+function zoom(f){const off=cam.position.clone().sub(ctl.target);const d=THREE.MathUtils.clamp(off.length()*f,ctl.minDistance,ctl.maxDistance);anim=mk(ctl.target.clone(),ctl.target.clone().add(off.setLength(d)),true)}
+function loop(t){requestAnimationFrame(loop);if(!active||!R)return;
+ if(anim){const k=Math.min(1,Math.max(0,(t-anim.t0)/anim.d)),e=ease(k);ctl.target.lerpVectors(anim.fT,anim.tT,e);cam.position.lerpVectors(anim.fC,anim.tC,e);if(k>=1)anim=null}
+ for(let i=0;i<marks.length;i++){const u=marks[i].userData,on=i===hi,pl=on?.6+.4*Math.sin(t*.006):0;u.ring.material.opacity=on?.6+.4*pl:.3;u.sp.material.opacity=on?.5+.5*pl:.22;u.sp.scale.setScalar(L*(on?.11:.06))}
+ ctl.update();R.render(scene,cam)}
+
+function attach(el){host=el;el.prepend(R.domElement);if(ro){ro.disconnect();ro.observe(el)}size()}
+window.SV={ok:true,init,attach,load,focus,zoom,setActive:b=>{active=b},getAuto:()=>auto,setAuto:b=>{auto=b;if(ctl)ctl.autoRotate=b}};
+window.dispatchEvent(new Event('sv-ready'));

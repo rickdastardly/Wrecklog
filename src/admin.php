@@ -1,0 +1,72 @@
+<?php
+/* Site admin: setup checks, cron health, who may log in, boards and users. */
+
+function admin_status(): array {
+    $feed = (int)kv_get('cron_feed_at', 0); $sync = (int)kv_get('cron_sync_at', 0);
+    $dataDir = realpath(WL_ROOT . '/data') ?: WL_ROOT . '/data';
+    $checks = [
+        ['PHP 8.1 or newer', version_compare(PHP_VERSION, '8.1.0', '>='), PHP_VERSION],
+        ['curl extension', extension_loaded('curl'), ''],
+        ['openssl extension', extension_loaded('openssl'), ''],
+        ['mbstring extension', extension_loaded('mbstring'), ''],
+        ['Database driver', true, db()->getAttribute(PDO::ATTR_DRIVER_NAME)],
+        ['data/ folder writable', is_writable($dataDir), $dataDir],
+        ['app_key set', strlen((string)cfg('app_key')) >= 32, ''],
+        ['EVE application configured', cfg('eve_client_id') && cfg('eve_client_secret'), ''],
+        ['Site admin locked to one character (OWNER_ID)', site_owner_id() > 0, site_owner_id() ? (names_map([site_owner_id()])[site_owner_id()] ?? (string)site_owner_id()) : 'not set: anyone made admin can get in'],
+        ['Feed cron ran in the last 5 minutes', $feed > time() - 300, $feed ? gmdate('Y-m-d H:i', $feed) . ' EVE' : 'never'],
+        ['Sync cron ran in the last 30 minutes', $sync > time() - 1800, $sync ? gmdate('Y-m-d H:i', $sync) . ' EVE' : 'never'],
+    ];
+    if (hist_state()['enabled']) {
+        $hc = (int)kv_get('cron_history_at', 0);
+        $checks[] = ['Can unpack history archives (.tar.bz2)', (bool)hist_extractor(), hist_extractor() ?? 'needs PHP bz2 or the tar command'];
+        $checks[] = ['History cron ran in the last 5 minutes', $hc > time() - 300, $hc ? gmdate('Y-m-d H:i', $hc) . ' EVE' : 'never'];
+    }
+    $models = glob($dataDir . '/models/*.glb') ?: [];
+    $dbFile = str_starts_with((string)cfg('db_dsn'), 'sqlite:') ? substr((string)cfg('db_dsn'), 7) : null;
+    $counts = [
+        'killmails' => (int)db_val('SELECT COUNT(*) FROM killmails'),
+        'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'),
+        'queue' => (int)db_val('SELECT COUNT(*) FROM queue'),
+        'users' => (int)db_val('SELECT COUNT(*) FROM users'),
+        'boards' => (int)db_val('SELECT COUNT(*) FROM boards'),
+        'models' => count($models),
+        'modelMB' => round(array_sum(array_map('filesize', $models)) / 1048576, 1),
+        'dbMB' => $dbFile && is_file($dbFile) ? round(filesize($dbFile) / 1048576, 1) : null,
+    ];
+    $boards = db_all('SELECT * FROM boards ORDER BY created DESC');
+    $users = db_all('SELECT * FROM users ORDER BY last_login DESC LIMIT 300');
+    $nm = names_map(array_merge(array_column($boards, 'entity_id'), array_column($boards, 'created_by'), array_column($users, 'corp_id'), array_column($users, 'main_id')));
+    $rule = access_rule();
+    $log = is_file("$dataDir/wrecklog.log") ? array_slice(file("$dataDir/wrecklog.log", FILE_IGNORE_NEW_LINES), -40) : [];
+    return [
+        'checks' => array_map(fn($c) => ['name' => $c[0], 'ok' => (bool)$c[1], 'info' => $c[2]], $checks),
+        'counts' => $counts,
+        'access' => ['mode' => $rule['mode'], 'list' => array_map(fn($i) => ['id' => $i, 'name' => names_map([$i])[$i] ?? (string)$i, 'cat' => db_val('SELECT cat FROM names WHERE id = ?', [$i])], $rule['ids'])],
+        'boards' => array_map(fn($b) => ['id' => (int)$b['id'], 'kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'entity' => (int)$b['entity_id'], 'name' => $nm[(int)$b['entity_id']] ?? '',
+            'visibility' => $b['visibility'], 'by' => $nm[(int)$b['created_by']] ?? '', 'created' => (int)$b['created'], 'backfill' => $b['backfill_done'] ? 'done' : 'page ' . $b['backfill_page'], 'discord' => (bool)$b['webhook']], $boards),
+        'users' => array_map(fn($u) => ['id' => (int)$u['character_id'], 'name' => $u['name'], 'corp' => $nm[(int)$u['corp_id']] ?? '', 'main' => $u['main_id'] ? ($nm[(int)$u['main_id']] ?? '') : null,
+            'admin' => site_owner_id() ? (int)$u['character_id'] === site_owner_id() : (bool)$u['is_admin'], 'sync' => !empty($u['refresh']), 'last' => (int)$u['last_login']], $users),
+        'log' => $log, 'ownerLocked' => site_owner_id() > 0,
+        'history' => hist_status(),
+        'update' => upd_check(),
+    ];
+}
+
+/** $list: names or ids of corporations and alliances, one per line or comma separated. */
+function admin_set_access(string $mode, string $list): array {
+    $ids = []; $missed = [];
+    foreach (preg_split('/[\r\n,]+/', $list) as $item) {
+        $item = trim($item);
+        if ($item === '') continue;
+        if (ctype_digit($item)) { $ids[] = (int)$item; continue; }
+        $hit = null;
+        foreach (esi_ids($item) as $r) if (in_array($r['cat'], ['corporation', 'alliance'], true)) { $hit = $r; break; }
+        if ($hit) { $ids[] = $hit['id']; db_upsert('names', ['id' => $hit['id'], 'cat' => $hit['cat'], 'name' => $hit['name'], 'updated' => 0], ['id']); }
+        else $missed[] = $item;
+    }
+    $ids = array_values(array_unique($ids));
+    if ($mode === 'list' && !$ids) throw new RuntimeException('Add at least one corporation or alliance, or choose "Anyone".');
+    kv_set('access', ['mode' => $mode === 'list' ? 'list' : 'any', 'ids' => $ids]);
+    return $missed;
+}

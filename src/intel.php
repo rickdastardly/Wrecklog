@@ -1,0 +1,429 @@
+<?php
+/* Intel on anyone: public ESI records plus what their killmails say about them. */
+
+/** ESI details cached for a day: birthday and security status, founding dates, CEO, histories. */
+function esi_cached(string $key, string $path, int $ttl = 86400) {
+    $c = kv_get("esi:$key");
+    if ($c && $c['at'] > time() - $ttl) return $c['d'];
+    $d = esi('GET', $path);
+    if ($d === null) return $c['d'] ?? null;
+    kv_set("esi:$key", ['at' => time(), 'd' => $d]);
+    return $d;
+}
+
+function intel(string $kind, int $id, bool $private): array {
+    $c = ent_spec($kind, $id); $in = $c['in'];
+    $pub = $private ? '' : ' AND k.public = 1';
+    $since = time() - 180 * 86400;
+    $out = ['kind' => $kind, 'id' => $id];
+
+    /* public record */
+    if ($kind === 'character') {
+        $d = esi_cached("char:$id", "/characters/$id");
+        if ($d) $out['record'] = ['born' => isset($d['birthday']) ? strtotime($d['birthday']) : null, 'sec' => isset($d['security_status']) ? round((float)$d['security_status'], 2) : null, 'title' => $d['title'] ?? null];
+        $h = esi_cached("charhist:$id", "/characters/$id/corporationhistory");
+        if (is_array($h)) {
+            usort($h, fn($a, $b) => strcmp($b['start_date'], $a['start_date']));
+            $nm = names_map(array_column($h, 'corporation_id'));
+            $prev = null; $rows = [];
+            foreach ($h as $r) {
+                $start = strtotime($r['start_date']);
+                $rows[] = ['id' => (int)$r['corporation_id'], 'name' => $nm[(int)$r['corporation_id']] ?? (string)$r['corporation_id'], 'from' => $start, 'to' => $prev, 'npc' => (int)$r['corporation_id'] < 98000000];
+                $prev = $start;
+            }
+            $out['history'] = array_slice($rows, 0, 30);
+            $out['historyCount'] = count($rows);
+        }
+    } elseif ($kind === 'corporation') {
+        $d = esi_cached("corp:$id", "/corporations/$id");
+        if ($d) {
+            $nm = names_map([$d['ceo_id'] ?? 0, $d['creator_id'] ?? 0]);
+            $out['record'] = ['founded' => isset($d['date_founded']) ? strtotime($d['date_founded']) : null, 'members' => $d['member_count'] ?? null, 'tax' => isset($d['tax_rate']) ? round($d['tax_rate'] * 100, 1) : null,
+                'ceo' => ent_ref($nm, $d['ceo_id'] ?? 0), 'url' => $d['url'] ?? null, 'war' => !empty($d['war_eligible'])];
+        }
+        $h = esi_cached("corphist:$id", "/corporations/$id/alliancehistory");
+        if (is_array($h)) {
+            usort($h, fn($a, $b) => strcmp($b['start_date'], $a['start_date']));
+            $nm = names_map(array_column($h, 'alliance_id'));
+            $prev = null; $rows = [];
+            foreach ($h as $r) {
+                $start = strtotime($r['start_date']);
+                $rows[] = ['id' => (int)($r['alliance_id'] ?? 0), 'name' => isset($r['alliance_id']) ? ($nm[(int)$r['alliance_id']] ?? '') : 'No alliance', 'from' => $start, 'to' => $prev];
+                $prev = $start;
+            }
+            $out['history'] = array_slice($rows, 0, 30);
+            $out['historyCount'] = count($rows);
+        }
+    } elseif ($kind === 'alliance') {
+        $d = esi_cached("ally:$id", "/alliances/$id");
+        $corps = esi_cached("allycorps:$id", "/alliances/$id/corporations", 21600);
+        if ($d) {
+            $nm = names_map([$d['executor_corporation_id'] ?? 0]);
+            $out['record'] = ['founded' => isset($d['date_founded']) ? strtotime($d['date_founded']) : null, 'executor' => ent_ref($nm, $d['executor_corporation_id'] ?? 0), 'corps' => is_array($corps) ? count($corps) : null];
+        }
+        if (is_array($corps) && $corps) {
+            $nm = names_map(array_slice($corps, 0, 200));
+            $out['corps'] = array_map(fn($x) => ['id' => (int)$x, 'name' => $nm[(int)$x] ?? (string)$x], array_slice($corps, 0, 200));
+            usort($out['corps'], fn($a, $b) => strcasecmp($a['name'], $b['name']));
+        }
+    }
+
+    /* what the killmails say (last 180 days) */
+    $kw = inv_where($c, 'kills');
+    $any = inv_where($c, 'all');
+    $col = ['character' => 'char_id', 'corporation' => 'corp_id', 'alliance' => 'ally_id', 'account' => 'char_id'][$kind];
+    $last = db_one("SELECT k.* FROM killmails k WHERE $any$pub ORDER BY k.id DESC LIMIT 1");
+    if ($last) {
+        $sy = system_info((int)$last['system_id']);
+        $ship = 0;
+        if (in_array((int)$last[['character' => 'v_char', 'corporation' => 'v_corp', 'alliance' => 'v_ally', 'account' => 'v_char'][$kind]], $c['ids'], true) && $c['code'] === INV_CHAR) $ship = (int)$last['ship_type_id'];
+        else foreach (att_rows([(int)$last['id']]) as $a) if (in_array((int)$a[$col], $c['ids'], true) && $a['ship_type_id']) { $ship = (int)$a['ship_type_id']; break; }
+        $tm = $ship ? types_map([$ship]) : [];
+        $out['last'] = ['kill' => (int)$last['id'], 't' => (int)$last['t'], 'sys' => $sy ? ['id' => (int)$sy['id'], 'name' => $sy['name'], 'sec' => (float)$sy['sec'], 'region' => $sy['region']] : null,
+            'ship' => $ship ? ['id' => $ship, 'name' => $tm[$ship]['n'] ?? ''] : null];
+    }
+    $g = db_one("SELECT COUNT(*) n, AVG(k.n_att) avg, SUM(k.solo) solo, SUM(CASE WHEN k.n_att <= 5 THEN 1 ELSE 0 END) small, SUM(CASE WHEN k.n_att >= 30 THEN 1 ELSE 0 END) big FROM killmails k WHERE $kw AND k.t >= ?$pub", [$since]);
+    $out['gang'] = ['kills' => (int)$g['n'], 'avg' => $g['n'] ? round((float)$g['avg'], 1) : null, 'solo' => (int)$g['solo'], 'small' => (int)$g['small'], 'big' => (int)$g['big']];
+
+    // weekday × hour heatmap, from zKillboard's all-time activity when it has it, else from stored mails
+    $heat = array_fill(0, 7, array_fill(0, 24, 0)); $src = 'local';
+    $z = $kind !== 'account' ? zkb_stats($kind, $id, false) : null;
+    if (!empty($z['activity'])) {
+        foreach ($z['activity'] as $day => $hours) if (is_numeric($day) && is_array($hours)) foreach ($hours as $h => $n) if (is_numeric($h)) $heat[(int)$day][(int)$h] = (int)$n;
+        $src = 'zkb';
+    } else {
+        foreach (db_all("SELECT k.t FROM killmails k WHERE $kw AND k.t >= ?$pub ORDER BY k.id DESC LIMIT 5000", [$since]) as $r)
+            $heat[(int)gmdate('w', (int)$r['t'])][(int)gmdate('G', (int)$r['t'])]++;
+    }
+    $out['heat'] = ['src' => $src, 'grid' => $heat];
+    $hours = array_fill(0, 24, 0);
+    foreach ($heat as $row) foreach ($row as $h => $n) $hours[$h] += $n;
+    $out['peak'] = array_sum($hours) ? peak_window($hours) : null;
+
+    // the newest 3000 kills in the window, with their attackers, answer the rest
+    $recent = array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE $kw AND k.t >= ?$pub ORDER BY k.id DESC LIMIT 3000", [$since]), 'id'));
+    $att = att_rows($recent);
+    $ships = []; $mates = []; $corpOf = []; $active = [];
+    $byKill = [];
+    foreach ($att as $a) $byKill[$a['kill_id']][] = $a;
+    foreach ($byKill as $kid => $list) {
+        $mine = array_filter($list, fn($a) => in_array((int)$a[$col], $c['ids'], true));
+        foreach ($mine as $a) {
+            if ($a['ship_type_id']) $ships[$a['ship_type_id']] = ($ships[$a['ship_type_id']] ?? 0) + 1;
+            if ($a['char_id'] && $a['t'] >= time() - 30 * 86400) $active[$a['char_id']] = 1;
+        }
+        if ($c['code'] === INV_CHAR) foreach ($list as $a) {
+            if (!$a['char_id'] || in_array((int)$a['char_id'], $c['ids'], true)) continue;
+            $mates[$a['char_id']] = ($mates[$a['char_id']] ?? 0) + 1;
+            $corpOf[$a['char_id']] ??= (int)$a['corp_id'];   // newest first, so this is their latest corp
+        }
+    }
+    arsort($ships);
+    $ships = array_slice($ships, 0, 8, true);
+    $tm = types_map(array_keys($ships));
+    $out['ships'] = array_map(fn($id, $n) => ['id' => (int)$id, 'name' => $tm[(int)$id]['n'] ?? '', 'group' => $tm[(int)$id]['g'] ?? '', 'n' => $n], array_keys($ships), $ships);
+    $regs = [];
+    foreach (db_all("SELECT k.system_id id, COUNT(*) n FROM killmails k WHERE $any AND k.t >= ?$pub GROUP BY k.system_id ORDER BY n DESC LIMIT 60", [$since]) as $r) {
+        $sy = system_info((int)$r['id']);
+        $key = $sy['region'] ?? '?';
+        $regs[$key] = ($regs[$key] ?? 0) + (int)$r['n'];
+    }
+    arsort($regs);
+    $out['regions'] = array_map(fn($k, $v) => ['name' => $k, 'n' => $v], array_keys(array_slice($regs, 0, 6, true)), array_slice($regs, 0, 6, true));
+
+    if ($c['code'] === INV_CHAR) {
+        arsort($mates);
+        $mates = array_slice($mates, 0, 12, true);
+        $nm = names_map(array_merge(array_keys($mates), array_values(array_intersect_key($corpOf, $mates))));
+        $out['associates'] = array_map(fn($id, $n) => ['id' => (int)$id, 'name' => $nm[(int)$id] ?? '', 'n' => $n, 'corp' => ent_ref($nm, $corpOf[$id] ?? 0)], array_keys($mates), $mates);
+    } else {
+        $out['active'] = count($active);
+    }
+    $out['threat'] = threat_profile($kind, $id, $private);
+    // friends and enemies: groups they shoot most, and that shoot them most, came from tops(); the client already has those
+    return $out;
+}
+
+/** Busiest four-hour stretch of the day, as [start hour, share of activity]. */
+function peak_window(array $hours): array {
+    $tot = array_sum($hours); $best = 0; $at = 0;
+    for ($h = 0; $h < 24; $h++) { $s = 0; for ($i = 0; $i < 4; $i++) $s += $hours[($h + $i) % 24]; if ($s > $best) { $best = $s; $at = $h; } }
+    return ['from' => $at, 'to' => ($at + 4) % 24, 'share' => $tot ? round($best / $tot * 100) : 0];
+}
+
+/* ---------- watchlists: keep an eye on anyone ---------- */
+function watching(?array $u, string $kind, int $id): bool {
+    return $u && (bool)db_val('SELECT 1 FROM watches WHERE user_id = ? AND kind = ? AND entity_id = ?', [$u['character_id'], $kind, $id]);
+}
+function watch_set(array $u, string $kind, int $id, bool $on): void {
+    if (!isset(ENT_COL[$kind]) || $id <= 0) throw new RuntimeException('Cannot watch that.');
+    if (!$on) { db_q('DELETE FROM watches WHERE user_id = ? AND kind = ? AND entity_id = ?', [$u['character_id'], $kind, $id]); return; }
+    if ((int)db_val('SELECT COUNT(*) FROM watches WHERE user_id = ?', [$u['character_id']]) >= 200) throw new RuntimeException('Your watchlist is full (200).');
+    if (!entity_info($kind, $id)) throw new RuntimeException('Nobody by that id.');
+    db_insert_ignore('watches', ['user_id' => $u['character_id'], 'kind' => $kind, 'entity_id' => $id, 'created' => time()]);
+    keep_mark($kind, $id);
+    tracked(true);
+    if ((int)cfg('lookup_pages', 0) > 0) pull_request($kind, $id);
+}
+
+/** SQL condition for "touches anything on this user's watchlist", or null when the list is empty. */
+function watch_where(array $u): ?string {
+    $w = db_all('SELECT entity_id FROM watches WHERE user_id = ?', [$u['character_id']]);
+    if (!$w) return null;
+    // pilot, corp and alliance ids never collide, so one lookup covers them all
+    return 'k.id IN (SELECT kid FROM inv WHERE eid IN (' . implode(',', array_map(fn($r) => (int)$r['entity_id'], $w)) . '))';
+}
+function watch_feed(array $u, int $before, string $filter): array {
+    $w = watch_where($u);
+    if (!$w) return [];
+    $bt = $before ? ' AND k.id < ' . (int)$before : '';
+    return kill_rows(db_all("SELECT k.* FROM killmails k WHERE $w AND k.public = 1" . list_filter_sql($filter) . "$bt ORDER BY k.id DESC LIMIT 50"));
+}
+function watch_list(array $u): array {
+    $out = [];
+    foreach (db_all('SELECT * FROM watches WHERE user_id = ? ORDER BY created DESC', [$u['character_id']]) as $w) {
+        $kind = $w['kind']; $id = (int)$w['entity_id']; $c = ent_spec($kind, $id);
+        $info = db_one('SELECT name, corp_id, ally_id FROM names WHERE id = ?', [$id]);
+        $week = time() - 7 * 86400;
+        $k7 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND k.public = 1 AND ' . inv_where($c, 'kills'), [$week]);
+        $l7 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND k.public = 1 AND ' . inv_where($c, 'losses'), [$week]);
+        $last = db_one('SELECT k.t, k.system_id FROM killmails k WHERE k.public = 1 AND ' . inv_where($c, 'all') . ' ORDER BY k.id DESC LIMIT 1');
+        $sy = $last ? system_info((int)$last['system_id']) : null;
+        $corp = $kind === 'character' && $info && $info['corp_id'] ? names_map([$info['corp_id']])[(int)$info['corp_id']] ?? null : null;
+        $out[] = ['kind' => $kind, 'id' => $id, 'name' => $info['name'] ?? (string)$id, 'corp' => $corp, 'k7' => $k7, 'l7' => $l7,
+            'last' => $last ? ['t' => (int)$last['t'], 'sys' => $sy ? ['id' => (int)$sy['id'], 'name' => $sy['name'], 'sec' => (float)$sy['sec'], 'region' => $sy['region']] : null] : null];
+    }
+    usort($out, fn($a, $b) => ($b['last']['t'] ?? 0) <=> ($a['last']['t'] ?? 0));
+    return $out;
+}
+
+/** zKillboard's search box, for partial names nobody here has seen yet. */
+function zkb_autocomplete(string $q): array {
+    $key = 'ac:' . strtolower($q);
+    $c = kv_get($key);
+    if ($c && $c['at'] > time() - 3600) return $c['d'];
+    $r = http_req('GET', ZKB . '/autocomplete/' . rawurlencode($q) . '/', ['Accept: application/json'], null, 4);
+    $j = $r['status'] === 200 ? json_decode($r['body'], true) : null;
+    $out = [];
+    $rows = is_array($j) ? ($j['suggestions'] ?? $j) : [];
+    foreach ($rows as $s) {
+        if (!is_array($s)) continue;
+        $type = $s['type'] ?? $s['data']['type'] ?? null; $id = (int)($s['id'] ?? $s['data']['id'] ?? 0);
+        $name = $s['name'] ?? $s['value'] ?? '';
+        $type = ['character' => 'character', 'corporation' => 'corporation', 'alliance' => 'alliance', 'system' => 'system', 'solarSystem' => 'system', 'ship' => 'ship', 'shipType' => 'ship'][$type] ?? null;
+        if (!$type || !$id || $name === '') continue;
+        $name = trim(preg_replace('/\s*\((Closed|Deleted)\)$/', '', strip_tags($name)));
+        $out[] = ['id' => $id, 'name' => $name, 'cat' => $type];
+    }
+    kv_set($key, ['at' => time(), 'd' => $out]);
+    return $out;
+}
+
+/* ---------- watchlist alerts on Discord ---------- */
+function alerts_get(array $u): array {
+    $a = kv_get('alerts:' . $u['character_id'], []);
+    return ['webhook' => $a['webhook'] ?? '', 'min' => (float)($a['min'] ?? 0), 'kills' => $a['kills'] ?? true, 'losses' => $a['losses'] ?? true, 'sent' => (int)($a['sent'] ?? 0), 'lastSent' => $a['lastSent'] ?? null];
+}
+function alerts_set(array $u, array $in): array {
+    $hook = trim((string)($in['webhook'] ?? ''));
+    if ($hook !== '' && !preg_match(DISCORD_HOOK_RE, $hook)) throw new RuntimeException('That does not look like a Discord webhook link.');
+    $key = 'alerts:' . $u['character_id'];
+    if ($hook === '') { db_q('DELETE FROM kv WHERE k = ?', [$key]); return alerts_get($u); }
+    $old = kv_get($key, []);
+    // start from now: nothing already stored gets posted
+    $cur = $old['cur'] ?? [(int)db_val('SELECT MAX(added) FROM killmails'), (int)db_val('SELECT MAX(id) FROM killmails')];
+    kv_set($key, ['webhook' => $hook, 'min' => max(0, (float)($in['min'] ?? 0)), 'kills' => !empty($in['kills']), 'losses' => !empty($in['losses']),
+        'cur' => $cur, 'sent' => (int)($old['sent'] ?? 0), 'lastSent' => $old['lastSent'] ?? null]);
+    return alerts_get($u);
+}
+function alerts_test(array $u): bool {
+    $a = kv_get('alerts:' . $u['character_id']);
+    if (!$a) throw new RuntimeException('Save a webhook first.');
+    $r = http_req('POST', $a['webhook'], ['Content-Type: application/json'], json_encode(['username' => cfg('site_name', 'Wrecklog'),
+        'content' => "Watchlist alerts for {$u['name']} are set up. Kills and losses of the pilots, corps and alliances you watch will show up here."]));
+    return $r['status'] >= 200 && $r['status'] < 300;
+}
+/** Post new watchlist kills to each user's webhook. Only fresh kills (3 hours), at most 10 per user per run. */
+function alerts_run(): int {
+    $sent = 0;
+    foreach (db_all("SELECT k, v FROM kv WHERE k LIKE 'alerts:%'") as $row) {
+        $uid = (int)substr($row['k'], 7); $a = json_decode($row['v'], true);
+        if (!$uid || empty($a['webhook'])) continue;
+        $w = array_map(fn($r) => (int)$r['entity_id'], db_all('SELECT entity_id FROM watches WHERE user_id = ?', [$uid]));
+        if (!$w) continue;
+        $in = implode(',', $w);
+        [$ca, $ci] = $a['cur'] ?? [0, 0];
+        $rows = db_all("SELECT * FROM killmails WHERE (added > ? OR (added = ? AND id > ?)) AND public = 1 AND npc = 0 AND value >= ? AND t >= ?
+            AND id IN (SELECT kid FROM inv WHERE eid IN ($in)) ORDER BY added, id LIMIT 10", [$ca, $ca, $ci, (float)($a['min'] ?? 0), time() - 3 * 3600]);
+        $cur = [$ca, $ci];
+        foreach ($rows as $k) {
+            $hit = db_all("SELECT eid, r FROM inv WHERE kid = ? AND eid IN ($in)", [$k['id']]);
+            $lost = array_values(array_filter($hit, fn($h) => (int)$h['r'] % 4 === ROLE_VICTIM));
+            $loss = (bool)$lost;
+            $who = array_unique(array_map(fn($h) => (int)$h['eid'], $loss ? $lost : $hit));
+            if (($loss && empty($a['losses'])) || (!$loss && empty($a['kills']))) { $cur = [(int)$k['added'], (int)$k['id']]; continue; }
+            $nm = names_map($who);
+            $note = ($loss ? 'Lost by ' : 'Killed by ') . implode(', ', array_map(fn($i) => $nm[$i] ?? (string)$i, array_slice($who, 0, 4))) . ' (watchlist)';
+            $r = discord_post($a['webhook'], discord_embed($k, $loss ? 'Watchlist loss: ' : 'Watchlist kill: ', $loss, $note));
+            if ($r['status'] === 429) break;
+            if ($r['status'] === 404 || $r['status'] === 401) { wl_log("alerts: webhook for $uid is gone, turning alerts off"); db_q('DELETE FROM kv WHERE k = ?', [$row['k']]); continue 2; }
+            $cur = [(int)$k['added'], (int)$k['id']]; $sent++;
+            $a['sent'] = (int)($a['sent'] ?? 0) + 1; $a['lastSent'] = time();
+            usleep(400000);
+        }
+        // nothing new: keep the cursor near now so a burst of late, old mails (history import) never posts
+        if (!$rows && $ca < time() - 3 * 3600) $cur = [time() - 3 * 3600, 0];
+        if ($cur !== [$ca, $ci]) { $a['cur'] = $cur; kv_set($row['k'], $a); }
+    }
+    return $sent;
+}
+
+/* ---------- common fits for a hull ---------- */
+/** What people fly in this hull, from its newest 400 losses. Cached for 6 hours. */
+function hull_fits(int $ship): array {
+    $key = "fits:$ship";
+    $c = kv_get($key);
+    if ($c && $c['at'] > time() - 21600) return $c['d'];
+    $rows = db_all('SELECT * FROM killmails WHERE ship_type_id = ? AND public = 1 ORDER BY id DESC LIMIT 400', [$ship]);
+    $mails = [];
+    $types = [];
+    foreach ($rows as $k) {
+        $km = km_unpack($k);
+        $fit = [];
+        foreach ($km['victim']['items'] ?? [] as $it) {
+            $slot = slot_of((int)$it['flag']);
+            if (!isset(SLOT_FLAGS[$slot])) continue;
+            $fit[] = [$slot, (int)$it['item_type_id'], (int)$it['flag']];
+            $types[] = (int)$it['item_type_id'];
+        }
+        if ($fit) $mails[] = ['k' => $k, 'fit' => $fit];
+    }
+    $tm = types_map($types);
+    $mods = []; $sigs = [];
+    foreach ($mails as $m) {
+        $seen = []; $parts = [];
+        foreach ($m['fit'] as [$slot, $tid, $flag]) {
+            if (($tm[$tid]['c'] ?? 0) === 8) continue;   // loaded charges share the module's slot
+            if (isset($parts["$flag"])) continue;
+            $parts["$flag"] = "$slot:$tid";
+            $mods[$slot][$tid] = ($mods[$slot][$tid] ?? 0) + (isset($seen["$slot:$tid"]) ? 0 : 1);
+            $seen["$slot:$tid"] = 1;
+        }
+        if (!$parts) continue;
+        $p = array_values($parts); sort($p);
+        $sig = md5(implode(',', $p));
+        $sigs[$sig] ??= ['n' => 0, 'parts' => $p, 'kill' => (int)$m['k']['id'], 't' => (int)$m['k']['t'], 'value' => 0];
+        $sigs[$sig]['n']++; $sigs[$sig]['value'] += (float)$m['k']['fitted'] ?: (float)$m['k']['value'];
+    }
+    $n = count($mails);
+    $slots = [];
+    foreach (['hi', 'mid', 'lo', 'rig', 'sub'] as $s) {
+        if (empty($mods[$s])) continue;
+        arsort($mods[$s]);
+        $slots[] = ['slot' => $s, 'mods' => array_map(fn($tid, $c) => ['id' => $tid, 'name' => $tm[$tid]['n'] ?? (string)$tid, 'share' => $n ? round($c / $n * 100) : 0], array_keys(array_slice($mods[$s], 0, 8, true)), array_slice($mods[$s], 0, 8, true))];
+    }
+    uasort($sigs, fn($a, $b) => [$b['n'], $b['t']] <=> [$a['n'], $a['t']]);
+    $fits = [];
+    foreach (array_slice($sigs, 0, 5) as $f) {
+        if ($f['n'] < 2 && $fits) break;
+        $count = [];
+        foreach ($f['parts'] as $pt) $count[$pt] = ($count[$pt] ?? 0) + 1;
+        $by = [];
+        foreach ($count as $pt => $q) { [$s, $tid] = explode(':', $pt); $by[$s][] = ['id' => (int)$tid, 'name' => $tm[(int)$tid]['n'] ?? $tid, 'q' => $q]; }
+        $fits[] = ['n' => $f['n'], 'share' => $n ? round($f['n'] / $n * 100) : 0, 'kill' => $f['kill'], 't' => $f['t'], 'value' => round($f['value'] / $f['n']),
+            'slots' => array_values(array_filter(array_map(fn($s) => isset($by[$s]) ? ['slot' => $s, 'mods' => $by[$s]] : null, ['hi', 'mid', 'lo', 'rig', 'sub'])))];
+    }
+    $d = ['n' => $n, 'slots' => $slots, 'fits' => $fits];
+    kv_set($key, ['at' => time(), 'd' => $d]);
+    return $d;
+}
+
+/* ---------- threat profile: capitals, hot drops, cynos, cloaks, ganking ---------- */
+const THREAT_DAYS = 60;
+const BLOPS_GROUP = 'Black Ops';
+
+/** What their recent kills and losses say about how they fight. Cached for two hours. */
+function threat_profile(string $kind, int $id, bool $private): array {
+    $key = "threat:$kind:$id:" . (int)$private;
+    $c = kv_get($key);
+    if ($c && $c['at'] > time() - 7200) return $c['d'];
+    $spec = ent_spec($kind, $id);
+    $mine = array_flip($spec['ids']);
+    $col = ['character' => 'char_id', 'corporation' => 'corp_id', 'alliance' => 'ally_id', 'account' => 'char_id'][$kind];
+    $pub = $private ? '' : ' AND k.public = 1';
+    $since = time() - THREAT_DAYS * 86400;
+    $kids = array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($spec, 'kills') . ' ORDER BY k.id DESC LIMIT 2500', [$since]), 'id'));
+    $att = att_rows($kids);
+    $types = array_values(array_unique(array_filter(array_map(fn($a) => (int)$a['ship_type_id'], $att))));
+    $tm = types_map($types);
+    $isCap = fn($t) => in_array(hull_class_of($t), ['cap', 'super', 'titan'], true);
+    $isBlops = fn($t) => ($tm[$t]['g'] ?? '') === BLOPS_GROUP;
+    $byKill = [];
+    foreach ($att as $a) $byKill[(int)$a['kill_id']][] = $a;
+    $flew = []; $capFlown = []; $capPilots = []; $blopsFlown = 0; $capKills = 0; $drops = 0; $dropCaps = []; $blopsDrops = 0; $lastDrop = 0;
+    foreach ($byKill as $kid => $list) {
+        $ownCap = false; $ownBlops = false; $capOnMail = false; $blopsOnMail = false; $t = (int)$list[0]['t'];
+        foreach ($list as $a) {
+            $st = (int)$a['ship_type_id'];
+            $isMe = $a[$col] && isset($mine[(int)$a[$col]]);
+            if ($st && $isCap($st)) { $capOnMail = true; $dropCaps[$st] = ($dropCaps[$st] ?? 0) + 1; }
+            if ($st && $isBlops($st)) $blopsOnMail = true;
+            if ($isMe && $st) {
+                if ($isCap($st)) { $ownCap = true; $capFlown[$st] = ($capFlown[$st] ?? 0) + 1; $capPilots[(int)$a['char_id']] = 1; }
+                if ($isBlops($st)) $ownBlops = true;
+            }
+        }
+        if ($ownCap) $capKills++;
+        if ($ownBlops) $blopsFlown++;
+        if ($capOnMail) { $drops++; $lastDrop = max($lastDrop, $t); }
+        if ($blopsOnMail) { $blopsDrops++; $lastDrop = max($lastDrop, $t); }
+    }
+    // losses: what they fitted
+    $loss = db_all("SELECT k.* FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($spec, 'losses') . ' ORDER BY k.id DESC LIMIT 800', [$since]);
+    $itemTypes = []; $mails = [];
+    foreach ($loss as $r) {
+        $km = km_unpack($r);
+        $its = [];
+        foreach ($km['victim']['items'] ?? [] as $it) if (isset(SLOT_FLAGS[slot_of((int)$it['flag'])])) $its[] = (int)$it['item_type_id'];
+        $mails[] = [$r, $its]; $itemTypes = array_merge($itemTypes, $its);
+    }
+    $itm = types_map(array_merge(array_values(array_unique($itemTypes)), array_map(fn($r) => (int)$r['ship_type_id'], $loss)));
+    $cyno = ['normal' => 0, 'covert' => 0, 'industrial' => 0]; $cynoHulls = []; $cynoPilots = []; $cloak = 0; $lastCyno = 0;
+    foreach ($mails as [$r, $its]) {
+        $hasC = null; $hasCloak = false;
+        foreach ($its as $t) {
+            $n = $itm[$t]['n'] ?? '';
+            if (stripos($n, 'Cynosural Field Generator') !== false) $hasC = stripos($n, 'Covert') !== false ? 'covert' : (stripos($n, 'Industrial') !== false ? 'industrial' : 'normal');
+            if (stripos($n, 'Cloaking Device') !== false) $hasCloak = true;
+        }
+        if ($hasC) {
+            $cyno[$hasC]++; $hs = (int)$r['ship_type_id']; $cynoHulls[$hs] = ($cynoHulls[$hs] ?? 0) + 1;
+            if ($r['v_char']) $cynoPilots[(int)$r['v_char']] = 1;
+            $lastCyno = max($lastCyno, (int)$r['t']);
+        }
+        if ($hasCloak) $cloak++;
+    }
+    $lids = array_map(fn($r) => (int)$r['id'], $loss);
+    $concord = 0;
+    foreach (array_chunk($lids, 500) as $ch) $concord += (int)db_val('SELECT COUNT(DISTINCT kid) FROM inv WHERE eid = ' . CONCORD_CORP . ' AND r IN (' . (INV_CORP * 4) . ',' . (INV_CORP * 4 + 1) . ') AND kid IN (' . implode(',', $ch) . ')');
+    $nK = count($byKill); $nL = count($loss);
+    $list = function (array $m, array $names) { arsort($m); return array_map(fn($t, $n) => ['id' => $t, 'name' => $names[$t]['n'] ?? (string)$t, 'n' => $n], array_keys(array_slice($m, 0, 6, true)), array_slice($m, 0, 6, true)); };
+    $cynoTotal = array_sum($cyno);
+    $tags = [];
+    if ($capKills) $tags[] = ['Flies capitals', 'hot'];
+    if ($nK && $drops / $nK >= 0.2) $tags[] = ['Hot-drops with capitals', 'hot'];
+    elseif ($drops && !$capKills) $tags[] = ['Seen with capitals', ''];
+    if ($blopsFlown || ($nK && $blopsDrops / $nK >= 0.2)) $tags[] = ['Black ops dropper', 'hot'];
+    if ($cyno['covert']) $tags[] = ['Covert cyno', 'hot'];
+    if ($kind !== 'character' && $cynoTotal) $tags[] = ['Fields cyno pilots', 'hot'];
+    elseif ($cyno['normal'] || $cyno['industrial']) $tags[] = ['Cyno pilot', 'hot'];
+    if ($nL && $cloak / $nL >= 0.3) $tags[] = ['Flies cloaky', ''];
+    if ($concord >= 2) $tags[] = ['Suicide ganker', 'hot'];
+    $d = ['days' => THREAT_DAYS, 'kills' => $nK, 'losses' => $nL, 'tags' => array_map(fn($t) => ['label' => $t[0], 'hot' => $t[1] === 'hot'], $tags),
+        'capKills' => $capKills, 'capFlown' => $list($capFlown, $tm), 'capPilots' => count($capPilots),
+        'drops' => $drops, 'dropShare' => $nK ? round($drops / $nK * 100) : 0, 'dropCaps' => $list($dropCaps, $tm), 'blopsDrops' => $blopsDrops, 'blopsFlown' => $blopsFlown, 'lastDrop' => $lastDrop ?: null,
+        'cyno' => $cyno, 'cynoTotal' => $cynoTotal, 'cynoHulls' => $list($cynoHulls, $itm), 'cynoPilots' => count($cynoPilots), 'lastCyno' => $lastCyno ?: null,
+        'cloak' => $cloak, 'concord' => $concord];
+    kv_set($key, ['at' => time(), 'd' => $d]);
+    return $d;
+}

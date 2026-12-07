@@ -1,0 +1,310 @@
+<?php
+/* Database layer. Works on SQLite (default) and MySQL/MariaDB. */
+
+function db(): PDO {
+    static $pdo = null;
+    if ($pdo) return $pdo;
+    $dsn = (string)cfg('db_dsn');
+    $pdo = new PDO($dsn, cfg('db_user'), cfg('db_pass'), [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+    if (db_is_sqlite($pdo)) {
+        $pdo->exec('PRAGMA journal_mode = WAL');
+        $pdo->exec('PRAGMA synchronous = NORMAL');
+        // background jobs can wait longer for a busy database than a page someone is looking at
+        $pdo->exec('PRAGMA busy_timeout = ' . (PHP_SAPI === 'cli' ? 60000 : 10000));
+        $pdo->exec('PRAGMA foreign_keys = ON');
+    }
+    db_migrate($pdo);
+    return $pdo;
+}
+/*
+ * Transactions. On SQLite a write transaction must take the write lock when it starts (BEGIN IMMEDIATE):
+ * a plain BEGIN starts as a reader, and if another job writes before this one does, SQLite refuses the upgrade
+ * at once with "database is locked", without waiting out busy_timeout. With IMMEDIATE it waits its turn instead.
+ */
+function db_begin(): void {
+    $p = db();
+    if (!db_is_sqlite($p)) { $p->beginTransaction(); return; }
+    $p->exec('BEGIN IMMEDIATE');
+    $GLOBALS['WL_TX'] = true;
+}
+function db_commit(): void {
+    $p = db();
+    if (!db_is_sqlite($p)) { $p->commit(); return; }
+    $p->exec('COMMIT');
+    $GLOBALS['WL_TX'] = false;
+}
+function db_rollback(): void {
+    $p = db();
+    if (!db_is_sqlite($p)) { if ($p->inTransaction()) $p->rollBack(); return; }
+    if (!empty($GLOBALS['WL_TX'])) { try { $p->exec('ROLLBACK'); } catch (Throwable $e) {} }
+    $GLOBALS['WL_TX'] = false;
+}
+function db_in_tx(): bool { return db_is_sqlite() ? !empty($GLOBALS['WL_TX']) : db()->inTransaction(); }
+function db_is_sqlite(?PDO $p = null): bool { return ($p ?? db())->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'; }
+
+function db_q(string $sql, array $args = []): PDOStatement { $s = db()->prepare($sql); $s->execute($args); return $s; }
+function db_all(string $sql, array $args = []): array { return db_q($sql, $args)->fetchAll(); }
+function db_one(string $sql, array $args = []): ?array { $r = db_q($sql, $args)->fetch(); return $r ?: null; }
+function db_val(string $sql, array $args = []) { $r = db_q($sql, $args)->fetchColumn(); return $r === false ? null : $r; }
+
+/** Insert or update on primary/unique key. $keys are the conflict columns. */
+function db_upsert(string $table, array $row, array $keys): void {
+    $cols = array_keys($row);
+    $ph = implode(',', array_fill(0, count($cols), '?'));
+    $upd = array_values(array_diff($cols, $keys));
+    if (db_is_sqlite()) {
+        $set = $upd ? 'DO UPDATE SET ' . implode(',', array_map(fn($c) => "$c = excluded.$c", $upd)) : 'DO NOTHING';
+        $sql = "INSERT INTO $table (" . implode(',', $cols) . ") VALUES ($ph) ON CONFLICT(" . implode(',', $keys) . ") $set";
+    } else {
+        $set = $upd ? implode(',', array_map(fn($c) => "$c = VALUES($c)", $upd)) : $keys[0] . ' = ' . $keys[0];
+        $sql = "INSERT INTO $table (" . implode(',', $cols) . ") VALUES ($ph) ON DUPLICATE KEY UPDATE $set";
+    }
+    db_q($sql, array_values($row));
+}
+function db_insert_ignore(string $table, array $row): bool {
+    $cols = array_keys($row);
+    $ph = implode(',', array_fill(0, count($cols), '?'));
+    $verb = db_is_sqlite() ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+    return db_q("$verb INTO $table (" . implode(',', $cols) . ") VALUES ($ph)", array_values($row))->rowCount() > 0;
+}
+
+function kv_get(string $k, $def = null) { $v = db_val('SELECT v FROM kv WHERE k = ?', [$k]); return $v === null ? $def : json_decode($v, true); }
+function kv_set(string $k, $v): void { db_upsert('kv', ['k' => $k, 'v' => json_encode($v)], ['k']); }
+
+function db_migrate(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $have = 0;
+    try { $have = (int)$pdo->query("SELECT v FROM kv WHERE k = 'schema'")->fetchColumn(); } catch (Throwable $e) {}
+    if ($have >= 11) return;
+    if ($have >= 1) {
+        if ($have < 2) db_migrate_v2($pdo);
+        if ($have < 3) db_migrate_v3($pdo);
+        if ($have < 4) db_migrate_v4($pdo);
+        if ($have < 5) db_migrate_v5($pdo);
+        if ($have < 6) db_migrate_v6($pdo);
+        if ($have < 7) db_migrate_v7($pdo);
+        if ($have < 8) db_migrate_v8($pdo);
+        if ($have < 9) db_migrate_v9($pdo);
+        if ($have < 10) db_migrate_v10($pdo);
+        db_migrate_v11($pdo);
+        return;
+    }
+
+    $big = $sqlite ? 'INTEGER' : 'BIGINT';
+    $txt = $sqlite ? 'TEXT' : 'MEDIUMTEXT';
+    $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $auto = $sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT PRIMARY KEY AUTO_INCREMENT';
+    $blob = $sqlite ? 'BLOB' : 'MEDIUMBLOB';
+    $hash = $sqlite ? 'BLOB' : 'VARBINARY(20)';
+    $wr = $sqlite ? ' WITHOUT ROWID' : '';
+
+    $stmts = [
+        "CREATE TABLE IF NOT EXISTS kv (k {$str(190)} PRIMARY KEY, v $txt)$eng",
+        // every id ESI can name: characters, corporations, alliances, factions
+        "CREATE TABLE IF NOT EXISTS names (id $big PRIMARY KEY, cat {$str(20)} NOT NULL, name {$str(190)} NOT NULL, ticker {$str(10)}, corp_id $big, ally_id $big, updated $big NOT NULL DEFAULT 0)$eng",
+        "CREATE INDEX IF NOT EXISTS names_name ON names (name)",
+        "CREATE TABLE IF NOT EXISTS types (id $big PRIMARY KEY, name {$str(190)} NOT NULL, group_id $big NOT NULL DEFAULT 0, attrs $txt, updated $big NOT NULL DEFAULT 0)$eng",
+        "CREATE TABLE IF NOT EXISTS groups_ (id $big PRIMARY KEY, name {$str(190)} NOT NULL, category_id $big NOT NULL DEFAULT 0)$eng",
+        "CREATE TABLE IF NOT EXISTS systems (id $big PRIMARY KEY, name {$str(64)} NOT NULL, sec REAL NOT NULL DEFAULT 0, region_id $big NOT NULL DEFAULT 0, region {$str(64)} NOT NULL DEFAULT '')$eng",
+        "CREATE TABLE IF NOT EXISTS prices (type_id $big PRIMARY KEY, price REAL NOT NULL, updated $big NOT NULL)$eng",
+        "CREATE TABLE IF NOT EXISTS killmails (
+            id $big PRIMARY KEY, hash $hash NOT NULL, t $big NOT NULL, system_id $big NOT NULL,
+            ship_type_id $big NOT NULL, v_char $big, v_corp $big, v_ally $big, damage $big NOT NULL DEFAULT 0,
+            value $big NOT NULL DEFAULT 0, fitted $big NOT NULL DEFAULT 0, dropped $big NOT NULL DEFAULT 0, destroyed $big NOT NULL DEFAULT 0,
+            points INTEGER NOT NULL DEFAULT 0, solo INTEGER NOT NULL DEFAULT 0, npc INTEGER NOT NULL DEFAULT 0, n_att INTEGER NOT NULL DEFAULT 0,
+            fb_char $big, fb_corp $big, fb_ally $big, fb_ship $big,
+            public INTEGER NOT NULL DEFAULT 1, src {$str(10)} NOT NULL DEFAULT 'zkb', location_id $big, raw $blob NOT NULL, added $big NOT NULL, keep INTEGER NOT NULL DEFAULT 1)$eng",
+        "CREATE INDEX IF NOT EXISTS km_t ON killmails (t)",
+        "CREATE INDEX IF NOT EXISTS km_sys ON killmails (system_id, t)",
+        // who was on which mail: one row per pilot, and per corp / alliance / faction once per mail
+        "CREATE TABLE IF NOT EXISTS inv (eid $big NOT NULL, kid $big NOT NULL, r SMALLINT NOT NULL, PRIMARY KEY (eid, kid, r))$wr$eng",
+        "CREATE TABLE IF NOT EXISTS packs (id $auto, data $blob NOT NULL)$eng",
+        "CREATE TABLE IF NOT EXISTS roll (d INTEGER NOT NULL, c SMALLINT NOT NULL, eid $big NOT NULL, n INTEGER NOT NULL, v $big NOT NULL DEFAULT 0, PRIMARY KEY (d, c, eid))$wr$eng",
+        // running totals per entity per month (p = 0 is all time), see stats.php
+        "CREATE TABLE IF NOT EXISTS stat (p INTEGER NOT NULL, kind SMALLINT NOT NULL, eid $big NOT NULL, k INTEGER NOT NULL DEFAULT 0, ki $big NOT NULL DEFAULT 0, kp INTEGER NOT NULL DEFAULT 0, ks INTEGER NOT NULL DEFAULT 0, kf INTEGER NOT NULL DEFAULT 0, l INTEGER NOT NULL DEFAULT 0, li $big NOT NULL DEFAULT 0, PRIMARY KEY (p, kind, eid))$wr$eng",
+        "CREATE INDEX IF NOT EXISTS stat_eid ON stat (eid, p)",
+        "CREATE TABLE IF NOT EXISTS campaigns (id $auto, name {$str(120)} NOT NULL, blurb $txt, side_a $txt NOT NULL, side_b $txt NOT NULL, places $txt, start $big NOT NULL, end_t $big, visibility {$str(10)} NOT NULL DEFAULT 'public', created_by $big NOT NULL, created $big NOT NULL)$eng",
+        "CREATE TABLE IF NOT EXISTS wars (id $big PRIMARY KEY, ag_kind {$str(12)}, ag_id $big, df_kind {$str(12)}, df_id $big, allies $txt, declared $big, started $big, finished $big, retracted $big, mutual INTEGER NOT NULL DEFAULT 0, open_allies INTEGER NOT NULL DEFAULT 0, ag_isk REAL NOT NULL DEFAULT 0, ag_ships INTEGER NOT NULL DEFAULT 0, df_isk REAL NOT NULL DEFAULT 0, df_ships INTEGER NOT NULL DEFAULT 0, updated $big NOT NULL DEFAULT 0, km_page INTEGER NOT NULL DEFAULT 0, km_at $big NOT NULL DEFAULT 0)$eng",
+        "CREATE INDEX IF NOT EXISTS wars_ag ON wars (ag_id)",
+        "CREATE INDEX IF NOT EXISTS wars_df ON wars (df_id)",
+        "CREATE TABLE IF NOT EXISTS war_kills (war_id $big NOT NULL, kid $big NOT NULL, PRIMARY KEY (war_id, kid))$wr$eng",
+        "CREATE TABLE IF NOT EXISTS sites (id $auto, slug {$str(40)} NOT NULL, kind {$str(12)} NOT NULL, eid $big NOT NULL, name {$str(120)}, banner $txt, webhook $txt, webhook_min REAL NOT NULL DEFAULT 0, last_notified $big NOT NULL DEFAULT 0, status {$str(10)} NOT NULL DEFAULT 'pending', requested_by $big, created $big NOT NULL, approved $big, settings $txt, logo {$str(80)}, note $txt, owner_hash {$str(64)})$eng",
+        "CREATE TABLE IF NOT EXISTS site_admins (site_id $big NOT NULL, char_id $big NOT NULL, added_by $big, added $big NOT NULL, owner_hash {$str(64)}, PRIMARY KEY (site_id, char_id))$eng",
+        "CREATE TABLE IF NOT EXISTS site_log (id $auto, site_id $big NOT NULL, char_id $big, what $txt NOT NULL, at $big NOT NULL)$eng",
+        "CREATE INDEX IF NOT EXISTS site_log_site ON site_log (site_id, id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS sites_slug ON sites (slug)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS sites_ent ON sites (kind, eid)",
+        "CREATE TABLE IF NOT EXISTS comments (id $auto, kill_id $big NOT NULL, author $big NOT NULL, body $txt NOT NULL, created $big NOT NULL)$eng",
+        "CREATE INDEX IF NOT EXISTS comments_kill ON comments (kill_id, id)",
+        "CREATE INDEX IF NOT EXISTS comments_new ON comments (created)",
+        "CREATE TABLE IF NOT EXISTS users (
+            character_id $big PRIMARY KEY, name {$str(190)} NOT NULL, corp_id $big, ally_id $big, owner_hash {$str(64)},
+            scopes $txt, refresh $txt, roles $txt, is_admin INTEGER NOT NULL DEFAULT 0,
+            created $big NOT NULL, last_login $big NOT NULL, last_sync $big NOT NULL DEFAULT 0, main_id $big)$eng",
+        "CREATE INDEX IF NOT EXISTS users_main ON users (main_id)",
+        "CREATE TABLE IF NOT EXISTS boards (
+            id $auto, kind {$str(10)} NOT NULL, entity_id $big NOT NULL, visibility {$str(10)} NOT NULL DEFAULT 'public',
+            created_by $big NOT NULL, created $big NOT NULL, backfill_page INTEGER NOT NULL DEFAULT 0, backfill_done INTEGER NOT NULL DEFAULT 0,
+            webhook $txt, webhook_min REAL NOT NULL DEFAULT 0, last_notified $big NOT NULL DEFAULT 0, blurb $txt)$eng",
+        "CREATE UNIQUE INDEX IF NOT EXISTS boards_ent ON boards (kind, entity_id)",
+        // killmails waiting to be fetched from ESI (backfills, private sync, RedisQ without the mail)
+        "CREATE TABLE IF NOT EXISTS queue (kill_id $big PRIMARY KEY, hash {$str(64)} NOT NULL, zkb $txt, src {$str(10)} NOT NULL, prio INTEGER NOT NULL DEFAULT 5, tries INTEGER NOT NULL DEFAULT 0, added $big NOT NULL, tag {$str(40)})$eng",
+        "CREATE INDEX IF NOT EXISTS queue_tag ON queue (tag)",
+        "CREATE TABLE IF NOT EXISTS pulls (tag {$str(40)} PRIMARY KEY, kind {$str(12)} NOT NULL, entity_id $big NOT NULL, pages INTEGER NOT NULL DEFAULT 1, page INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, requested $big NOT NULL, done $big NOT NULL DEFAULT 0)$eng",
+        "CREATE TABLE IF NOT EXISTS watches (user_id $big NOT NULL, kind {$str(12)} NOT NULL, entity_id $big NOT NULL, created $big NOT NULL, PRIMARY KEY (user_id, kind, entity_id))$eng",
+        "CREATE INDEX IF NOT EXISTS watches_ent ON watches (kind, entity_id)",
+        "CREATE INDEX IF NOT EXISTS queue_prio ON queue (prio, added)",
+        "CREATE TABLE IF NOT EXISTS notes (kill_id $big NOT NULL, board_id $big NOT NULL, author $big NOT NULL, body $txt, tags $txt, updated $big NOT NULL, PRIMARY KEY (kill_id, board_id))$eng",
+    ];
+    foreach ($stmts as $s) {
+        if (!$sqlite) $s = str_replace('CREATE INDEX IF NOT EXISTS', 'CREATE INDEX', str_replace('CREATE UNIQUE INDEX IF NOT EXISTS', 'CREATE UNIQUE INDEX', $s));
+        try { $pdo->exec($s); } catch (PDOException $e) { if ($sqlite || !str_contains($e->getMessage(), 'Duplicate key name')) throw $e; }
+    }
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '11')" : "REPLACE INTO kv (k, v) VALUES ('schema', '11')")->execute();
+}
+
+/** 10 → 11: board owners and admins are pinned to their EVE account, like the site owner. */
+function db_migrate_v11(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    foreach (['sites', 'site_admins'] as $t) { try { $pdo->exec("ALTER TABLE $t ADD COLUMN owner_hash {$str(64)}"); } catch (Throwable $e) {} }
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '11')" : "REPLACE INTO kv (k, v) VALUES ('schema', '11')")->execute();
+}
+
+/** 9 → 10: board admin panels: settings, logos, extra admins, activity log. */
+function db_migrate_v10(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT'; $txt = $sqlite ? 'TEXT' : 'MEDIUMTEXT'; $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    $auto = $sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT AUTO_INCREMENT PRIMARY KEY';
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    foreach (["settings $txt", "logo {$str(80)}", "note $txt"] as $col) { try { $pdo->exec("ALTER TABLE sites ADD COLUMN $col"); } catch (Throwable $e) {} }
+    $pdo->exec("CREATE TABLE IF NOT EXISTS site_admins (site_id $big NOT NULL, char_id $big NOT NULL, added_by $big, added $big NOT NULL, PRIMARY KEY (site_id, char_id))$eng");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS site_log (id $auto, site_id $big NOT NULL, char_id $big, what $txt NOT NULL, at $big NOT NULL)$eng");
+    try { $pdo->exec($sqlite ? 'CREATE INDEX IF NOT EXISTS site_log_site ON site_log (site_id, id)' : 'CREATE INDEX site_log_site ON site_log (site_id, id)'); } catch (Throwable $e) {}
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '10')" : "REPLACE INTO kv (k, v) VALUES ('schema', '10')")->execute();
+}
+
+/** 8 → 9: hosted boards on subdomains. */
+function db_migrate_v9(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT'; $txt = $sqlite ? 'TEXT' : 'MEDIUMTEXT'; $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    $auto = $sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT AUTO_INCREMENT PRIMARY KEY';
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS sites (id $auto, slug {$str(40)} NOT NULL, kind {$str(12)} NOT NULL, eid $big NOT NULL, name {$str(120)}, banner $txt, webhook $txt, webhook_min REAL NOT NULL DEFAULT 0, last_notified $big NOT NULL DEFAULT 0, status {$str(10)} NOT NULL DEFAULT 'pending', requested_by $big, created $big NOT NULL, approved $big)$eng");
+    foreach (['sites_slug ON sites (slug)', 'sites_ent ON sites (kind, eid)'] as $ix) { try { $pdo->exec($sqlite ? "CREATE UNIQUE INDEX IF NOT EXISTS $ix" : "CREATE UNIQUE INDEX $ix"); } catch (Throwable $e) {} }
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '9')" : "REPLACE INTO kv (k, v) VALUES ('schema', '9')")->execute();
+}
+
+/** 7 → 8: wars. */
+function db_migrate_v8(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT'; $txt = $sqlite ? 'TEXT' : 'MEDIUMTEXT'; $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'; $wr = $sqlite ? ' WITHOUT ROWID' : '';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS wars (id $big PRIMARY KEY, ag_kind {$str(12)}, ag_id $big, df_kind {$str(12)}, df_id $big, allies $txt, declared $big, started $big, finished $big, retracted $big, mutual INTEGER NOT NULL DEFAULT 0, open_allies INTEGER NOT NULL DEFAULT 0, ag_isk REAL NOT NULL DEFAULT 0, ag_ships INTEGER NOT NULL DEFAULT 0, df_isk REAL NOT NULL DEFAULT 0, df_ships INTEGER NOT NULL DEFAULT 0, updated $big NOT NULL DEFAULT 0, km_page INTEGER NOT NULL DEFAULT 0, km_at $big NOT NULL DEFAULT 0)$eng");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS war_kills (war_id $big NOT NULL, kid $big NOT NULL, PRIMARY KEY (war_id, kid))$wr$eng");
+    foreach (['wars_ag ON wars (ag_id)', 'wars_df ON wars (df_id)'] as $ix) { try { $pdo->exec($sqlite ? "CREATE INDEX IF NOT EXISTS $ix" : "CREATE INDEX $ix"); } catch (Throwable $e) {} }
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '8')" : "REPLACE INTO kv (k, v) VALUES ('schema', '8')")->execute();
+}
+
+/** 6 → 7: campaigns and kill comments. */
+function db_migrate_v7(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT'; $txt = $sqlite ? 'TEXT' : 'MEDIUMTEXT'; $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    $auto = $sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT PRIMARY KEY AUTO_INCREMENT'; $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS campaigns (id $auto, name {$str(120)} NOT NULL, blurb $txt, side_a $txt NOT NULL, side_b $txt NOT NULL, places $txt, start $big NOT NULL, end_t $big, visibility {$str(10)} NOT NULL DEFAULT 'public', created_by $big NOT NULL, created $big NOT NULL)$eng");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS comments (id $auto, kill_id $big NOT NULL, author $big NOT NULL, body $txt NOT NULL, created $big NOT NULL)$eng");
+    foreach (['comments_kill ON comments (kill_id, id)', 'comments_new ON comments (created)'] as $ix) {
+        try { $pdo->exec($sqlite ? "CREATE INDEX IF NOT EXISTS $ix" : "CREATE INDEX $ix"); } catch (Throwable $e) {}
+    }
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '7')" : "REPLACE INTO kv (k, v) VALUES ('schema', '7')")->execute();
+}
+
+/** 5 → 6: running totals for rankings and the stats box. Older mails are counted later by the history job. */
+function db_migrate_v6(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS stat (p INTEGER NOT NULL, kind SMALLINT NOT NULL, eid $big NOT NULL, k INTEGER NOT NULL DEFAULT 0, ki $big NOT NULL DEFAULT 0, kp INTEGER NOT NULL DEFAULT 0, ks INTEGER NOT NULL DEFAULT 0, kf INTEGER NOT NULL DEFAULT 0, l INTEGER NOT NULL DEFAULT 0, li $big NOT NULL DEFAULT 0, PRIMARY KEY (p, kind, eid))" . ($sqlite ? ' WITHOUT ROWID' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'));
+    try { $pdo->exec($sqlite ? 'CREATE INDEX IF NOT EXISTS stat_eid ON stat (eid, p)' : 'CREATE INDEX stat_eid ON stat (eid, p)'); } catch (Throwable $e) {}
+    try { $pdo->exec("ALTER TABLE roll ADD COLUMN v $big NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
+    $kv = fn($k, $v) => $pdo->prepare($sqlite ? 'INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)' : 'REPLACE INTO kv (k, v) VALUES (?, ?)')->execute([$k, $v]);
+    $kv('stat_bf', json_encode(['t0' => time(), 'cur' => 0, 'n' => 0]));
+    $kv('schema', '6');
+}
+
+/** 4 → 5: 1.6.0 had a scans table; it is gone again. */
+function db_migrate_v5(PDO $pdo): void {
+    $pdo->exec('DROP TABLE IF EXISTS scans');
+    $sqlite = db_is_sqlite($pdo);
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '5')" : "REPLACE INTO kv (k, v) VALUES ('schema', '5')")->execute();
+}
+
+/** 3 → 4: compact storage. Packs every stored mail, builds `inv`, drops `attackers` and the victim indexes. */
+function db_migrate_v4(PDO $pdo): void {
+    @set_time_limit(0);
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT';
+    $wr = $sqlite ? ' WITHOUT ROWID' : '';
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $pdo->exec("CREATE TABLE IF NOT EXISTS inv (eid $big NOT NULL, kid $big NOT NULL, r SMALLINT NOT NULL, PRIMARY KEY (eid, kid, r))$wr$eng");
+    $pdo->exec('CREATE TABLE IF NOT EXISTS packs (id ' . ($sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT PRIMARY KEY AUTO_INCREMENT') . ', data ' . ($sqlite ? 'BLOB' : 'MEDIUMBLOB') . " NOT NULL)$eng");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS roll (d INTEGER NOT NULL, c SMALLINT NOT NULL, eid $big NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (d, c, eid))$wr$eng");
+    if (!$sqlite) $pdo->exec('ALTER TABLE killmails MODIFY raw MEDIUMBLOB NOT NULL, MODIFY hash VARBINARY(64) NOT NULL');
+    // repack in batches
+    $last = 0;
+    $sel = $pdo->prepare('SELECT * FROM killmails WHERE id > ? ORDER BY id LIMIT 1000');
+    $upd = $pdo->prepare('UPDATE killmails SET raw = ?, hash = ? WHERE id = ?');
+    $ins = $pdo->prepare(($sqlite ? 'INSERT OR IGNORE' : 'INSERT IGNORE') . ' INTO inv (eid, kid, r) VALUES (?, ?, ?)');
+    while (true) {
+        $sel->execute([$last]);
+        $rows = $sel->fetchAll(PDO::FETCH_ASSOC);
+        if (!$rows) break;
+        $pdo->beginTransaction();
+        foreach ($rows as $r) {
+            $last = (int)$r['id'];
+            $km = raw_unpack((string)$r['raw']);
+            if (!$km) continue;
+            $h = (string)$r['hash'];
+            $upd->execute([km_pack($km), preg_match('/^[0-9a-f]{40}$/', $h) ? hex2bin($h) : $h, $r['id']]);
+            foreach (inv_rows($km) as [$eid, $role]) $ins->execute([$eid, $r['id'], $role]);
+        }
+        $pdo->commit();
+    }
+    $pdo->exec('DROP TABLE IF EXISTS attackers');
+    kv_set('pack_cursor', 0);
+    pack_compact(microtime(true) + 86400, 0);
+    foreach (['km_vchar', 'km_vcorp', 'km_vally', 'km_value', 'km_keep'] as $ix) {
+        try { $pdo->exec($sqlite ? "DROP INDEX IF EXISTS $ix" : "DROP INDEX $ix ON killmails"); } catch (Throwable $e) {}
+    }
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '4')" : "REPLACE INTO kv (k, v) VALUES ('schema', '4')")->execute();
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('vacuum', 'true')" : "REPLACE INTO kv (k, v) VALUES ('vacuum', 'true')")->execute();
+}
+
+/** 2 → 3: keep flag for retention, tagged queue, history pulls, watchlists. */
+function db_migrate_v3(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT';
+    $str = fn($n) => $sqlite ? 'TEXT' : "VARCHAR($n)";
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $ine = $sqlite ? 'IF NOT EXISTS ' : '';
+    $pdo->exec('ALTER TABLE killmails ADD COLUMN keep INTEGER NOT NULL DEFAULT 1');
+    $pdo->exec("CREATE INDEX {$ine}km_keep ON killmails (keep, t)");
+    $pdo->exec("ALTER TABLE queue ADD COLUMN tag {$str(40)}");
+    $pdo->exec("CREATE INDEX {$ine}queue_tag ON queue (tag)");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS pulls (tag {$str(40)} PRIMARY KEY, kind {$str(12)} NOT NULL, entity_id $big NOT NULL, pages INTEGER NOT NULL DEFAULT 1, page INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, requested $big NOT NULL, done $big NOT NULL DEFAULT 0)$eng");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS watches (user_id $big NOT NULL, kind {$str(12)} NOT NULL, entity_id $big NOT NULL, created $big NOT NULL, PRIMARY KEY (user_id, kind, entity_id))$eng");
+    $pdo->exec("CREATE INDEX {$ine}watches_ent ON watches (kind, entity_id)");
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '3')" : "REPLACE INTO kv (k, v) VALUES ('schema', '3')")->execute();
+}
+
+/** 1 → 2: alts (users.main_id). */
+function db_migrate_v2(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $pdo->exec('ALTER TABLE users ADD COLUMN main_id ' . ($sqlite ? 'INTEGER' : 'BIGINT'));
+    $pdo->exec('CREATE INDEX ' . ($sqlite ? 'IF NOT EXISTS ' : '') . 'users_main ON users (main_id)');
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '2')" : "REPLACE INTO kv (k, v) VALUES ('schema', '2')")->execute();
+}

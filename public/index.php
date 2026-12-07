@@ -1,0 +1,97 @@
+<?php
+require __DIR__ . '/boot.php';
+session_boot();
+$site = htmlspecialchars((string)cfg('site_name', 'Wrecklog'));
+// asset version: the release plus the files' own timestamps, so an update from GitHub that changes app.js
+// without a new release number still gets a fresh URL past browsers, the service worker and Cloudflare
+$v = WL_VERSION . '-' . substr(md5(implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
+// the page shell is tiny and says whose board this is: never keep a copy anywhere
+header('Cache-Control: no-cache, private');
+header('Vary: Host');
+// hosted boards load Wrecklog's own files from the main site, so every board shares one cached copy
+// in Cloudflare and in browsers; a new subdomain never starts with an empty cache
+$A = '';
+// a hosted board's own subdomain: its name and logo instead of Wrecklog's
+$hs = site_current();
+if ($hs) $A = htmlspecialchars(rtrim((string)cfg('site_url', ''), '/') . '/');
+if ($hs && isset($hs['missing'])) {
+    http_response_code(404);
+    $main = htmlspecialchars(rtrim((string)cfg('site_url', ''), '/'));
+    $slug = htmlspecialchars($hs['missing']);
+    $msg = !empty($hs['off'])
+        ? "<h1>This board is switched off</h1><p>The killboard at <b>$slug</b> has been suspended by the site admin." . ($hs['note'] !== '' ? ' Reason: ' . htmlspecialchars($hs['note']) : '') . '</p>'
+        : "<h1>No killboard here yet</h1><p>Nothing is set up at <b>$slug</b>. If you lead an alliance or corporation, you can ask for this address.</p>";
+    echo "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>No killboard here</title><link rel=\"stylesheet\" href=\"{$A}assets/app.css?v=$v\"></head><body><main class=\"wrap nohost\">$msg<p><a class=\"btn pri\" href=\"$main/#/getkb\">Get a killboard</a> <a class=\"btn\" href=\"$main/\">Go to $site</a></p></main></body></html>";
+    exit;
+}
+$hp = $hs ? site_public($hs) : null;
+$brand = $site;
+if ($hp) $site = htmlspecialchars($hp['name']);
+$logo = $hp ? ($hp['logo'] ?: 'https://images.evetech.net/' . ($hp['kind'] === 'alliance' ? 'alliances' : 'corporations') . '/' . $hp['id'] . '/logo?size=64') : null;
+// theme and background: the board's own, or the main site's. Every value in it was checked when it was saved (looks.php)
+$look = $hp ? $hp['look'] : look_body(main_look());
+?><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><?= $site ?></title>
+<meta name="description" content="<?= $hp ? $site . ': kills and losses, live from EVE Online.' : $site . ': personal and corporation killboards for EVE Online.' ?>">
+<link rel="preconnect" href="https://images.evetech.net">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<!-- fonts load without holding up the first paint; text shows in a system font for a moment if they are slow -->
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap"></noscript>
+<link rel="stylesheet" href="<?= $A ?>assets/app.css?v=<?= $v ?>">
+<script>/* the visitor's display settings, applied before the page draws so nothing jumps */try{var d=JSON.parse(localStorage.getItem('wl-display')||'{}')||{},h=document.documentElement;if(d.fz)h.classList.add('fz'+d.fz);['cb','hc','dense','rm'].forEach(function(k){if(d[k])h.classList.add(k)});if(d.tz==='local')h.dataset.tz='local';
+/* and their language: the one they picked, else the browser's first one Wrecklog has, else English. The words start loading now */
+var L=d.lang||'',ns=navigator.languages||[navigator.language||''];for(var i=0;i<ns.length&&!L;i++){var c=String(ns[i]).slice(0,2).toLowerCase();if(/^(en|de|fr|ru|es|ja|zh|ko)$/.test(c))L=c}
+if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetch('<?= $A ?>assets/i18n/'+L+'.json?v=<?= $v ?>').then(function(r){return r.ok?r.json():null}).catch(function(){return null})}}catch(e){}</script>
+<meta name="theme-color" content="#05070a">
+<link rel="manifest" href="manifest.php">
+<link rel="alternate" type="application/rss+xml" title="<?= $site ?>: latest kills" href="rss.php">
+<link rel="apple-touch-icon" href="<?= $A ?>assets/icons/apple-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%235fb4d6' stroke-width='2.5'/%3E%3Cpath d='M16 6v20M6 16h20' stroke='%23d0533a' stroke-width='2.5'/%3E%3C/svg%3E">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
+</head>
+<body data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
+<header class="top">
+ <div class="wrap">
+  <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= $logo ?>" width="30" height="30" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="#5fb4d6" stroke-width="2"/><circle cx="16" cy="16" r="7" fill="none" stroke="#5fb4d6" stroke-opacity=".5" stroke-width="1.5"/><path d="M16 4v8M16 20v8M4 16h8M20 16h8" stroke="#d0533a" stroke-width="2"/></svg><?= $site ?></a><?php endif ?>
+  <nav class="nav" aria-label="Main">
+   <a href="#/" data-v="front">Kills</a>
+   <a href="#/kills" data-v="kills">Explore</a>
+   <a href="#/battles" data-v="battles">Battles</a>
+   <a href="#/scan" data-v="scan">Scan</a>
+<?php if ($hp): ?>
+   <a href="#/<?= $hp['kind'] ?>/<?= $hp['id'] ?>" data-v="<?= $hp['kind'] ?>">Stats and intel</a>
+   <a href="#/report" data-v="report">Reports</a>
+<?php else: ?>
+   <a href="#/ranks" data-v="ranks">Rankings</a>
+   <a href="#/campaigns" data-v="campaigns">Campaigns</a>
+   <a href="#/getkb" data-v="getkb" hidden id="nav-getkb">Get a killboard</a>
+<?php endif ?>
+   <a href="#/me" data-v="me" hidden id="nav-me">My board</a>
+   <a href="#/corp" data-v="corp" hidden id="nav-corp">Corp board</a>
+   <a href="#/watch" data-v="watch" hidden id="nav-watch">Watchlist</a>
+  </nav>
+  <div class="srch" role="search"><input id="sq" type="search" placeholder="Search pilots, corps, alliances, ships, systems" aria-label="Search" autocomplete="off"><div class="sres" id="sres" hidden></div></div>
+  <div class="clock" aria-label="EVE time">EVE <b id="clk">--:--</b></div>
+  <button class="dspbtn" type="button" data-dsp aria-haspopup="dialog" title="Display settings: text size, colours, contrast, times"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg><span class="vh">Display settings</span></button>
+  <div id="acct"><?php if ($hp): ?><a class="btn" href="<?= htmlspecialchars($hp['main']) ?>/#/<?= $hp['kind'] ?>/<?= $hp['id'] ?>">Full page on <?= $brand ?></a><?php endif ?></div>
+ </div>
+</header>
+<div id="updbar" class="updbar" hidden></div>
+<main id="main"><div class="skel">Loading…</div></main>
+<footer class="wrap foot">
+ <p><?= $site ?> runs on data from zKillboard, EVE-KILL and CCP's ESI. Ship models are EVE Online game assets from EstamelGG's EVE Model Gallery (non-commercial). Ship renders and icons come from CCP's image server.</p>
+ <p><button class="lnk" type="button" data-dsp>Display settings</button> · text size, colour-blind friendly colours, high contrast, local times. Press <kbd>?</kbd> for keyboard shortcuts.</p>
+ <p id="ver"></p>
+ <p>EVE Online and all related logos and assets are trademarks or registered trademarks of CCP hf. This site is not affiliated with or endorsed by CCP.</p>
+</footer>
+<!-- the 3D viewer and three.js load only when a kill page needs them -->
+<script src="<?= $A ?>assets/app.js?v=<?= $v ?>" data-viewer="<?= $A ?>assets/viewer.js?v=<?= $v ?>"></script>
+<script>if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=<?= $v ?><?= $A ? '&shared=1' : '' ?>').catch(() => {}));</script>
+</body>
+</html>

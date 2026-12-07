@@ -1,0 +1,153 @@
+<?php
+/* Updates from GitHub.
+   The site compares the installed commit with the newest commit on your repo's branch and tells admins
+   what changed. "Update now" only leaves a request: the background jobs (cron/feed.php) download the
+   branch as a tarball and copy it over the install, so the web server never writes code.
+   Never touched: src/config.php, .env, data/, .git/. */
+
+const UPD_KEEP = ['src/config.php', '.env', 'data/', '.git/'];
+
+function upd_repo(): ?string {
+    $r = trim((string)cfg('update_repo', ''));
+    return preg_match('~^[\w.-]+/[\w.-]+$~', $r) ? $r : null;
+}
+function upd_branch(): string { $b = trim((string)cfg('update_branch', 'main')); return preg_match('~^[\w./-]+$~', $b) ? $b : 'main'; }
+function upd_gh(string $path, bool $raw = false) {
+    $h = ['Accept: ' . ($raw ? 'application/octet-stream' : 'application/vnd.github+json'), 'X-GitHub-Api-Version: 2022-11-28'];
+    if ($t = trim((string)cfg('update_token', ''))) $h[] = 'Authorization: Bearer ' . $t;
+    $r = http_req('GET', 'https://api.github.com' . $path, $h, null, $raw ? 120 : 20);
+    if ($raw) return $r['status'] === 200 ? $r['body'] : null;
+    if ($r['status'] !== 200) {
+        $j = json_decode($r['body'], true);
+        throw new RuntimeException('GitHub said ' . ($r['status'] ?: 'nothing') . ': ' . ($j['message'] ?? 'no answer'));
+    }
+    return json_decode($r['body'], true);
+}
+
+/** What is installed: commit and when. A zip install has no commit until its first update. */
+function upd_installed(?string $root = null): array {
+    $root ??= WL_ROOT;
+    $f = "$root/data/installed.json";
+    $j = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
+    return is_array($j) ? $j : ['sha' => null, 'at' => null, 'version' => WL_VERSION];
+}
+
+/** Ask GitHub what's new. Cached for 6 hours unless $force. */
+function upd_check(bool $force = false, ?string $root = null): array {
+    $s = kv_get('update', []);
+    $repo = upd_repo();
+    if (!$repo) return ['configured' => false] + upd_status_extra();
+    if (!$force && ($s['checked'] ?? 0) > time() - 6 * 3600 && ($s['repo'] ?? '') === $repo) return $s + upd_status_extra();
+    $br = upd_branch();
+    $s = ['configured' => true, 'repo' => $repo, 'branch' => $br, 'checked' => time(), 'error' => null] + array_intersect_key($s, array_flip(['requested', 'running', 'last']));
+    try {
+        $head = upd_gh("/repos/$repo/commits/" . rawurlencode($br));
+        $s['head'] = ['sha' => $head['sha'], 'date' => strtotime($head['commit']['committer']['date'] ?? 'now'), 'msg' => strtok((string)($head['commit']['message'] ?? ''), "\n")];
+        $inst = upd_installed($root);
+        $s['ahead'] = null; $s['commits'] = []; $s['rebuild'] = false; $s['setup'] = false;
+        if ($inst['sha'] && $inst['sha'] !== $head['sha']) {
+            $cmp = upd_gh("/repos/$repo/compare/{$inst['sha']}...{$head['sha']}");
+            $s['ahead'] = (int)($cmp['ahead_by'] ?? 0);
+            foreach (array_reverse($cmp['commits'] ?? []) as $c) $s['commits'][] = ['sha' => substr($c['sha'], 0, 7), 'msg' => strtok((string)$c['commit']['message'], "\n"),
+                'date' => strtotime($c['commit']['committer']['date'] ?? 'now'), 'by' => $c['commit']['author']['name'] ?? ''];
+            $s['commits'] = array_slice($s['commits'], 0, 50);
+            foreach ($cmp['files'] ?? [] as $f) {
+                if (preg_match('~(^|/)docker/|(^|/)docker-compose\.yml$~', $f['filename'])) $s['rebuild'] = true;
+                if (preg_match('~(^|/)windows/setup\.ps1$~', $f['filename'])) $s['setup'] = true;
+            }
+        }
+        $s['available'] = !$inst['sha'] || $inst['sha'] !== $head['sha'];
+    } catch (Throwable $e) {
+        $s['error'] = $e->getMessage();
+    }
+    kv_set('update', $s);
+    return $s + upd_status_extra();
+}
+function upd_status_extra(): array {
+    $i = upd_installed();
+    return ['installed' => $i, 'docker' => (bool)getenv('WRECKLOG_DOCKER'), 'version' => WL_VERSION];
+}
+
+/** Admin asked for an update: the jobs runner picks it up within a minute. */
+function upd_request(): void {
+    $s = kv_get('update', []);
+    if (empty($s['head']['sha'])) throw new RuntimeException('Check for updates first.');
+    $s['requested'] = time(); $s['last'] = null;
+    kv_set('update', $s);
+}
+
+/** Download the branch head and copy it over the install. Called from cron/feed.php (or cron/update.php). */
+function upd_apply(?string $root = null, ?string $sha = null): array {
+    $root ??= WL_ROOT;
+    $repo = upd_repo();
+    if (!$repo) throw new RuntimeException('update_repo is not set.');
+    $s = kv_get('update', []);
+    $sha ??= $s['head']['sha'] ?? null;
+    if (!$sha || !preg_match('/^[0-9a-f]{40}$/', $sha)) throw new RuntimeException('No commit to update to; check for updates first.');
+    $s['running'] = time(); kv_set('update', $s);
+    $work = "$root/data/update";
+    hist_rmdir($work);
+    @mkdir($work, 0775, true);
+    try {
+        $tgz = upd_gh("/repos/$repo/tarball/$sha", true);
+        if (!$tgz || strlen($tgz) < 100) throw new RuntimeException('Could not download the update from GitHub.');
+        // a name per commit: PHP's archive reader remembers archives by path within one run
+        file_put_contents("$work/$sha.tar.gz", $tgz);
+        (new PharData("$work/$sha.tar.gz"))->extractTo("$work/x", null, true);
+        // the repo may hold the site at its top, or inside one folder
+        $src = null;
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$work/x", FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $f)
+            if ($f->isFile() && str_ends_with(str_replace('\\', '/', $f->getPathname()), '/src/bootstrap.php') && is_file(dirname($f->getPath()) . '/public/index.php')) { $src = dirname($f->getPath()); break; }
+        if (!$src) throw new RuntimeException('That commit does not contain Wrecklog (no src/bootstrap.php and public/index.php).');
+        $files = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS)) as $f) {
+            $rel = str_replace('\\', '/', substr($f->getPathname(), strlen($src) + 1));
+            if (upd_protected($rel)) continue;
+            $files[] = $rel;
+        }
+        // copy new and changed files
+        $changed = 0;
+        foreach ($files as $rel) {
+            $to = "$root/$rel";
+            if (is_file($to) && md5_file($to) === md5_file("$src/$rel")) continue;
+            @mkdir(dirname($to), 0775, true);
+            if (!copy("$src/$rel", "$to.upd") || !rename("$to.upd", $to)) throw new RuntimeException("Could not write $rel (permissions?).");
+            $changed++;
+        }
+        // delete files the previous update installed that this one no longer has
+        $removed = 0;
+        $old = is_file("$root/data/manifest.json") ? (json_decode((string)file_get_contents("$root/data/manifest.json"), true) ?: []) : [];
+        foreach (array_diff($old, $files) as $rel) if (!upd_protected($rel) && is_file("$root/$rel")) { @unlink("$root/$rel"); $removed++; }
+        file_put_contents("$root/data/manifest.json", json_encode(array_values($files)));
+        $prev = upd_installed($root);
+        file_put_contents("$root/data/installed.json", json_encode(['sha' => $sha, 'at' => time(), 'from' => $prev['sha'], 'repo' => $repo]));
+        $s = kv_get('update', []);
+        $s['running'] = null; $s['requested'] = null;
+        $s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha, 'changed' => $changed, 'removed' => $removed, 'rebuild' => !empty($s['rebuild']), 'setup' => !empty($s['setup'])];
+        $s['available'] = false; $s['ahead'] = 0; $s['commits'] = [];
+        kv_set('update', $s);
+        wl_log("update: installed " . substr($sha, 0, 7) . " ($changed files changed, $removed removed)");
+        return $s['last'];
+    } catch (Throwable $e) {
+        $s = kv_get('update', []);
+        $s['running'] = null; $s['requested'] = null;
+        $s['last'] = ['ok' => false, 'at' => time(), 'error' => $e->getMessage()];
+        kv_set('update', $s);
+        wl_log('update failed: ' . $e->getMessage());
+        return $s['last'];
+    } finally {
+        hist_rmdir($work);
+    }
+}
+function upd_protected(string $rel): bool {
+    foreach (UPD_KEEP as $k) if ($rel === $k || (str_ends_with($k, '/') && str_starts_with($rel, $k))) return true;
+    return false;
+}
+
+/** Run a pending request (from the jobs runner). */
+function upd_run_pending(): void {
+    $s = kv_get('update', []);
+    if (empty($s['requested'])) return;
+    if (!empty($s['running']) && $s['running'] > time() - 600) return;
+    upd_apply();
+}
