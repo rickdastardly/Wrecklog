@@ -491,6 +491,13 @@ function lookProblem(c) {
   if (cr(c.ac, c.pa) < 3) return 'The accent colour is too close to the panel colour to stand out. Pick a brighter accent.';
   return '';
 }
+/* A saved look shows at once in this site's other open tabs too, not only after they reload */
+const LOOK_BC = (() => { try { return new BroadcastChannel('wl-look'); } catch (e) { return null; } })();
+function lookShare(L) { try { LOOK_BC && LOOK_BC.postMessage({host: location.host, look: JSON.parse(JSON.stringify(L))}); } catch (e) {} }
+if (LOOK_BC) LOOK_BC.onmessage = e => {
+  if (!e.data || e.data.host !== location.host || !e.data.look) return;
+  const keep = boardLook; boardLook = null; lookPreview(e.data.look); boardLook = keep && {t: document.body.dataset.theme, s: document.body.getAttribute('style') || '', c: document.body.className};
+};
 function lookRestore() { if (boardLook) { const b = document.body; b.dataset.theme = boardLook.t; b.setAttribute('style', boardLook.s); b.className = boardLook.c; boardLook = null; } }
 
 /**
@@ -531,11 +538,14 @@ function lookEditor(host, d, save, upload) {
     if (f.dim) f.dim.oninput = () => { L.bg.dim = +f.dim.value; $('.hint', f.dim.parentElement).textContent = f.dim.value + '%'; lookPreview(L); };
     if (f.bgfile) f.bgfile.onchange = () => { const file = f.bgfile.files[0], m = $('.upm', f); if (!file) return;
       if (file.size > 6291456) { m.textContent = 'That file is over 6 MB.'; return; }
-      const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { const nl = await upload(rd.result); L.bg = nl.bg; lookPreview(L); boardLook = null; draw(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
+      const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { const nl = await upload(rd.result); L.bg = nl.bg; lookPreview(L); boardLook = null; lookShare(L); draw(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
     f.onsubmit = async e => { e.preventDefault(); const m = $('.row .msg', f); m.textContent = 'Saving…';
       const body = {theme: L.theme, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, scene: L.bg.scene, dim: L.bg.dim}};
       if (L.theme === 'custom') body.custom = L.custom;
-      try { const r = await save(body); m.textContent = r.changed && r.changed.length ? 'Saved. Visitors see it now.' : 'Nothing changed.'; boardLook = null; d.look = JSON.parse(JSON.stringify(L)); } catch (x) { m.textContent = x.message; } };
+      // keep the look from the moment Save is pressed, so leaving before the answer comes back doesn't undo it
+      const was = boardLook; boardLook = null;
+      try { const r = await save(body); m.textContent = r.changed && r.changed.length ? 'Saved. Visitors see it now.' : 'Nothing changed.'; d.look = JSON.parse(JSON.stringify(L)); lookShare(L); }
+      catch (x) { m.textContent = x.message; boardLook = was; } };
   };
   draw();
 }

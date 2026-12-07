@@ -395,6 +395,10 @@ ok(!empty(kv_get('update')['requested']), 'Update now leaves a request for the j
 $r = upd_apply($target);
 ok($r['ok'] && !is_file("$target/NEWFILE.md") && str_contains(file_get_contents("$target/public/assets/app.css"), 'v-b'), 'second update applied; file dropped upstream removed');
 ok(empty(kv_get('update')['requested']) && upd_installed($target)['from'] === $sha1, 'request cleared, previous commit remembered');
+// Update now pressed on an old check (it still says sha1 is newest): the jobs runner asks GitHub again and installs sha2
+$s = kv_get('update'); $s['head']['sha'] = $sha1; $s['requested'] = time(); kv_set('update', $s);
+upd_run_pending($target);
+ok(upd_installed($target)['sha'] === $sha2 && empty(kv_get('update')['requested']), 'Update now installs the newest commit, even when the last check is out of date');
 file_put_contents("$gh/head", str_repeat('d', 40));
 upd_check(true, $target);
 ok(!upd_apply($target)['ok'] && is_file("$target/public/index.php"), 'a failed download changes nothing');
@@ -888,6 +892,10 @@ usleep(300000);
 $second = (string)shell_exec('php -r ' . escapeshellarg($boot . ' db_begin(); db_val("SELECT COUNT(*) FROM kv"); db_q("INSERT OR REPLACE INTO kv (k, v) VALUES (\'lock-b\', \'1\')"); db_commit(); echo "b";') . ' 2>&1');
 $first = stream_get_contents($pa[1]); proc_close($hold);
 ok($first === 'a' && $second === 'b' && kv_get('lock-a') && kv_get('lock-b'), 'a second writer waits its turn instead of failing with "database is locked"' . ($second !== 'b' ? ': ' . trim($second) : ''));
+
+echo "Look editor\n";
+ok(str_contains($js, 'const was = boardLook; boardLook = null;') && str_contains($js, 'catch (x) { m.textContent = x.message; boardLook = was; }'), 'a saved look stays when leaving the page straight after Save, and a failed save is still undone on leaving');
+ok(str_contains($js, "new BroadcastChannel('wl-look')") && substr_count($js, 'lookShare(L)') >= 2, "a saved or uploaded look shows at once in the site's other open tabs");
 
 echo "Setup check\n";
 $chk = (string)shell_exec('WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php ' . escapeshellarg("$root/cron/check.php") . ' --offline 2>/dev/null; echo "exit=$?"');

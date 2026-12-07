@@ -150,9 +150,11 @@ function upd_protected(string $rel): bool {
 }
 
 /** Run a pending request (from the jobs runner). */
-function upd_run_pending(): void {
+function upd_run_pending(?string $root = null): void {
     $s = kv_get('update', []);
     if (empty($s['requested'])) return;
     if (!empty($s['running']) && $s['running'] > time() - 600) return;
-    upd_apply();
+    // ask GitHub again first, so a check made a while ago can't install an older commit than the newest
+    $c = upd_check(true, $root);
+    upd_apply($root, empty($c['error']) ? ($c['head']['sha'] ?? null) : null);
 }
