@@ -13,10 +13,15 @@ function upd_repo(): ?string {
 }
 function upd_branch(): string { $b = trim((string)cfg('update_branch', 'main')); return preg_match('~^[\w./-]+$~', $b) ? $b : 'main'; }
 function upd_gh(string $path, bool $raw = false) {
-    $h = ['Accept: ' . ($raw ? 'application/octet-stream' : 'application/vnd.github+json'), 'X-GitHub-Api-Version: 2022-11-28'];
+    // the tarball endpoint answers "Accept: application/octet-stream" with 415: ask as for any API call, and it redirects to the download
+    $h = ['Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28'];
     if ($t = trim((string)cfg('update_token', ''))) $h[] = 'Authorization: Bearer ' . $t;
     $r = http_req('GET', 'https://api.github.com' . $path, $h, null, $raw ? 120 : 20);
-    if ($raw) return $r['status'] === 200 ? $r['body'] : null;
+    if ($raw) {
+        if ($r['status'] === 200) return $r['body'];
+        wl_log("update: GitHub answered {$r['status']} for $path");
+        return null;
+    }
     if ($r['status'] !== 200) {
         $j = json_decode($r['body'], true);
         throw new RuntimeException('GitHub said ' . ($r['status'] ?: 'nothing') . ': ' . ($j['message'] ?? 'no answer'));

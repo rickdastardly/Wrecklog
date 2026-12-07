@@ -79,6 +79,8 @@ return function (string $method, string $url, ?string $body, array $headers = []
             ['sha' => $m[2], 'commit' => ['message' => 'Second change', 'committer' => ['date' => '2026-12-05T20:00:00Z'], 'author' => ['name' => 'Sam']]],
             ['sha' => str_repeat('c', 40), 'commit' => ['message' => "First change\nmore", 'committer' => ['date' => '2026-12-05T19:00:00Z'], 'author' => ['name' => 'Sam']]]],
             'files' => [['filename' => 'src/views.php'], ['filename' => 'docker/Dockerfile']]];
+        // like GitHub: the tarball endpoint refuses an octet-stream Accept header
+        if (preg_match('~/tarball/~', $path) && preg_grep('~^Accept:\s*application/octet-stream~i', $headers)) return ['__status' => 415];
         if (preg_match('~/tarball/([0-9a-f]{40})$~', $path, $m)) return is_file("$gh/{$m[1]}.tar.gz") ? file_get_contents("$gh/{$m[1]}.tar.gz") : null;
         return null;
     }
