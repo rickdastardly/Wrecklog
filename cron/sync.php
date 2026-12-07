@@ -28,6 +28,8 @@ systems_fill();
 $ws = war_sync(microtime(true) + 90);
 if ($ws['details'] || $ws['kills']) wl_log("sync: wars {$ws['details']} updated, {$ws['kills']} war kills queued");
 hull_classes();
+$tm = types_meta_backfill(microtime(true) + 60);
+if ($tm) wl_log("sync: meta groups for $tm item types");
 $packed = pack_compact(microtime(true) + 60);
 if ($packed) wl_log("sync: packed $packed mails");
 // after the storage upgrade, give the space back once (SQLite only; MySQL: OPTIMIZE TABLE killmails)

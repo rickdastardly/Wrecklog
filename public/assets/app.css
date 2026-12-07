@@ -864,3 +864,10 @@ img.bico{object-fit:contain}
 .icorow .hint{margin:0 0 8px}
 @media (max-width:560px){.icorow{flex-direction:column;align-items:flex-start}}
 .bico.px,.icoprev img.px{image-rendering:pixelated}
+/* module kind tags (Tech II, Faction, ...) on the fitting wheel and the item list */
+.mt{position:absolute;z-index:2;pointer-events:none;font:700 0.625rem/1 "Saira Semi Condensed",sans-serif;letter-spacing:.02em;padding:1px 2px 1px;border-radius:2px;color:#05070a;background:var(--mtc);box-shadow:0 0 0 1px #05070a}
+.sk .mt{left:-4%;top:-4%}
+.it .iic{position:relative}.it .iic .mt{left:-4px;top:-4px;font-size:0.5rem;padding:0 2px}
+.mt2,.mt53{--mtc:#e0a63a}.mt3{--mtc:#3fb8a8}.mt4,.mt52{--mtc:#4cbc6c}.mt5{--mtc:#b07ce8}.mt6{--mtc:#4aa3e6}.mt14{--mtc:#d8c24a}.mt15{--mtc:#e05a5a}
+.mtn{color:var(--mtc);font-weight:600}
+@media(max-width:600px){.sk .mt{font-size:0.5rem;padding:0 1px}}

@@ -1,9 +1,10 @@
-# Wrecklog: PHP 8.3 + Apache, with the bz2 extension for the history archives.
+# Wrecklog: PHP 8.3 + Apache, with bz2 for the history archives and GD for shrinking big icons.
 FROM php:8.3-apache
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libbz2-dev bzip2 \
- && docker-php-ext-install bz2 pdo_mysql opcache \
+ && apt-get install -y --no-install-recommends libbz2-dev bzip2 libpng-dev libwebp-dev \
+ && docker-php-ext-configure gd --with-webp \
+ && docker-php-ext-install bz2 pdo_mysql opcache gd \
  && rm -rf /var/lib/apt/lists/* \
  && a2enmod rewrite headers expires
 

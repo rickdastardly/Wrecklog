@@ -80,7 +80,42 @@ function entity_info(string $kind, int $id): ?array {
 /* ---------- types, groups, systems ---------- */
 /* dogma attributes kept per type: slot counts, hardpoints, hull base stats, resonances, subsystem slot modifiers */
 const DOGMA_KEEP = [14, 13, 12, 1137, 1367, 101, 102, 1374, 1375, 1376, 263, 265, 9, 482, 37, 552, 76, 192, 48, 11, 283, 1271, 4,
-    271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 111, 109, 1154];
+    271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 111, 109, 1154, 633, 1692];
+/* meta groups (attribute 1692): what kind of module it is, shown as a small tag on fits */
+const META_GROUPS = [1 => 'Tech I', 2 => 'Tech II', 3 => 'Storyline', 4 => 'Faction', 5 => 'Officer', 6 => 'Deadspace', 14 => 'Tech III',
+    15 => 'Abyssal', 17 => 'Premium', 19 => 'Limited Time', 52 => 'Structure Faction', 53 => 'Structure Tech II', 54 => 'Structure Tech I'];
+/** A type's dogma, as stored: the attributes in DOGMA_KEEP, its cargo capacity, and 'mg' (meta group, 0 for none). */
+function type_attrs(array $t): array {
+    $attrs = [];
+    foreach ($t['dogma_attributes'] ?? [] as $a) if (in_array((int)$a['attribute_id'], DOGMA_KEEP, true)) $attrs[(int)$a['attribute_id']] = $a['value'];
+    if (isset($t['capacity'])) $attrs['cargo'] = $t['capacity'];
+    $attrs['mg'] = (int)($attrs[1692] ?? 0);
+    return $attrs;
+}
+/**
+ * Types stored before meta groups were kept don't know theirs yet: ask ESI again for those, until $until.
+ * Returns how many were refreshed.
+ */
+function types_meta(array $ids, float $until): int {
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    if (!$ids) return 0;
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $n = 0;
+    foreach (db_all("SELECT id, attrs FROM types WHERE id IN ($in)", $ids) as $r) {
+        if ($r['attrs'] && str_contains($r['attrs'], '"mg"')) continue;
+        if (microtime(true) >= $until) break;
+        $t = esi('GET', "/universe/types/{$r['id']}");
+        if (!$t) continue;
+        db_q('UPDATE types SET attrs = ?, updated = ? WHERE id = ?', [json_encode(type_attrs($t)), time(), $r['id']]);
+        $n++;
+    }
+    return $n;
+}
+/** From the sync job: fill in meta groups for stored types a little at a time, so fits show them without waiting on ESI. */
+function types_meta_backfill(float $until): int {
+    $ids = array_column(db_all("SELECT id FROM types WHERE attrs IS NULL OR attrs NOT LIKE '%\"mg\"%' ORDER BY id LIMIT 2000"), 'id');
+    return types_meta($ids, $until);
+}
 function types_need(array $ids): void {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
     if (!$ids) return;
@@ -92,10 +127,7 @@ function types_need(array $ids): void {
         if (isset($have[$id])) continue;
         $t = esi('GET', "/universe/types/$id");
         if (!$t) continue;
-        $attrs = [];
-        foreach ($t['dogma_attributes'] ?? [] as $a) if (in_array((int)$a['attribute_id'], DOGMA_KEEP, true)) $attrs[(int)$a['attribute_id']] = $a['value'];
-        if (isset($t['capacity'])) $attrs['cargo'] = $t['capacity'];
-        db_upsert('types', ['id' => $id, 'name' => $t['name'], 'group_id' => $t['group_id'] ?? 0, 'attrs' => $attrs ? json_encode($attrs) : null, 'updated' => time()], ['id']);
+        db_upsert('types', ['id' => $id, 'name' => $t['name'], 'group_id' => $t['group_id'] ?? 0, 'attrs' => json_encode(type_attrs($t)), 'updated' => time()], ['id']);
         $groups[] = (int)($t['group_id'] ?? 0);
     }
     foreach (array_unique(array_filter($groups)) as $g) {

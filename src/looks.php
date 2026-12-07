@@ -180,9 +180,36 @@ function icon_repo_default(): ?array {
     foreach (['png' => 'image/png', 'webp' => 'image/webp'] as $ext => $mime) {
         $f = WL_ROOT . "/public/assets/icons/site-icon.$ext";
         if (!is_file($f) || !($info = @getimagesize($f))) continue;
-        return ['url' => rtrim((string)cfg('site_url', ''), '/') . "/assets/icons/site-icon.$ext?v=" . substr(md5_file($f), 0, 8), 'w' => (int)$info[0], 'h' => (int)$info[1], 'mime' => $mime, 'from' => 'repo'];
+        $v = substr(md5_file($f), 0, 8);
+        // a big picture is shrunk once and served small (it only ever shows at up to 192 px)
+        if ($small = icon_small_copy($f, $v)) return ['url' => rtrim((string)cfg('site_url', ''), '/') . "/logo.php?main=repo&v=$v", 'w' => $small['w'], 'h' => $small['h'], 'mime' => 'image/png', 'from' => 'repo', 'file' => $small['file']];
+        return ['url' => rtrim((string)cfg('site_url', ''), '/') . "/assets/icons/site-icon.$ext?v=$v", 'w' => (int)$info[0], 'h' => (int)$info[1], 'mime' => $mime, 'from' => 'repo'];
     }
     return null;
+}
+/**
+ * A copy of an icon at most 192 px on its longest side, kept in data/logos, when the original is bigger and PHP's GD
+ * extension is there to resize it. Null means: use the original.
+ */
+function icon_small_copy(string $src, string $v, int $max = 192): ?array {
+    $info = @getimagesize($src);
+    if (!$info || max($info[0], $info[1]) <= $max || !function_exists('imagecreatetruecolor')) return null;
+    $dir = WL_ROOT . '/data/logos';
+    $out = "$dir/repo-$v-$max.png";
+    $scale = $max / max($info[0], $info[1]);
+    $w = max(1, (int)round($info[0] * $scale)); $h = max(1, (int)round($info[1] * $scale));
+    if (!is_file($out)) {
+        $im = match ($info[2]) { IMAGETYPE_PNG => @imagecreatefrompng($src), IMAGETYPE_WEBP => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($src) : false, default => false };
+        if (!$im) return null;
+        $dst = imagecreatetruecolor($w, $h);
+        imagealphablending($dst, false); imagesavealpha($dst, true);
+        imagefill($dst, 0, 0, imagecolorallocatealpha($dst, 0, 0, 0, 127));
+        imagecopyresampled($dst, $im, 0, 0, 0, 0, $w, $h, $info[0], $info[1]);
+        if (!is_dir($dir)) @mkdir($dir, 0775, true);
+        foreach (glob("$dir/repo-*-$max.png") ?: [] as $old) @unlink($old);   // the previous version's copy
+        if (!@imagepng($dst, "$out.tmp", 9) || !@rename("$out.tmp", $out)) return null;
+    }
+    return ['file' => basename($out), 'w' => $w, 'h' => $h];
 }
 /** The icon in use: the one uploaded in Site admin, else the repository's default, else null for Wrecklog's own. */
 function main_icon_info(): ?array {
