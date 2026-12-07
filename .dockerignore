@@ -1,0 +1,5 @@
+data
+.env
+src/config.php
+tests/fixtures/_*
+tests/fixtures/test-key.pem

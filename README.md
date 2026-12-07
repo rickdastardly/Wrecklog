@@ -1,0 +1,454 @@
+# Wrecklog
+
+A killboard for EVE Online that you host on your own website. Pilots log in with EVE Online and get their own board; corporations get a shared board. It borrows the best parts of zKillboard and EVE-KILL (live feed, top lists, battle reports, the zKill Summary table) and adds an interactive fitting wheel with a rotatable 3D hull, private notes on kills, members-only boards and Discord posts.
+
+Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if you prefer.
+
+## What it does
+
+- **Log in with EVE Online** (EVE SSO). No passwords are stored. Site admin belongs to the one character set in `OWNER_ID` (see [Locking Site admin to your character](#locking-site-admin-to-your-character)).
+- **Every kill, kept for good.**
+  - Live kills arrive from zKillboard's feed.
+  - The full history, every killmail since December 2007, is imported from EVE Ref's daily archives.
+  - Nothing is deleted, so anyone's page is complete without fetching anything when you open it.
+- **Look anyone up.** Search finds pilots, corps, alliances, ships and systems, including partial names, through zKillboard's search for anyone not seen yet.
+- **Intel tab** on every pilot, corp and alliance page:
+  - pilots: age, security status, corporation history, last seen (ship and system), how they fight (average gang size, solo, small gang, blob), when they're active (a weekday by hour heat map and their busiest four hours), ships flown, regions, and who they fly with most
+  - corps: founding date, members, CEO, tax rate, active pilots and alliance history
+  - alliances: founding date, executor and member corporations
+- **Watchlist.** Press **Watch** on anyone. Their kills are kept for good, their history is pulled in, and the Watchlist page shows when each was last seen, kills and losses this week, and a combined activity feed. Each pilot's watchlist is private.
+- **Personal boards.** Start one from your own pilot page. Wrecklog pulls your history from zKillboard, then keeps it current from zKillboard's live feed.
+- **Corp boards.** Any member of a player corp can start one. The creator, the CEO and directors can change its settings.
+- **Public or members-only.** A members-only board hides its notes, battle write-ups and privately synced mails from outsiders. Kills that are already public on zKillboard stay visible, as they are everywhere else.
+- **Private ESI sync.** A pilot can allow killmail access, and a director can allow corporation killmail access. Mails that never reach zKillboard are then read from ESI every 15 minutes and valued from CCP's market prices.
+- **Kill pages** show:
+  - the fitting wheel laid out like the in-game fitting window
+  - a 3D hull you can rotate and zoom, with weapon slots that fly the camera to the hardpoints
+  - hull base stats and resists
+  - items with values, and attackers with damage
+  - same-fight kills, an EFT export, and notes
+  - a **Previously** panel: the victim's last 5 losses and the final blow pilot's last 5 kills
+- **Right now** on the front page: kills and ISK per hour over the last 24 hours, fights of 3 or more kills in the last 3 hours (a red dot means kills in the last 30 minutes), and the busiest systems in the last hour.
+- **Quick facts** under every pilot, corp and alliance name: usual ship, usual region, active hours (EVE time), typical gang size and solo share, from their kills stored here.
+- **Phone layout**: the menu is one line you can swipe, and kill rows take two lines.
+- **Hosted boards.** Alliances and corps can have their own killboard at their own address, like `stemp.gurista.co.uk`, served from this one install. Each opens with its whole history, because every board reads the same killmail store. The **Get a killboard** page offers this, or the code for people who'd rather host their own. See [Hosted boards](#hosted-boards).
+- **Pilot, corp and alliance pages** have:
+  - the hideable zKillboard Summary table
+  - Recent / Kills / Losses lists with filters
+  - top lists (ships flown, ships killed, systems, opponents, killers, top pilots) and kills by hour
+  - battles
+- **Battle reports** group kills in the same system that are less than 15 minutes apart. Sides are worked out from who shot whom.
+- **Front page** shows the live feed (it refreshes itself), the most valuable kills, top pilots, corps, alliances, ships and systems, and the boards on the site.
+- **Alts**: log in with more characters (**Add a character**) and they join one account. **My board** combines every character's kills, losses, stats and battles, and only you see which characters are linked. Logging in with any of them lands on the main.
+- **Members tab** on corp and alliance pages: a monthly leaderboard with kills, final blows, solo kills, ISK, damage, losses and efficiency, sortable, with a picker for the last 12 months.
+- **Last 12 months chart** of kills and losses on every Top tab.
+- **Space filters** on every kill list: high, low, null and W-space (next to No NPC, Solo and 1b+).
+- **Site admin** (`#/admin`, for the `OWNER_ID` character only):
+  - setup checks, including whether both cron jobs are running
+  - counts, database size and the recent log
+  - every board and pilot, with reload-history and remove buttons
+  - **who can log in**: anyone, or only listed corporations and alliances. Pilots who leave are logged out after the next membership refresh.
+- **Search** covers pilots, corps, alliances, ships and systems. Exact names nobody has seen yet are looked up on ESI.
+- **Add a killmail** from an in-game external kill link, a zKillboard or EVE-KILL link, or a kill ID.
+- **Discord**: each board can post its kills to a channel webhook, with a minimum value.
+- **Kill explorer** (`#/kills`): slice every stored kill by activity (solo, awox, highsec ganks, NPC), space (high, low, null, W-space, Pochven, Abyssal), value (1b+ to 100b+), victim hull (frigates through titans, freighters, industrials, structures, pods), attacker count, timezone (AU, RU, EU, US East, US West) and period. Pick one option per row and combine rows freely; one-click presets cover the usual zKillboard and EVE-KILL categories.
+- **Campaigns** (`#/campaigns`): a running scoreboard between two sides, each a list of pilots, corporations and alliances, from a start date (and optionally to an end date), optionally only in chosen systems or regions. It shows ISK and kills for each side, efficiency, ISK per day, what died by hull class, each side's top pilots, and every kill between them. Campaigns are public or private, and only the pilot who made one can edit it.
+- **Advanced search** in the Kill explorer: add pilots, corps or alliances (as attacker, victim or either), a lost ship type, a system or a region, and a from/to date, on top of the other filters. The address keeps the whole search, so it can be shared. Every system, region and ship page has a **Search kills** link that starts one.
+- **System, region and ship pages**: kills and ISK for 7 days, 30 days and all time; busy hours; who fights there most (pilots, corps, alliances and the ships they fly); what dies there; for regions, the busiest systems; for ships, losses and kills over 12 months, who kills that hull most, and the common fits. Kill lists there take the usual filters.
+- **Threat profile** at the top of every Intel tab, for the last 60 days: kills flying a capital (and which hulls), how often capitals or black ops were on their kills (hot drops), losses fitted with a cyno (normal, covert or industrial) and which hulls carried it, cloaky fits, and losses to CONCORD in high-sec. Tags sum it up: Flies capitals, Hot-drops with capitals, Black ops dropper, Covert cyno, Cyno pilot, Flies cloaky, Suicide ganker. For corps and alliances it counts how many members fly capitals or carry cynos. Cynos and cloaks are read from the fits on losses, so they only show for pilots who have died in those fits.
+- **Wars** (Battles › Wars, and a Wars tab on every corp and alliance): wars declared in game, from CCP's public ESI records: aggressor and defender, allies, mutual or open for allies, dates, and what each side destroyed. The kills ESI lists for each war are fetched and stored. The sync job pulls new wars every hour and running wars every 6 hours (set `wars` to `false`, Docker `WARS=false`, to turn it off).
+- **Activity calendar** on every pilot, corp and alliance: a year of days, green for kills and red where losses outnumber kills.
+- **Battle reports** show each side's fleet makeup by hull class; **kill pages** group the attackers by alliance or corp, with their share of the damage and the hulls they flew.
+- **Link previews**: **Copy link** on kills, pilots, corps, alliances, battle reports and campaigns gives a `share.php` link. Pasted into Discord or Slack it unfolds into a card with the ship or portrait, the value and who was involved, then opens the page.
+- **Battle report builder** (Battles › Build a battle report): pick up to 10 systems and a window of up to 48 hours. Every report has **Adjust systems and times**, and a ⇄ button on each corp or alliance to move it to the other side when the automatic split gets it wrong. The address keeps everything, so the corrected report can be shared.
+- **Compare** (`#/compare`, or the Compare button on any pilot, corp or alliance): up to four side by side, all time, last 3 months and last 7 days, with the best figure in each row highlighted.
+- **Weekly summary on Discord**: tick it in a board's settings and every Monday the board's webhook gets last week's kills, losses, efficiency, best kill, worst loss and (for corps) top pilots.
+- **RSS feeds**: `rss.php` for the latest kills, `rss.php?kind=character&id=…` for anyone (also `corporation`, `alliance`, `system`, `region`, `ship`; add `&side=kills` or `&side=losses`). Pages link to their feed.
+- **Comments on kills**: any logged-in pilot can comment; the author or a site admin can remove a comment. The front page shows the latest ones.
+- **Rankings** (`#/ranks`): pilots, corporations, alliances, ships and systems ranked by kills, ISK destroyed, points, solo kills or final blows, for the last 7 days, this month, last month, this year or all time.
+- **Stats box** on every pilot, corp and alliance page, laid out like zKillboard's: ships, points and ISK destroyed and lost, with efficiency, for all time, the last 3 months and the last 7 days, and all-time ranks.
+- **Trophies** tab on every pilot: 31 levelled trophies worked out from their kills (each hull class hunted, solo kills, final blows, ISK destroyed, the biggest single kill, kills in each kind of space, every timezone, solo capital kills) plus battle scars for losses. Each has tiers from Common to Legendary and a points total.
+- **Kill pages** also have: older and newer kill buttons (← and → keys); tags such as Solo, Awox, Gank, Capital, Titan, Structure, Big kill, W-space, Abyssal and Blob; a value bar splitting hull, modules and cargo with the share dropped; DOTLAN and EVEWho links; and DNA, in-game fitting link, ESI link and in-game killmail link exports next to **Copy fit (EFT)**.
+- **Front page** also has a sideways strip of the 12 most valuable kills (with a Structures tab), the biggest loot drops, and day headings (Today, Yesterday, …) in every kill list.
+- **Keyboard shortcuts**: `/` search, `j`/`k` move through a kill list, `←`/`→` older and newer kill, `?` shows them all.
+- **Watchlist alerts**: post kills and losses of everyone on your watchlist to your own Discord webhook within a minute or two, with a minimum value and a test button.
+- **Common fits** on every ship page: the modules people fit most, per slot, and the most common full fits with an example kill and **Copy EFT**.
+- **Install it on your phone**: the site has an app manifest and icons, so Add to Home Screen (iPhone) or Install app (Android, Chrome, Edge) gives it its own icon and window. It needs https, which the Cloudflare Tunnel gives you.
+
+**Hosting at home?** On Linux (or a NAS), HOME-SERVER.md sets it up with Docker and a Cloudflare Tunnel. On Windows Server, WINDOWS-SERVER.md walks through it: `windows\setup.ps1` sets up IIS, PHP, the settings and the background jobs natively (Docker Desktop doesn't run on Windows Server). Either way there are no open ports and no webhost storage limits. The steps below are for ordinary web hosting.
+
+## 1. Register the app with CCP
+
+1. Go to <https://developers.eveonline.com/applications> and create an application.
+2. Connection type: **Authentication & API Access**.
+3. Scopes:
+   - `esi-killmails.read_killmails.v1`
+   - `esi-killmails.read_corporation_killmails.v1`
+   - `esi-characters.read_corporation_roles.v1`
+4. Callback URL: `https://YOUR-SITE/callback.php`. Use your real address, with the same `https://` and the same path the site lives under.
+5. Keep the **Client ID** and **Secret Key** for the next step.
+
+## 2. Install
+
+Upload the whole `wrecklog` folder. Only the `public/` folder should be reachable from the web.
+
+- **Your own server or VPS (best):** point the site's document root at `wrecklog/public`.
+- **Shared hosting with a fixed `public_html`:**
+  1. Put the `wrecklog` folder next to `public_html`, not inside it.
+  2. Copy the *contents* of `wrecklog/public` into `public_html` (or a subfolder such as `public_html/kills`).
+  3. That's it: the copied files find `wrecklog/src` on their own (see `public/boot.php`).
+
+  If you cannot avoid putting everything under the web root, the bundled `.htaccess` files block `src/`, `data/` and `cron/` on Apache. On nginx you must block those yourself.
+
+Then:
+
+```sh
+cp src/config.sample.php src/config.php
+php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"   # paste the output as app_key
+```
+
+Fill in `src/config.php`:
+
+- `site_url`: no trailing slash.
+- `eve_client_id` and `eve_client_secret`.
+- `contact`: CCP and zKillboard want a way to reach you.
+- `app_key`: the value you generated above.
+
+The `data/` folder must be writable by PHP. It holds the SQLite database, the 3D model cache and the log.
+
+PHP needs the `curl`, `openssl`, `pdo_sqlite` (or `pdo_mysql`) and `mbstring` extensions. Most hosts have all of these.
+
+**How big does it get?** See "Storage" below: live kills add roughly 15 MB a day, and the full history import adds much more. On small shared hosting, either set `history_from` to a recent date, or turn the import off (`history_import` => `false`) and set `keep_days` to trim old kills.
+
+**MySQL instead of SQLite:** create an empty database, then set `db_dsn` to `mysql:host=localhost;dbname=wrecklog;charset=utf8mb4` with `db_user` and `db_pass`. The tables create themselves on the first request.
+
+## 3. Cron jobs
+
+```cron
+* * * * *    php /path/to/wrecklog/cron/feed.php     # live feed, backfills, fetching queued mails
+* * * * *    php /path/to/wrecklog/cron/history.php  # full history import (stops by itself when done)
+*/15 * * * * php /path/to/wrecklog/cron/sync.php     # private ESI sync, corp membership, prices, Discord, Summary refresh
+```
+
+### The full history import
+
+`cron/history.php` downloads one day of killmails at a time from EVE Ref (`data.everef.net/killmails`). It starts with yesterday and works back to `history_from` (2007-12-05 by default), so recent years are there first. The site admin page shows its progress and has Pause and "Import back to" controls.
+
+- **How long:** about one day of history per minute from cron, so a year takes roughly 6 hours and everything since 2007 takes several days. Over SSH you can speed it up by running it for an hour at a time with `php cron/history.php 3600`.
+- **Rankings after upgrading to 1.7.0:** kills stored before 1.7.0 are counted into the rankings by the same job, a little each minute alongside the import. Until it finishes, pages say how far it has got.
+- **How big:** see "Storage" below. Roughly 5–6 GB per year of recent history and on the order of 100 GB for everything since 2007. To start smaller, set `history_from` to something like `2024-01-01`; you can move it further back later from the admin page.
+- **Values:** EVE Ref's archives are CCP's killmails without zKillboard's ISK values, so imported kills are valued at today's market prices. zKillboard "points" are blank for them.
+- **Unpacking:** the archives are `.tar.bz2`. PHP's `bz2` extension does it; without it, the `tar` command is used. The admin page checks which one works.
+
+On cPanel, add these under **Cron Jobs** and use the full path to PHP your host gives you (for example `/usr/local/bin/php`).
+
+`feed.php` listens to zKillboard for about 55 seconds per run. If your host kills long jobs, pass a shorter time: `php cron/feed.php 25`.
+
+## 4. Check the setup
+
+`php cron/check.php` (Windows: `C:\php\php.exe cron\check.php`; Docker: `docker compose exec -u www-data web php cron/check.php`) goes through the settings, PHP, the database, the background jobs, every service Wrecklog talks to, and whether the site answers at its public address. Anything not working is marked `[FIX]` with what to do. It also prints the callback URL and scopes to register with CCP. It changes nothing and never prints your secrets. Add `--offline` to skip the internet checks.
+
+## 5. First run
+
+Open the site and log in with EVE Online. You land on your own pilot page. Press **Start my board**, then **Start corp board** on your corp's page. The history arrives over the next few minutes as the cron jobs run.
+
+## Storage
+
+Killmails are stored compactly; it's about 5 times smaller than storing them as JSON with a row per attacker. Measured on 20,000 kills averaging 22 attackers each: 862 bytes per kill, against 4,432 before.
+
+- **Packed killmails.** Each mail is written as varints (small numbers take one byte) with a shared table for repeated corps, ships and weapons, then deflated. A 5 KB JSON killmail becomes about 330 bytes.
+- **Packs of 32.** Once a mail is an hour old, it is deflated together with its 31 neighbours. Neighbouring mails are mostly from the same fights, so they share pilots, corps, ships and fits; this is about a third smaller again. History days are packed as they are imported.
+- **One slim index.** Instead of a row per attacker with three indexes, there is one row per pilot on each mail, plus one per corp and alliance however many members were there, about 17 bytes each. Attacker details (ship, weapon, damage) live in the packed mail.
+- **Front page counters.** Top lists for the last two weeks come from small daily counters, not from scanning every kill.
+
+What that means for disk (indexes included): recent EVE years have roughly 6–7 million kills, so about 5–6 GB per year. Everything since 2007 (well over 100 million kills) is on the order of 100 GB. On MySQL/MariaDB, `ALTER TABLE inv ROW_FORMAT=COMPRESSED;` usually halves the index again.
+
+Upgrading from an earlier Wrecklog converts the stored mails on the first page load (or run `php cron/sync.php` once from SSH for a big database), then gives the space back on the next sync run.
+
+- **Rankings totals** (`stat`) add one small row per pilot, corp, alliance, ship type and system per month they were active: around 1–2 GB for the whole history, far less for recent years only.
+
+## Updating
+
+**From GitHub (recommended once the code is in a repo).** Set `update_repo` to `owner/name` in `src/config.php` (Docker: `UPDATE_REPO` in `.env`, then `docker compose up -d`). Also set `update_branch` if it isn't `main`, and `update_token` if the repo is private: a fine-grained token with read access to Contents.
+
+- **Checks:** the site asks GitHub every 6 hours, or when you press **Check now** in Site admin › Updates.
+- **When there's an update:** admins see a banner on every page, and Site admin lists each commit since your last update.
+- **Installing:** **Update now** hands the job to the background jobs. They download that commit and copy it over the install within a minute, so the web server itself never writes code.
+- **What's never touched:** `src/config.php`, `.env` and `data/`.
+- **Files deleted upstream:** files that the previous update installed and the new commit no longer has are removed.
+- **Docker or Windows setup changes:** if an update changes the Docker setup, the admin page tells you to run `docker compose up -d --build`. If it changes `windows/setup.ps1`, it tells you to run that again.
+- **From the command line:** `php cron/update.php` shows what's new, and `php cron/update.php --apply` installs it.
+
+The first update after a zip install can't list changes (a zip has no commit). Every update after that can.
+
+**Putting it on GitHub:** in the wrecklog folder, run `git init`, `git add .`, `git commit -m "Wrecklog"`, then push to a new repo. `.gitignore` already keeps your settings, `.env` and data out of it.
+
+**By hand:** upload the new files over the old ones, keeping `src/config.php` and `data/`. The database upgrades itself on the next page load.
+
+## Hosted boards
+
+One install can serve killboards for other alliances and corps, each on its own subdomain of your domain: `stemp.gurista.co.uk`, `goons.gurista.co.uk` and so on. They run on your server and read your killmail store, so nobody else installs or hosts anything, and each board has the full history from the day it opens.
+
+**What a hosted board shows:** the alliance or corp's name and logo at the top, an optional line of their own text, their kills and losses, biggest kills, worst losses, top pilots, the ships they fly, who they kill and who kills them, their record, and a live Right now panel. Explore and Battles show only their fights. Clicking any pilot, ship or system works as it does on the main site.
+
+**Logins on boards:** each board has its own login, separate from the main site's. Logging in on a board goes through the main site's EVE login (so CCP only ever needs your one callback address) and comes back to the board with a one-time ticket that works once, for that board only, within a minute. The board then has its own session cookie for its own address; no cookie is ever shared between the main site, the boards, or anything else on your domain. Personal features (watchlists, notes, My board) stay on the main site.
+
+### Who can have one
+
+On the **Get a killboard** page, a CEO or director logs in and picks a name. Corporation boards are for that corp's CEO or directors; alliance boards are for the CEO or a director of the executor corporation. Their board is live straight away. If you'd rather approve each one under Site admin › Hosted boards, set `HOSTED_AUTO_APPROVE=false`. The pilot who asks becomes the board's owner; everything else is set from the board's own admin panel. Names like `www`, `mail`, `kb`, `api` and `admin` are reserved, so a board can never take an address you use.
+
+### Each board's admin panel
+
+At `stemp.gurista.co.uk/#/admin`, separate from your Site admin. It's locked the same way as your Site admin:
+
+- **Who gets in:** the board's owner (the pilot who asked for it) and the admins the owner adds by name. Nobody else: CEOs and directors don't get in automatically, and being site admin gives you nothing.
+- **Their own character only:** each must log in with that exact character, not an alt.
+- **Still in the corp or alliance:** an owner or admin who leaves is locked out.
+- **Tied to their EVE account:** each is pinned to the EVE account they first open the panel from. A character that's sold or transferred loses access.
+- **Fresh logins:** the panel asks for a new login every 12 hours.
+- **Handing over:** the owner can hand the board to one of their admins and stays on as an admin. If an owner quits EVE or leaves, you can give the board to someone new by name from your Site admin (Change owner). Admins can step down themselves.
+
+From the panel they can:
+
+- **Look:** board name, banner text, their own logo (PNG, JPEG or WebP, up to 1 MB, checked and served from the main address), one of eight themes (Wrecklog, Amarr gold, Caldari steel, Gallente green, Minmatar rust, Triglavian red, Jove violet, Sansha ice), and their own accent colour. Themes preview live before saving.
+- **Front page:** which sections show (biggest kills, Right now, record, top pilots, ships, targets, who kills us, systems, worst losses), what the kill feed shows by default, and an announcement bar with an optional link and end date.
+- **Links:** up to 6 buttons under the name (Discord invite, recruitment, website). https links only.
+- **Access:** public, or members only (pilots in the corp or alliance log in with EVE to see it).
+- **Discord:** webhook, kills and/or losses, a minimum value, and a test post.
+- **Admins:** the owner adds or removes admins by pilot name, or hands the board to one of them.
+- **Activity:** who changed what, and when.
+
+Everything a board admin types is checked on the server: no HTML, no script, https links only, real images only.
+
+### Your Site admin
+
+Under Site admin › Hosted boards you can approve boards, suspend one (with a reason its visitors see), reactivate it, move it to a new address, change its owner (for when an owner has quit or left), or delete it. That's moderation only: you can't open or change a board's own settings. You can also turn automatic approval on or off, and pick a theme for the main site.
+
+### Turning it on: let Wrecklog set up Cloudflare (recommended)
+
+You do this once. Wrecklog then adds the wildcard DNS record and the tunnel route itself.
+
+1. In Cloudflare, go to My Profile › API Tokens › Create Token › **Create Custom Token**. Give it these three permissions:
+   - Zone › **Zone** › Read
+   - Zone › **DNS** › Edit
+   - Account › **Cloudflare Tunnel** › Edit
+
+   Under Zone Resources pick **Specific zone › gurista.co.uk**, and under Account Resources pick your account. Create it and copy the token.
+2. Put it in `.env` as `CF_API_TOKEN=...` and run `docker compose up -d` (Windows setup: `'cf_api_token' => '...'` in `src/config.php`).
+3. Within a few minutes the sync job finds your zone, works out your tunnel from the `kb` record, and adds `*.gurista.co.uk` to both DNS and the tunnel, pointing at the same service as `kb`. Site admin › Hosted boards shows what it did, or exactly what stopped it, with a button to run it again.
+4. When Site admin says **Cloudflare is set up**, delete the token: remove the line from `.env` and delete it in Cloudflare. Boards keep working without it.
+
+Wrecklog only ever adds. It never changes or deletes an existing record or route. If your domain already has a `*` record pointing somewhere else (some webhosts add one), it stops and tells you, rather than taking over addresses something else may use.
+
+Use first-level names (`stemp.gurista.co.uk`), not `stemp.kb.gurista.co.uk`. Cloudflare's free certificate covers your domain and one level of subdomain, so deeper names would show certificate errors.
+
+### Or set Cloudflare up by hand
+
+1. **DNS:** add a record of type `CNAME`, name `*`, target `YOUR-TUNNEL-ID.cfargotunnel.com` (the same target as your `kb` record), proxy status **Proxied**. Existing records (`www`, `mail`, `kb`, your webhost's) keep working: a wildcard only answers for names with no record of their own. It doesn't use any of your webhost's subdomain allowance.
+2. **Tunnel:** in Zero Trust › Networks › Tunnels › your tunnel › Public hostnames, add subdomain `*`, domain `gurista.co.uk`, with the same service as `kb`.
+3. **Wrecklog:** set `HOSTED_DOMAIN=gurista.co.uk` in `.env` (or `hosted_domain` in `src/config.php`) and restart.
+
+Optionally set `PUBLIC_REPO` (`public_repo`) to your public GitHub repo as `owner/name`, so the Get a killboard page can offer the code too.
+
+### Caching
+
+Cloudflare and browsers cache each address separately, so with many subdomains every new board would normally start with an empty cache. Wrecklog avoids that:
+
+- Every hosted board loads Wrecklog's own files (CSS, JavaScript, icons, the 3D viewer and its decoder) and the 3D ship models from the main address, `kb.gurista.co.uk`. There is one cached copy for every board: a visitor who has seen one board, or the main site, already has them, and Cloudflare serves them for all boards from one copy.
+- Ship pictures, portraits and logos come from CCP's image server, which every board shares anyway.
+- What is per board is only the small page itself and its data, and neither of those is cached by Cloudflare for any address. Wrecklog caches the expensive work (pilot facts, front pages, rankings, intel) in its own database, which every board shares.
+
+Nothing needs purging, on your side or Cloudflare's:
+
+- The page itself is sent with `no-cache`, so a board's new name or banner, or a board that has just gone live, shows on the next visit.
+- Killboard data (`api.php`) is never stored by browsers, Cloudflare or the service worker.
+- CSS and JavaScript URLs change whenever the files change, including GitHub updates that don't change the version number, so nobody is left running an old copy.
+- Wrecklog's own short caches (front pages for 90 seconds, Right now for 60 seconds, quick facts for 6 hours) are per board and are cleared when an owner saves changes.
+- RSS, the app manifest and link previews are cached for a few minutes at most, separately for each address.
+
+## Testing without the internet
+
+`tests/run.php` runs the whole pipeline against fake ESI, zKillboard and EVE SSO, using 50 real killmails. It covers:
+
+- login and token checks
+- boards and their access rules
+- backfill, ESI sync and manual adds
+- every page builder
+- notes and Discord posts
+
+```sh
+php tests/run.php --keep
+cd public && WRECKLOG_CONFIG=/tmp/wrecklog-test/config.php WRECKLOG_FIXTURES=../tests/fixtures php -S 127.0.0.1:8099
+```
+
+Browse to <http://127.0.0.1:8099> to see the test data. Images and 3D models need internet access.
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `public/index.php` | Page shell |
+| `public/assets/app.js` | Front end (hash routes like `#/kill/123`, `#/character/456/top`) |
+| `public/assets/viewer.js` | 3D viewer (three.js) |
+| `public/assets/i18n/*.json` | Translations, one file per language |
+| `cron/check.php` | Setup check: what works and what's left to do |
+| `public/api.php` | JSON API |
+| `public/login.php`, `callback.php`, `logout.php` | EVE SSO |
+| `public/model.php` | Serves hull models; downloads each once and caches it in `data/models` |
+| `src/esi.php`, `src/sso.php` | ESI client and caches; SSO with JWT signature checks against CCP's keys |
+| `src/ingest.php` | zKillboard backfill, RedisQ, ESI sync, manual adds |
+| `src/boards.php` | Who can see and run boards, notes, Discord |
+| `src/views.php` | Everything the API returns |
+| `src/admin.php` | Site admin: checks, login rules |
+| `src/intel.php` | Intel, watchlists, zKillboard search |
+| `src/history.php` | Full history import from EVE Ref |
+| `src/stats.php` | Monthly totals behind rankings and the stats box |
+| `src/trophies.php` | Trophies |
+| `src/campaigns.php` | Campaigns |
+| `src/comments.php` | Kill comments |
+| `src/wars.php` | Wars from ESI |
+| `src/sites.php` | Hosted boards: subdomains, requests, each board's front page and Discord |
+| `src/boardadmin.php` | Each board's admin panel: settings, themes, logos, admins, activity log, board logins |
+| `src/cloudflare.php` | One-off Cloudflare setup for hosted boards |
+| `src/looks.php`, `public/bg.php`, `public/assets/bg/` | Themes, your own colours, backgrounds and uploaded background pictures |
+| `src/fitsave.php` | Save a kill's fit into the pilot's fittings in EVE |
+| `src/scan.php` | Scan: local chat and D-Scan, with shareable links |
+| `src/push.php` | Notifications on phones and computers (web push, sent by Wrecklog itself) |
+| `src/reports.php` | Monthly reports and the hall of fame, and the monthly Discord report |
+| `public/handoff.php`, `public/logo.php` | Board logins (one-time ticket); board logos |
+| `src/update.php` | Updates from GitHub |
+| `public/manifest.php`, `public/sw.js` | Installable app: manifest and a small service worker that keeps the page shell (never killboard data) |
+| `cron/` | The two jobs above |
+
+## Themes and backgrounds
+
+You set the main site's look under Site admin › Look of the main site. Each hosted board's owner and admins set their own under their admin panel › Look. Visitors don't get a picker; a site looks the way its admins chose.
+
+- **10 built-in themes:** Wrecklog, Amarr gold, Caldari steel, Gallente green, Minmatar rust, Triglavian red, Jove violet, Sansha ice, Guristas yellow and CONCORD silver. Each can have its own accent colour.
+- **Your own colours:** pick the background, panel, border and accent colours. Wrecklog checks the colours keep text readable (WCAG contrast ratios), warns while you pick, and refuses to save colours that would make the site hard to read.
+- **Backgrounds:**
+  - six space scenes, original art made for Wrecklog (in `public/assets/bg/`)
+  - ship backdrops: the Avatar, Erebus, Leviathan, Ragnarok, Machariel or Nightmare from CCP's image server, over a scene of your choice
+  - your own picture: an EVE screenshot or wallpaper, JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB. It's checked to be a real image, and served from the main address like logos.
+- **Darkness:** a slider sets how dark the background is behind the panels. With a background, panels turn slightly see-through with a blur behind them, so the scene shows while text stays readable.
+
+Everything previews live as you pick it; visitors see it once you save. EVE Online material is used as a non-commercial fan site, and the footer says the site isn't affiliated with CCP.
+
+## Item pages
+
+Every module, charge, drone and other item has its own page (`#/item/<id>`). Open one from the module panel on a kill page (the module's name), from the fit comparison, or by searching its name. Each page shows:
+
+- How many were destroyed and dropped, the ISK of each, the drop rate, and how many kills it was lost on.
+- Month by month for the last year.
+- Which hulls it's fitted to.
+- Recent kills with it.
+
+Ships go to their ship page instead. Totals build up as kills arrive. Kills stored before this version are counted in the background by the history job, and the page says how far it has got.
+
+## Save a fit to EVE
+
+**Save to EVE** on a kill page puts that fit (modules, charges, drones and cargo) into the pilot's own saved fittings in game, named after the pilot and ship.
+
+The first time, EVE asks the pilot to allow saving fittings. Wrecklog keeps that with the permissions they already gave.
+
+**One step for you:** at developers.eveonline.com, open your Wrecklog application and add the scope **esi-fittings.write_fittings.v1**. Until then, EVE refuses the request and the pilot sees a message saying which scope the site admin needs to add.
+
+## Scan: local chat and D-Scan
+
+**Scan** in the menu (on the main site and on every board) takes a paste from EVE and makes sense of it.
+
+- **Local chat:** select the pilots in the chat's member list, copy, paste. Each pilot appears with their corp and alliance (checked with EVE right now), kills and losses over the last 30 days, and where, when and in what ship they were last seen. Pilots active in the last hour are marked. Everyone is grouped by alliance or corp, biggest group first; press a group to show only them. Names EVE doesn't know are listed separately. Up to 500 pilots at once.
+- **D-Scan:** select the scanner's results, copy, paste. Ships are counted by class and type, with how many are on grid (within 10,000 km). Capitals, interdiction, logistics, and recons and covert ships are called out at the top, with structures, deployables and drones listed separately. Distances are read whatever language the client is in.
+- **Share:** every scan gets a short link (Copy link) to drop in fleet chat or Discord. Opening the link shows the same paste with the pilots' latest activity. Scans are kept for a week.
+- Activity comes from the kills stored on your Wrecklog, so the more it stores, the more a scan knows. To keep ESI calls in check, each address can run 12 scans a minute.
+
+## Notifications on phones and computers
+
+Logged-in pilots can turn on notifications under **Watchlist › Notifications on this device**. Kills and losses then pop up on that phone or computer within a minute or two, the way a chat app announces a message. Tapping one opens the kill.
+
+- Each device is set up on its own. Pilots choose what to hear about: their own kills and losses, their whole corp (can be busy), and their watchlist. They can also set a minimum ISK value, and kills only, losses only, or both.
+- Only kills from the last 3 hours are sent, so importing old history never sets phones off. More than three at once become one summary ("6 new kills and losses").
+- **iPhone and iPad:** add the site to the Home Screen first (Share › Add to Home Screen), then turn notifications on from the app it adds. Android, Windows, Mac and Linux browsers work straight from the website.
+- **No setup for you.** Wrecklog sends standard web push itself, with no outside service, accounts or keys to create. It makes its own signing key the first time someone turns notifications on. Messages are encrypted for the device that asked, and the server only sends to the browser makers' own push services (Google, Mozilla, Apple, Microsoft). Devices that are switched off or uninstalled are forgotten automatically.
+- Notifications need the site's https address, which you already have through Cloudflare.
+
+## Fit comparison on kill pages
+
+Under the items on a kill page, Wrecklog compares the fit with what other pilots fly on the same hull, once at least 8 losses of that hull are stored. It says whether the fit is standard, mostly standard, its own twist or unusual. It names a common fit when the fit matches one exactly, lists modules few pilots use on that hull, and lists modules most pilots fit that this one left out. **Common fits** links to the ship's page with the full breakdown.
+
+## Speed
+
+- The 3D viewer and three.js (about 300 KB) load only on kill pages, and only after the page has been drawn. Every other page skips them.
+- Pointing at a kill link starts fetching that killmail, so the page usually opens straight away when clicked.
+- Web fonts load without holding up the first paint.
+- Going back returns you to the same place on the page you left, instead of the top.
+- While a page loads, a quiet outline of it shows instead of a blank screen. Long kill lists only draw the rows on screen.
+
+## Display settings for visitors
+
+Anyone can press the sliders button at the top (or **Display settings** at the bottom of any page) to make the site easier for them to read. Their choices are saved in their own browser, apply before the page draws, and don't change the site for anyone else. The theme and background stay as the admins chose them.
+
+- **Text size:** Standard, Large or Larger. Text sizes follow the browser's own text size setting too.
+- **Kill and loss colours:** green and red, or colour-blind friendly blue and orange. In that mode, and in high contrast, losses are also labelled "Loss" in words. Screen readers always hear it.
+- **Contrast:** Standard or High, with brighter text and lines, and solid panels over any background picture.
+- **Times:** EVE time or the visitor's own local time, for kill times and dates. Charts of busy hours stay in EVE time.
+- **Kill lists:** Comfortable or Compact.
+- **Motion:** follow the device's setting, or always reduce it (this also stops the 3D ship turning by itself).
+
+On phones, **Copy link** buttons open the phone's share sheet instead, so a kill goes straight to Discord or a message.
+
+## Languages
+
+The site speaks every language the EVE client does: English, German, French, Russian, Spanish, Japanese, Simplified Chinese and Korean. Visitors get the first of these their browser asks for, and can pick another under **Display settings → Language**. Dates and "5 minutes ago" are written the way the browser writes them in that language.
+
+- **What stays in English:** names of ships, items, systems and regions, as EVE gives them; pilot, corporation and alliance names; anything people wrote themselves (comments, notes, banners, campaign names); and Site admin, which only the site's owner sees. Board settings and hosted board admin pages are translated.
+- **The dictionaries** are plain files in `public/assets/i18n/`, one per language (`de.json`, `fr.json`, `ru.json`, `es.json`, `ja.json`, `zh.json`, `ko.json`). Each line is the English text and its translation; `{0}` and `{1}` stand for a number or a name. To correct a translation, edit the file: the page picks the change up on the next load, past every cache.
+- **New text** shows in English until a line for it is added to each file.
+
+## Monthly reports and the hall of fame
+
+Every pilot, corporation, alliance and hosted board has a monthly report: press **Report** on its page, or **Reports** in a board's menu.
+
+- **The month at a glance:** kills, losses, ISK destroyed and lost, ISK efficiency and solo kills, each compared with the month before.
+- **Awards:** pilot of the month, most ISK destroyed, most final blows and most solo kills (for corporations, alliances and boards).
+- **Charts and lists:** kills and losses day by day, the most valuable kills and the worst losses, top pilots, ships flown and killed, favourite systems and the busiest hours.
+- **Hall of fame:** the same page over all time, with the best month and best day on record.
+
+Past months are worked out once and kept; the current month refreshes every ten minutes. Each report has its own link, so you can paste it anywhere.
+
+Hosted boards can also post the report to their Discord channel: tick **Monthly report** under their admin panel › Discord. It goes out in the first days of each month, covering the month just finished.
+
+## Locking Site admin to your character
+
+Set `OWNER_ID` in `.env` (or `owner_id` in `src/config.php`) to your character's ID: the number in its zKillboard address. For Rick Dastardly that's `OWNER_ID=825291091`. Then:
+
+- Only that character can open Site admin. Nobody can be promoted, and editing the database to mark someone else as admin does nothing.
+- It has to log in as itself. Logging in with an alt that's linked to it doesn't count.
+- On its first login, Wrecklog pins the EVE account the character belongs to (CCP's owner hash). If the character is ever sold or transferred to another account, it loses Site admin. If you move it to another account of yours on purpose, run `docker compose exec web php cron/reset-owner.php` (Windows setup: `php cron\reset-owner.php`) on the server, then log in again.
+- Site admin needs a login from the last 12 hours. After that it asks you to log in again, so an old or stolen session can't be used for it.
+- Being site admin gives no access to anyone's board settings: hosted boards, corp boards and personal boards belong to their own leaders.
+
+Turn on CCP's two-step verification for the EVE account that holds the character: Site admin is then as safe as that account.
+
+Without `OWNER_ID`, the older rule applies: the first pilot to log in is admin and can make others admin.
+
+## Privacy and security notes
+
+- Refresh tokens are encrypted with `app_key` (AES-256-GCM). If you change `app_key`, everyone has to log in again for sync.
+- If a character changes hands (a new owner hash at login), the old owner's token and personal board are dropped.
+- All changes go through POST requests with a CSRF token. Sessions use HttpOnly, SameSite=Lax cookies, marked Secure when `site_url` is https.
+
+## Limits, honestly
+
+- **Fitted stats.** Fitted EHP, DPS and capacitor stability need a full dogma engine (what Pyfa does), so kill pages show the hull's base values and the resist profile instead. Use **Copy fit (EFT)** to paste a fit into Pyfa.
+- **Which kills are stored.** Only kills touching a board on your site are stored, plus anything added by hand. Battle reports therefore show the fights your boards were part of.
+- **Hardpoint markers.** These are approximate because turrets are not part of the hull models.
+
+## Credits
+
+- **Killmail data:** CCP's ESI and zKillboard (RedisQ and API). Full history comes from EVE Ref's killmail archives (data.everef.net, by Autonomous Logic). Pages link out to zKillboard and EVE-KILL.
+- **3D hulls:** EVE Online game assets converted to glTF by EstamelGG's [EVE Model Gallery](https://github.com/EstamelGG/EVE_Model_Gallery). © CCP, for non-commercial use, so keep the site non-commercial.
+- **Images:** ship renders, icons, portraits and logos come from CCP's image server.
+- **Libraries:** [three.js](https://threejs.org) (MIT), with the Draco decoder (Apache 2.0) bundled in `public/assets/draco`.
+
+EVE Online and all related logos and assets are trademarks or registered trademarks of CCP hf. This project is not affiliated with or endorsed by CCP.

@@ -1,0 +1,25 @@
+# Apache: keep the rest of the project out of reach if public/ is not the document root
+Options -Indexes
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+</IfModule>
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType model/gltf-binary .glb
+</IfModule>
+<IfModule mod_headers.c>
+  # every board on every subdomain loads these files from the main site
+  <FilesMatch "\.(js|css|json|png|svg|wasm|woff2?)$">
+    Header set Access-Control-Allow-Origin "*"
+  </FilesMatch>
+</IfModule>
+<IfModule mod_expires.c>
+  ExpiresActive On
+  # every page asks for these with ?v=<version>, which changes whenever the files do, so they can be kept a long time
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType text/javascript "access plus 1 year"
+  ExpiresByType image/png "access plus 30 days"
+</IfModule>

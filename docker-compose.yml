@@ -1,0 +1,36 @@
+# Wrecklog on a home server, published through a Cloudflare Tunnel. No ports are opened on your router.
+#   1. cp .env.example .env   and fill it in
+#   2. docker compose up -d --build
+services:
+  web:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    image: wrecklog:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # the code comes from this folder, so updates from Site admin (and your edits) apply without a rebuild
+      - ./:/var/www/wrecklog
+      - wrecklog-data:/var/www/wrecklog/data
+    # Only the tunnel talks to the site. To try it on your own network first, uncomment:
+    # ports: ["8080:80"]
+
+  jobs:
+    image: wrecklog:latest
+    restart: unless-stopped
+    env_file: .env
+    command: ["jobs"]
+    volumes:
+      - ./:/var/www/wrecklog
+      - wrecklog-data:/var/www/wrecklog/data
+    depends_on: [web]
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    depends_on: [web]
+
+# A Docker volume, not a folder bind mount: SQLite needs real file locking, which folders shared
+# from Windows (Docker Desktop) don't give it. Back up with the command in HOME-SERVER.md.
+volumes:
+  wrecklog-data:

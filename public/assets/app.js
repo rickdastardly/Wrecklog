@@ -1,0 +1,2108 @@
+/* Wrecklog front end. Hash routes (#/kill/123, #/character/456 …), data from api.php, 3D from viewer.js. */
+'use strict';
+(() => {
+/* ---------- helpers ---------- */
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+// browser dialogs speak the visitor's language too (L10T is in the languages section below)
+const confirm = s => window.confirm(L10T(s)), alert = s => window.alert(L10T(s)), prompt = (s, v) => window.prompt(L10T(s), v);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const isk = v => { v = +v || 0; return v >= 1e12 ? (v / 1e12).toFixed(2) + 't' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'b' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'm' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : v.toFixed(0) };
+const n0 = v => (+v || 0).toLocaleString('en');
+const SECC = ['#8d3264', '#731f1f', '#bb1116', '#ce440f', '#dc6d07', '#f3fd82', '#71e554', '#60dba3', '#4ecef8', '#399aeb', '#2c75e1'];
+const secR = s => s > 0 && s < .05 ? .1 : Math.round(s * 10) / 10;
+const secC = s => SECC[Math.max(0, Math.min(10, Math.round(secR(s) * 10)))];
+const secT = s => secR(s).toFixed(1);
+const secH = sy => sy ? `<span class="sec" style="color:${secC(sy.sec)}">${secT(sy.sec)}</span> <a href="#/system/${sy.id}">${esc(sy.name)}</a>` : '?';
+/* times show in EVE time (UTC) unless the visitor chose their own time in Display settings */
+const LOCALT = () => document.documentElement.dataset.tz === 'local';
+const p2 = n => String(n).padStart(2, '0');
+const tUTC = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const tEVE = t => { if (!LOCALT()) return tUTC(t); const d = new Date(t * 1000); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const hm = t => tEVE(t).slice(11, 16);
+const hmU = t => tUTC(t).slice(11, 16);
+const TZ = () => LOCALT() ? 'local' : 'EVE';
+/* the visitor's language (picked in the page head); "5m ago" and the like come from the browser's own wording for it */
+const LANG = document.documentElement.lang || 'en';
+const LOC = LANG === 'en' ? 'en-GB' : LANG;   // dates are written the visitor's way: "Thursday, 1 October", "1. Oktober", "10月1日"
+const RTF = LANG !== 'en' && window.Intl && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(LANG, {numeric: 'auto', style: 'narrow'}) : null;
+const ago = t => {
+  const d = (Date.now() / 1000 - t) / 60;
+  if (RTF) return d < 1 ? RTF.format(0, 'second') : d < 60 ? RTF.format(-Math.round(d), 'minute') : d < 1440 ? RTF.format(-Math.round(d / 60), 'hour') : RTF.format(-Math.round(d / 1440), 'day');
+  return d < 1 ? 'just now' : d < 60 ? Math.round(d) + 'm ago' : d < 1440 ? Math.round(d / 60) + 'h ago' : Math.round(d / 1440) + 'd ago';
+};
+const IMG = 'https://images.evetech.net';
+const pic = {
+  character: (id, s = 64) => `${IMG}/characters/${id}/portrait?size=${s}`,
+  corporation: (id, s = 64) => `${IMG}/corporations/${id}/logo?size=${s}`,
+  alliance: (id, s = 64) => `${IMG}/alliances/${id}/logo?size=${s}`,
+  render: (id, s = 128) => `${IMG}/types/${id}/render?size=${s}`,
+  icon: (id, s = 64) => `${IMG}/types/${id}/icon?size=${s}`,
+};
+const im = (src, s, alt = '', cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src}" width="${s}" height="${s}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`;
+// kill lists use CCP's in-game ship icons, as zKillboard does; renders are kept for the big cards and the kill page
+const shipImg = (id, s = 52) => id ? im(pic.icon(id, 64), s, '', 'th') : `<span class="th thg" style="width:${s}px;height:${s}px"></span>`;
+const ent = (r, kind) => r ? `<a href="#/${kind}/${r.id}">${esc(r.name)}</a>` : '';
+const org = (c, a) => [ent(c, 'corporation'), ent(a, 'alliance')].filter(Boolean).join(' · ');
+const catKind = c => ({character: 'character', corporation: 'corporation', alliance: 'alliance'}[c] || c);
+const main = () => $('#main');
+let ME = null, CSRF = '', SITE = 'Wrecklog', SSO = true, VERSION = '', COMMIT = '', HOSTED_ON = false, BME = null;
+// on a hosted board (stemp.gurista.co.uk) the page says whose board it is
+const HOSTED = document.body.dataset.site ? JSON.parse(document.body.dataset.site) : null;
+
+async function api(a, p = {}) {
+  const q = new URLSearchParams({a, ...p});
+  const r = await fetch('api.php?' + q, {credentials: 'same-origin'});
+  const j = await r.json().catch(() => ({error: 'The server sent something unexpected.'}));
+  if (!r.ok || j.error) throw Object.assign(new Error(j.error || 'Request failed'), {status: r.status});
+  return j;
+}
+async function post(a, body) {
+  if (typeof killPre !== 'undefined') killPre.clear();
+  const r = await fetch('api.php?a=' + a, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: 'The server sent something unexpected.'}));
+  if (!r.ok || j.error) throw new Error(j.error || 'Request failed');
+  return j;
+}
+const errBox = e => `<div class="wrap"><div class="flash err" style="margin-top:20px">${esc(e.message || e)}</div></div>`;
+// links that unfurl in Discord and Slack: share.php describes the page, then forwards to it
+const shareUrl = (kind, hash = location.hash) => `${location.origin}${location.pathname.replace(/[^/]*$/, '')}share.php?p=${encodeURIComponent(hash.replace(/^#/, ''))}`;
+const loginHref = () => 'login.php?next=' + encodeURIComponent(location.hash || '#/');
+const ssoBtn = (label = 'Log in with EVE Online') => SSO ? `<a class="sso" href="${loginHref()}"><img src="https://web.ccpgamescdn.com/eveonlineassets/developers/eve-sso-login-black-small.png" alt="${esc(label)}" height="30" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'btn pri',textContent:'${esc(label)}'}))"></a>` : '<span class="sub">EVE login is not configured on this server yet.</span>';
+
+/* ---------- kill rows ---------- */
+// ISK tiers: colour of the value, and a thin bar under the row on a log scale from 1m to 10t
+const tierOf = v => v >= 1e10 ? 3 : v >= 1e9 ? 2 : v >= 1e8 ? 1 : 0;
+const magW = v => Math.max(0, Math.min(100, (Math.log10(Math.max(1, v)) - 6) / 7 * 100));
+function krow(k) {
+  const cls = k.loss === true ? ' loss' : k.loss === false ? '' : ' neu';
+  const vc = k.v.char, who = vc || k.v.corp;
+  const tags = [k.solo ? 'Solo' : '', k.npc ? 'NPC' : '', k.public ? '' : '<span class="private">Private</span>'].filter(Boolean);
+  return `<a class="krow${cls}${k.public ? '' : ' priv'} t${tierOf(k.value)}" href="#/kill/${k.id}" data-id="${k.id}">
+  <div class="thumb">${shipImg(k.ship.id)}</div>
+  <div><div class="s">${esc(k.ship.name)}</div><div class="t">${esc(k.ship.group)}${tags.length ? ' · ' + tags.join(' · ') : ''}</div></div>
+  <div class="who2">${vc ? im(pic.character(vc.id, 64), 36) : k.v.corp ? im(pic.corporation(k.v.corp.id, 64), 36) : '<span class="ph0"></span>'}<div><div class="s nm">${esc(who ? who.name : 'Unknown')}</div><div class="t">${vc ? esc(k.v.corp?.name || '') : ''}${k.v.ally ? (vc ? ' · ' : '') + esc(k.v.ally.name) : ''}</div></div></div>
+  <div><div class="t"><span class="sec" style="color:${k.sys ? secC(k.sys.sec) : ''}">${k.sys ? secT(k.sys.sec) : ''}</span> <span class="sy">${esc(k.sys?.name || '')}</span> · ${esc(k.sys?.region || '')}</div><div class="t">${k.fb.char ? esc(k.fb.char.name) : 'NPC'}${k.n > 1 ? ` <span class="nn">+${k.n - 1}</span>` : ''}</div></div>
+  <div class="v"><b class="num">${isk(k.value)}</b><div class="t">${k.loss === true ? '<span class="lt">Loss<span class="ltd"> · </span></span>' : ''}${tEVE(k.t).slice(5)}</div></div><i class="mag" style="width:${magW(k.value).toFixed(1)}%"></i></a>`;
+}
+const filtBar = (cur, opts = [['', 'All'], ['pvp', 'No NPC'], ['solo', 'Solo'], ['big', '1b+'], ['hs', 'High'], ['ls', 'Low'], ['ns', 'Null'], ['wh', 'W-space']]) => opts.map(([f, l]) => `<button class="btn" data-f="${f}" aria-pressed="${cur === f}">${l}</button>`).join('');
+
+/** A paged kill list. fetcher(before, filter) → rows */
+function killList(host, fetcher, opts = {}) {
+  let filter = opts.filter || '', last = 0, busy = false, lastDay = '';
+  host.innerHTML = `${opts.noFilter ? '' : `<div class="filt" role="group" aria-label="Filter">${filtBar(filter)}</div>`}<div class="pn"><div class="ph">${opts.title || 'Killmails'}<span class="sp"></span>${opts.extra || ''}</div><div class="kl"></div><div class="more"><button class="btn" type="button">Load more</button></div></div>`;
+  const list = $('.kl', host), more = $('.more', host);
+  const load = async reset => {
+    if (busy) return; busy = true;
+    if (reset) { last = 0; lastDay = ''; list.innerHTML = '<p class="empty">Loading…</p>'; }
+    try {
+      const rows = await fetcher(last, filter);
+      if (reset) list.innerHTML = '';
+      list.insertAdjacentHTML('beforeend', rows.map(r => { const d = dayOf(r.t); const h = !lastDay || d < lastDay ? `<div class="dayh">${dayLbl(r.t)}</div>` : ''; if (!lastDay || d < lastDay) lastDay = d; return h + krow(r); }).join(''));
+      if (rows.length) last = rows[rows.length - 1].id;
+      more.hidden = rows.length < 50;
+      if (reset && !rows.length) list.innerHTML = `<p class="empty">${opts.empty || 'No killmails yet.'}</p>`;
+    } catch (e) { list.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+    busy = false;
+  };
+  $$('[data-f]', host).forEach(b => b.onclick = () => { filter = b.dataset.f; $$('[data-f]', host).forEach(x => x.setAttribute('aria-pressed', x === b)); load(true); });
+  $('button', more).onclick = () => load(false);
+  load(true);
+  return {reload: () => load(true), prepend: rows => { list.querySelector('.empty')?.remove(); rows.reverse().forEach(r => { if (!$(`[data-id="${r.id}"]`, list)) { const head = list.firstElementChild?.classList.contains('dayh') ? list.firstElementChild : null; if (head) head.insertAdjacentHTML('afterend', krow(r)); else list.insertAdjacentHTML('afterbegin', krow(r)); $(`[data-id="${r.id}"]`, list)?.classList.add('new'); } }); }, filter: () => filter};
+}
+
+/* a link to pass on: phones get their share sheet (Discord, messages…), everything else copies it */
+const canShare = () => !!navigator.share && matchMedia('(pointer: coarse)').matches;
+async function passLink(url, btn) {
+  const t = (document.querySelector('h1')?.textContent || '').trim() + ' · ' + SITE;
+  if (canShare()) { try { await navigator.share({title: t, url}); return; } catch (x) { if (x.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); btn.textContent = 'Link copied'; } catch (x) { prompt('Copy this link', url); }
+}
+const dayOf = t => tEVE(t).slice(0, 10);
+const dayLbl = t => { const d = dayOf(t), now = Date.now() / 1000; return d === dayOf(now) ? 'Today' : d === dayOf(now - 86400) ? 'Yesterday' : new Date(t * 1000).toLocaleDateString(LOC, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: LOCALT() ? undefined : 'UTC'}); };
+
+/* ---------- quick facts under a name ---------- */
+function drawFacts(f) {
+  const h = $('#facts'); if (!h || !f.n) return;
+  const two = x => String(x).padStart(2, '0');
+  const bits = [];
+  if (f.ships && f.ships[0]) bits.push(`<a class="fct" href="#/ship/${f.ships[0].id}">${im(pic.icon(f.ships[0].id, 32), 20)}<span>Usually flies <b>${esc(f.ships[0].name)}</b> <span class="sub">${f.ships[0].share}%</span></span></a>`);
+  if (f.regions && f.regions[0]) bits.push(`<span class="fct"><span>Mostly in <b>${esc(f.regions[0].name)}</b> <span class="sub">${f.regions[0].share}%</span></span></span>`);
+  if (f.peak) bits.push(`<span class="fct"><span>Active <b>${two(f.peak.from)}:00–${two(f.peak.to)}:00</b> EVE <span class="sub">${f.peak.share}%</span></span></span>`);
+  if (f.gang) bits.push(`<span class="fct"><span>${f.gang <= 1 ? '<b>Solo</b> most of the time' : `Gangs of about <b>${f.gang}</b>`}${f.solo && f.gang > 1 ? ` <span class="sub">${f.solo}% solo</span>` : ''}</span></span>`);
+  h.innerHTML = bits.join('') + `<span class="sub fctn">from their last ${n0(f.n)} kills stored here</span>`;
+}
+
+/* ---------- activity calendar: a year of days, Monday at the top ---------- */
+function drawCalendar(r) {
+  const h = $('#cal'); if (!h) return;
+  const by = new Map(r.days.map(x => [x.d, x]));
+  const today = r.today, dow = d => (new Date(d * 864e5).getUTCDay() + 6) % 7;
+  const start = today - 52 * 7 - dow(today);
+  const mx = Math.max(1, ...r.days.map(x => x.k + x.l));
+  const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let cells = '', months = '', kills = 0, losses = 0, active = 0, lastM = -1;
+  for (let d = start, col = 0; d <= today; d++) {
+    const x = by.get(d), n = x ? x.k + x.l : 0, c = Math.floor((d - start) / 7), row = dow(d);
+    if (x) { kills += x.k; losses += x.l; active++; }
+    const lv = n ? Math.min(4, Math.ceil(Math.sqrt(n / mx) * 4)) : 0;
+    const tone = !x ? '' : x.k >= x.l ? 'k' : 'l';
+    const dt = new Date(d * 864e5).toISOString().slice(0, 10);
+    cells += `<i class="c${lv} ${tone}" style="grid-column:${c + 1};grid-row:${row + 1}" title="${dt}: ${x ? `${x.k} kill${x.k === 1 ? '' : 's'}, ${x.l} loss${x.l === 1 ? '' : 'es'}` : 'nothing'}"></i>`;
+    const m = new Date(d * 864e5).getUTCMonth();
+    if (row === 0 && m !== lastM) { months += `<span style="grid-column:${c + 1} / span 4">${MN[m]}</span>`; lastM = m; }
+  }
+  h.innerHTML = `<div class="ig" style="padding:12px 14px 0">Activity, last 12 months</div><div class="calw"><div class="calm">${months}</div><div class="calg">${cells}</div></div>
+   <div class="calk sub"><span>${n0(kills)} kills, ${n0(losses)} losses on ${n0(active)} days</span><span class="sp"></span><span>Less</span>${[0, 1, 2, 3, 4].map(l => `<i class="c${l} ${l ? 'k' : ''}"></i>`).join('')}<span>More</span><span style="margin-left:10px"><i class="c3 l"></i> more losses than kills</span></div>`;
+  // on narrow screens show the most recent months first
+  const w = $('.calw', h); if (w) w.scrollLeft = w.scrollWidth;
+}
+
+/* ---------- stats box (zKillboard style) and rankings ---------- */
+const rk = r => r ? `<span class="rk">#${n0(r)}</span>` : '<span class="rk z">–</span>';
+function drawStatBox(s) {
+  const h = $('#statbox'); if (!h) return;
+  const effC = e => e == null ? 'var(--dim)' : e >= 50 ? 'var(--kill)' : 'var(--loss)';
+  const blk = (lbl, b, ranks) => `<tbody><tr class="sbh"><th colspan="${ranks ? 6 : 4}">${lbl}</th></tr>
+    <tr><td>Ships</td><td class="num k">${n0(b.ships.d)}</td>${ranks ? `<td>${rk(b.ships.rd)}</td>` : ''}<td class="num l">${n0(b.ships.l)}</td>${ranks ? `<td>${rk(b.ships.rl)}</td>` : ''}<td class="num" style="color:${effC(b.ships.eff)}">${b.ships.eff == null ? '–' : b.ships.eff + '%'}</td></tr>
+    <tr><td>Points</td><td class="num k">${b.points.d == null ? '–' : n0(b.points.d)}</td>${ranks ? `<td>${rk(b.points.rd)}</td>` : ''}<td></td>${ranks ? '<td></td>' : ''}<td></td></tr>
+    <tr><td>ISK</td><td class="num k">${isk(b.isk.d)}</td>${ranks ? `<td>${rk(b.isk.rd)}</td>` : ''}<td class="num l">${isk(b.isk.l)}</td>${ranks ? `<td>${rk(b.isk.rl)}</td>` : ''}<td class="num" style="color:${effC(b.isk.eff)}">${b.isk.eff == null ? '–' : b.isk.eff + '%'}</td></tr></tbody>`;
+  const head = ranks => `<thead><tr><th></th><th class="num">Destroyed</th>${ranks ? '<th>Rank</th>' : ''}<th class="num">Lost</th>${ranks ? '<th>Rank</th>' : ''}<th class="num">Eff.</th></tr></thead>`;
+  h.innerHTML = `<div class="sbox"><table class="sbt">${head(true)}${blk('All time', s.all, true)}</table><table class="sbt">${head(false)}${blk('Last 3 months', s.recent, false)}</table><table class="sbt">${head(false)}${blk('Last 7 days', s.week, false)}</table></div>
+   <p class="sub" style="margin:0;padding:0 14px 4px">${s.allFrom === 'zkb'
+     ? `<span>${n0(s.all.solo)} solo kills, all time.</span> <span>All time is from zKillboard, because the history import hasn't reached their older kills yet. Ranks appear once it has; the last 3 months and 7 days count the ${n0(s.stored)} killmails stored here.</span>`
+     : `${n0(s.all.solo)} solo kills · ${n0(s.all.fb)} final blows, all time. Counted from killmails stored on ${esc(SITE)}, NPC kills left out.`} <a href="#/ranks">Rankings ›</a>${s.ready ? '' : ` · Still counting older kills (${s.pct}%), so totals and ranks will grow.`}</p>`;
+}
+const RKIND = [['character', 'Pilots'], ['corporation', 'Corporations'], ['alliance', 'Alliances'], ['ship', 'Ships'], ['system', 'Systems']];
+async function viewRanks(q) {
+  const st = {per: q.get('per') || 'week', kind: q.get('kind') || 'character', m: q.get('m') || 'k'};
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Rankings</h1><div class="sub">Who's killing the most, from every public killmail stored on ${esc(SITE)}. NPC kills don't count.</div></div></div>
+   <div class="pn xf" id="rkf"></div><div id="rkt" style="margin-top:14px"></div></div>`;
+  const draw = async () => {
+    history.replaceState(null, '', '#/ranks?' + new URLSearchParams(st));
+    $('#rkt').innerHTML = '<div class="pn"><p class="empty">Loading…</p></div>';
+    let d; try { d = await api('ranks', st); } catch (e) { $('#rkt').innerHTML = errBox(e); return; }
+    st.m = d.metric;
+    const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button class="btn" data-k="${key}" data-v="${v}" aria-pressed="${st[key] === v}"${key === 'm' && st.per === 'week' && !['k', 'ki'].includes(v) ? ' disabled title="Only kills and ISK for the last 7 days"' : ''}>${l}</button>`).join('')}</div>`;
+    $('#rkf').innerHTML = `<div class="xr"><span class="xl">Period</span>${seg('per', Object.entries(d.periods))}</div><div class="xr"><span class="xl">Who</span>${seg('kind', RKIND)}</div><div class="xr"><span class="xl">By</span>${seg('m', Object.entries(d.metrics))}</div>`;
+    $$('#rkf [data-k]').forEach(b => b.onclick = () => { st[b.dataset.k] = b.dataset.v; draw(); });
+    const k = st.kind, wk = st.per === 'week';
+    const icon = r => k === 'ship' ? im(pic.icon(r.id, 64), 32) : k === 'system' ? `<span class="sec" style="color:${secC(r.sec)}">${secT(r.sec)}</span>` : im(pic[k](r.id, 64), 32);
+    const href = r => `#/${k}/${r.id}`;
+    const cols = wk ? [['k', 'Kills', n0], ['ki', 'ISK destroyed', isk]] : [['k', 'Kills', n0], ['ki', 'ISK destroyed', isk], ['kp', 'Points', n0], ['ks', 'Solo', n0], ['kf', 'Final blows', n0], ['l', 'Losses', n0], ['eff', 'Eff.', v => v == null ? '–' : v + '%']];
+    d.rows.forEach(r => { r.eff = r.ki + r.li > 0 ? Math.round(r.ki / (r.ki + r.li) * 1000) / 10 : null; });
+    $('#rkt').innerHTML = `<div class="pn"><div class="ph">${esc(RKIND.find(x => x[0] === k)[1])} · ${esc(d.metrics[d.metric])} · ${esc(d.periods[d.per])}</div>${d.rows.length ? `<div class="scroll"><table class="stack rkt"><thead><tr><th>#</th><th>${esc(RKIND.find(x => x[0] === k)[1].replace(/s$/, ''))}</th>${cols.map(([c, l]) => `<th class="num${c === d.metric ? ' on' : ''}">${l}</th>`).join('')}</tr></thead><tbody>
+      ${d.rows.map(r => `<tr><td class="num rkn">${r.rank}</td><td><a class="rkw" href="${href(r)}">${icon(r)}<span><span class="n">${esc(r.name)}</span>${r.group || r.region ? `<span class="s">${esc(r.group || r.region)}</span>` : ''}</span></a></td>${cols.map(([c, , f]) => `<td class="num${c === d.metric ? ' on' : ''}">${f(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing counted for this period yet.</p>'}
+      ${d.ready.ready ? '' : `<p class="sub" style="padding:8px 12px;margin:0">Still counting kills stored before this version (${d.ready.pct}% done). Longer periods fill in as it goes.</p>`}</div>`;
+  };
+  draw();
+}
+
+/* ---------- pickers: search-as-you-type chips for pilots, corps, alliances, ships, systems, regions ---------- */
+const CATL = {character: 'Pilot', corporation: 'Corp', alliance: 'Alliance', ship: 'Ship', system: 'System', region: 'Region'};
+const catPic = (c, id) => c === 'ship' ? pic.icon(id, 64) : pic[c] ? pic[c](id, 64) : '';
+function picker(host, {cats, items = [], max = 50, placeholder = 'Type a name', single = false, onChange = () => {}}) {
+  let list = items.map(x => ({kind: x.kind || x.cat, id: +x.id, name: x.name}));
+  host.innerHTML = `<div class="pk"><div class="pkc"></div><div class="pki"><input type="text" placeholder="${esc(placeholder)}" autocomplete="off" aria-label="${esc(placeholder)}"><div class="pkr" hidden></div></div></div>`;
+  const inp = $('input', host), res = $('.pkr', host), chips = $('.pkc', host);
+  let t = null, rows = [], seq = 0;
+  const draw = () => {
+    chips.innerHTML = list.map((x, i) => `<span class="pch">${catPic(x.kind, x.id) ? im(catPic(x.kind, x.id), 22) : ''}<span>${esc(x.name)}</span><span class="sub">${CATL[x.kind] || ''}</span><button type="button" data-rm="${i}" aria-label="Remove ${esc(x.name)}">×</button></span>`).join('');
+    $$('[data-rm]', chips).forEach(b => b.onclick = () => { list.splice(+b.dataset.rm, 1); draw(); onChange(list); });
+    inp.hidden = single && list.length > 0 || list.length >= max;
+  };
+  const add = r => { if (!list.some(x => x.kind === r.cat && x.id === r.id)) list.push({kind: r.cat, id: r.id, name: r.name}); if (single) list = list.slice(-1); inp.value = ''; res.hidden = true; draw(); onChange(list); };
+  inp.addEventListener('input', () => { clearTimeout(t); const q = inp.value.trim(); if (q.length < 2) { res.hidden = true; return; }
+    t = setTimeout(async () => { const my = ++seq; try { const r = await api('search', {q, full: q.length >= 4 ? 1 : 0}); if (my !== seq) return; rows = r.results.filter(x => cats.includes(x.cat)).slice(0, 10);
+      res.innerHTML = rows.length ? rows.map((x, i) => `<button type="button" data-i="${i}">${catPic(x.cat, x.id) ? im(catPic(x.cat, x.id), 26) : '<span style="width:26px"></span>'}<span>${esc(x.name)}</span><span class="sub">${CATL[x.cat]}</span></button>`).join('') : '<p class="empty" style="margin:0">No matches</p>'; res.hidden = false;
+      $$('[data-i]', res).forEach(b => b.onclick = () => add(rows[+b.dataset.i])); } catch (e) {} }, 220); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (rows[0] && !res.hidden) add(rows[0]); } if (e.key === 'Escape') res.hidden = true; });
+  document.addEventListener('click', e => { if (!host.contains(e.target)) res.hidden = true; });
+  draw();
+  return {get: () => list.map(x => ({kind: x.kind, id: x.id, name: x.name})), set: l => { list = l; draw(); }};
+}
+
+/* ---------- campaigns ---------- */
+const dstr = t => tEVE(t).slice(0, 10);
+const campDates = c => `${dstr(c.start)} – ${c.end ? dstr(c.end) : 'ongoing'}`;
+const sideLead = s => s ? `${im(pic[s.kind](s.id, 64), 28)}<span>${esc(s.name || '')}</span>` : '';
+async function viewCampaigns() {
+  main().innerHTML = '<div class="skel" role="status">Loading campaigns…</div>';
+  const {list} = await api('campaigns');
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Campaigns</h1><div class="sub">A running score between two sides: your corp against a war target, a deployment, a home-defence season. Every stored kill where one side shot the other counts, from the start date on.</div></div>${ME ? '<div><a class="btn pri" href="#/campaign/new">New campaign</a></div>' : ''}</div>
+   ${list.length ? `<div class="cgrid">${list.map(c => { const tot = c.a.isk + c.b.isk || 1; return `<a class="ccard" href="#/campaign/${c.id}"><div class="cn"><span translate="no">${esc(c.name)}</span>${c.visibility === 'private' ? ' <span class="chip">Private</span>' : ''}${c.mine ? ' <span class="chip">Yours</span>' : ''}</div><div class="sub">${campDates(c)}</div>
+     <div class="cvs"><div class="cs">${sideLead(c.a.lead)}</div><span class="sub">vs</span><div class="cs r">${sideLead(c.b.lead)}</div></div>
+     <div class="tug${c.a.isk + c.b.isk ? '' : ' even'}"><i style="width:${c.a.isk + c.b.isk ? c.a.isk / tot * 100 : 0}%"></i></div><div class="cvs num"><span><b style="color:var(--kill)">${isk(c.a.isk)}</b> · ${n0(c.a.kills)} kills</span><span>${c.a.eff == null ? '' : c.a.eff + '%'}</span><span><b style="color:var(--loss)">${isk(c.b.isk)}</b> · ${n0(c.b.kills)} kills</span></div></a>`; }).join('')}</div>`
+    : `<div class="pn cta"><p>No campaigns yet.${ME ? ' Start one: pick your side, the other side, and a start date.' : ' Log in to start one.'}</p>${ME ? '<a class="btn pri" href="#/campaign/new">New campaign</a>' : ssoBtn()}</div>`}</div>`;
+}
+async function viewCampaign(id) {
+  main().innerHTML = '<div class="skel" role="status">Adding up the campaign…</div>';
+  const c = await api('campaign', {id});
+  const A = c.a, B = c.b, tot = A.isk + B.isk || 1;
+  const memb = s => s.members.map(m => `<a class="pch" href="#/${m.kind}/${m.id}">${im(pic[m.kind](m.id, 64), 22)}<span>${esc(m.name)}</span></a>`).join('');
+  const pilots = (s, col) => s.pilots.length ? s.pilots.map((p, i) => `<a class="trow" href="#/character/${p.id}"><span class="r">${i + 1}</span>${im(pic.character(p.id, 64), 32)}<span class="nm">${esc(p.name)} <span class="sub">${p.fb ? p.fb + ' final blow' + (p.fb > 1 ? 's' : '') : ''}</span></span><span class="c num" style="color:${col}">${p.k}</span></a>`).join('') : '<p class="empty">No kills yet.</p>';
+  const CL = {frig: 'Frigates', dessie: 'Destroyers', cruiser: 'Cruisers', bc: 'Battlecruisers', bs: 'Battleships', cap: 'Capitals', super: 'Supercarriers', titan: 'Titans', freighter: 'Freighters', indy: 'Industrials', pod: 'Capsules', struct: 'Structures', other: 'Other'};
+  const cls = Object.keys(CL).filter(k => A.classes[k] || B.classes[k]);
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><div class="sub"><a href="#/campaigns">Campaigns</a> › ${campDates(c)}${c.places.length ? ' · ' + c.places.map(p => p.kind === 'system' ? `<a href="#/system/${p.id}">${esc(p.name)}</a>` : `<a href="#/region/${p.id}">${esc(p.name)}</a>`).join(', ') : ''}</div><h1 translate="no">${esc(c.name)}</h1>
+     ${c.blurb ? `<p style="margin:8px 0 0;max-width:70ch" translate="no">${esc(c.blurb)}</p>` : ''}<div class="sub" style="margin-top:6px">Set up by ${esc(c.by.name)}${c.visibility === 'private' ? ' · Private: only they can see it' : ''}</div></div>
+     <div style="display:flex;gap:8px;flex-wrap:wrap">${c.visibility === 'public' ? '<button class="btn" type="button" id="clink">Copy link</button>' : ''}${c.canEdit ? `<a class="btn" href="#/campaign/${c.id}/edit">Edit</a><button class="btn" type="button" id="cdel">Delete</button>` : ''}</div></div>
+   <div class="pn score"><div class="sd"><div class="ml">${memb(A)}</div><b class="num" style="color:var(--kill)">${isk(A.isk)}</b><span>ISK destroyed · ${n0(A.kills)} kills · ${n0(A.points)} points</span></div>
+    <div class="mid"><b class="num">${A.eff == null ? '–' : A.eff + '%'}</b><span>efficiency</span></div>
+    <div class="sd r"><div class="ml">${memb(B)}</div><b class="num" style="color:var(--loss)">${isk(B.isk)}</b><span>ISK destroyed · ${n0(B.kills)} kills · ${n0(B.points)} points</span></div>
+    <div class="tug big${A.isk + B.isk ? '' : ' even'}"><i style="width:${A.isk + B.isk ? A.isk / tot * 100 : 0}%"></i></div></div>
+   <div class="pn" style="margin-top:14px"><div class="ph">ISK destroyed per day<span class="sp"></span><span class="lg"><i style="background:var(--kill)"></i>First side <i style="background:var(--loss)"></i>Other side</span></div><div class="cfig" id="cfig"></div></div>
+   <div class="grid3" style="margin-top:14px">
+    <div class="pn"><div class="ph">Top pilots · first side</div>${pilots(A, 'var(--kill)')}</div>
+    <div class="pn"><div class="ph">What died</div>${cls.length ? `<table class="ctab"><thead><tr><th></th><th class="num">First side lost</th><th class="num">Other side lost</th></tr></thead><tbody>${cls.map(k => `<tr><td>${CL[k]}</td><td class="num">${n0(B.classes[k]?.n || 0)} <span class="sub">${isk(B.classes[k]?.isk || 0)}</span></td><td class="num">${n0(A.classes[k]?.n || 0)} <span class="sub">${isk(A.classes[k]?.isk || 0)}</span></td></tr>`).join('')}</tbody></table>` : '<p class="empty">Nothing yet.</p>'}</div>
+    <div class="pn"><div class="ph">Top pilots · other side</div>${pilots(B, 'var(--loss)')}</div></div>
+   <div class="tabs" role="tablist"><button role="tab" data-cs="" aria-selected="true">All kills</button><button role="tab" data-cs="a" aria-selected="false">First side's kills</button><button role="tab" data-cs="b" aria-selected="false">Other side's kills</button></div>
+   <div id="ckl"></div></div>`;
+  const list = side => killList($('#ckl'), before => api('camp_kills', {id, side, before}).then(r => r.kills), {noFilter: true, title: side === 'a' ? "First side's kills" : side === 'b' ? "Other side's kills" : 'Every kill between the two sides', empty: 'No kills between these sides yet. Kills count once they are stored here; history arrives as boards, watchlists and the history import fill in.'});
+  $$('[data-cs]').forEach(b => b.onclick = () => { $$('[data-cs]').forEach(x => x.setAttribute('aria-selected', x === b)); list(b.dataset.cs); });
+  list('');
+  if ($('#clink')) $('#clink').onclick = async ev => { const url = shareUrl('campaign', '#/campaign/' + c.id); passLink(url, ev.target); };
+  if ($('#cdel')) $('#cdel').onclick = async () => { if (!confirm('Delete this campaign? The kills stay; only the scoreboard goes.')) return; await post('camp_delete', {id: c.id}); location.hash = '#/campaigns'; };
+  // daily bars: first side up, other side down
+  const fig = $('#cfig'), S = c.series;
+  const draw = () => { if (!fig.isConnected || fig.clientWidth < 60) return; const W = fig.clientWidth - 24, H = 164, mid = H / 2, mx = Math.max(1, ...S.map(d => Math.max(d.a, d.b))), bw = Math.max(1, W / Math.max(1, S.length) - 1);
+    fig.innerHTML = S.length ? `<svg width="${W}" height="${H}" role="img" aria-label="ISK destroyed per day by each side"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#36434f"/>${S.map((d, i) => { const x = i * (W / S.length); return `<g><title>${d.d}: first side ${isk(d.a)} (${d.an}), other side ${isk(d.b)} (${d.bn})</title><rect x="${x}" y="${mid - d.a / mx * (mid - 4)}" width="${bw}" height="${d.a / mx * (mid - 4)}" fill="var(--kill)"/><rect x="${x}" y="${mid}" width="${bw}" height="${d.b / mx * (mid - 4)}" fill="var(--loss)"/></g>`; }).join('')}<text x="4" y="14" fill="#7e8a95" font-size="11">${S[0].d}</text><text x="${W - 4}" y="${H - 4}" fill="#7e8a95" font-size="11" text-anchor="end">${S[S.length - 1].d}</text></svg>` : '<p class="empty">Starts in the future.</p>'; };
+  draw(); new ResizeObserver(draw).observe(fig);
+}
+async function viewCampaignForm(id) {
+  if (!ME) { main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>New campaign</h1><div class="sub">Log in to set up a campaign.</div></div></div><div class="pn cta">${ssoBtn()}</div></div>`; return; }
+  const c = id ? await api('campaign', {id}) : null;
+  const today = new Date().toISOString().slice(0, 10);
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><div class="sub"><a href="#/campaigns">Campaigns</a></div><h1>${c ? 'Edit campaign' : 'New campaign'}</h1></div></div>
+   <form class="pn form" id="cf" style="max-width:860px">
+    <label>Name<input type="text" name="name" maxlength="120" required value="${esc(c?.name || '')}" placeholder="e.g. Autumn deployment, or Us vs Them war"></label>
+    <label>About it <span class="sub">(optional)</span><textarea name="blurb" rows="2" maxlength="600">${esc(c?.blurb || '')}</textarea></label>
+    <div class="f2"><div><span class="fl">First side <span class="sub">(usually yours)</span></span><div id="pa"></div></div><div><span class="fl">Other side</span><div id="pb"></div></div></div>
+    <div><span class="fl">Only count kills in <span class="sub">(optional: systems or regions)</span></span><div id="pp"></div></div>
+    <div class="f2"><label>Start<input type="date" name="start" required value="${c ? dstr(c.start) : today}"></label><label>End <span class="sub">(leave empty while it's running)</span><input type="date" name="end" value="${c && c.end ? dstr(c.end) : ''}"></label></div>
+    <fieldset class="radio"><legend>Who can see it</legend><label><input type="radio" name="vis" value="public" ${!c || c.visibility === 'public' ? 'checked' : ''}><span><b>Everyone</b></span></label><label><input type="radio" name="vis" value="private" ${c && c.visibility === 'private' ? 'checked' : ''}><span><b>Only me</b></span></label></fieldset>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" type="submit">${c ? 'Save' : 'Create campaign'}</button><span class="sub" id="cmsg" role="status"></span></div></form></div>`;
+  const ents = ['character', 'corporation', 'alliance'];
+  const mine = ME.ally ? [{kind: 'alliance', id: ME.ally.id, name: ME.ally.name}] : ME.corp && ME.corp.id >= 98000000 ? [{kind: 'corporation', id: ME.corp.id, name: ME.corp.name}] : [{kind: 'character', id: ME.id, name: ME.name}];
+  const pa = picker($('#pa'), {cats: ents, items: c ? c.a.members : mine, placeholder: 'Add a pilot, corp or alliance'});
+  const pb = picker($('#pb'), {cats: ents, items: c ? c.b.members : [], placeholder: 'Add a pilot, corp or alliance'});
+  const pp = picker($('#pp'), {cats: ['system', 'region'], items: c ? c.places : [], placeholder: 'Add a system or region'});
+  $('#cf').onsubmit = async e => { e.preventDefault(); const f = e.target;
+    $('#cmsg').textContent = 'Saving…';
+    try { const r = await post('camp_save', {id: c?.id, name: f.name.value, blurb: f.blurb.value, side_a: pa.get(), side_b: pb.get(), places: pp.get(), start: f.start.value, end: f.end.value, visibility: f.vis.value}); location.hash = '#/campaign/' + r.id; }
+    catch (x) { $('#cmsg').textContent = x.message; } };
+}
+
+/* ---------- compare ---------- */
+async function viewCompare(q) {
+  let sel = (q.get('e') || '').split(',').filter(Boolean).map(s => { const [kind, id] = s.split(':'); return {kind, id: +id, name: ''}; }).filter(x => KLBL[x.kind] && x.id).slice(0, 4);
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Compare</h1><div class="sub">Up to four pilots, corporations or alliances side by side, from the kills stored on ${esc(SITE)}.</div></div></div>
+   <div class="pn" style="padding:12px"><div id="cmpp"></div></div><div id="cmpo" style="margin-top:14px"></div></div>`;
+  let pk;
+  const go = () => { history.replaceState(null, '', '#/compare' + (sel.length ? '?e=' + sel.map(x => `${x.kind}:${x.id}`).join(',') : '')); load(); };
+  const load = async () => {
+    const o = $('#cmpo'); if (!sel.length) { o.innerHTML = '<p class="sub">Add someone to start. Tip: every pilot, corp and alliance page has a Compare button.</p>'; return; }
+    o.innerHTML = '<div class="pn"><p class="empty">Comparing…</p></div>';
+    const {list} = await api('compare', {e: sel.map(x => `${x.kind}:${x.id}`).join(',')});
+    if (pk && sel.some(x => !x.name)) { sel = list.map(r => ({kind: r.kind, id: r.id, name: r.name})); pk.set(sel); }
+    const P = [['all', 'All time'], ['recent', 'Last 3 months'], ['week', 'Last 7 days']];
+    const rows = [
+      ['Ships destroyed', s => s.ships.d, n0], ['Ships lost', s => s.ships.l, n0, true], ['ISK destroyed', s => s.isk.d, isk], ['ISK lost', s => s.isk.l, isk, true],
+      ['ISK efficiency', s => s.isk.eff, v => v == null ? '–' : v + '%'], ['Ship efficiency', s => s.ships.eff, v => v == null ? '–' : v + '%'], ['Points', s => s.points.d, n0], ['Solo kills', s => s.solo, n0], ['Final blows', s => s.fb, n0]];
+    const cell = (vals, i, f, low) => { const v = vals[i], good = vals.filter(x => x != null); const best = good.length > 1 && v != null && v === (low ? Math.min(...good) : Math.max(...good)) && good.some(x => x !== v); return `<td class="num${best ? ' best' : ''}">${f(v)}</td>`; };
+    o.innerHTML = `<div class="pn"><div class="scroll"><table class="cmpt"><thead><tr><th></th>${list.map(r => `<th><a class="cmph" href="#/${r.kind}/${r.id}">${im(pic[r.kind](r.id, 64), 48)}<span>${esc(r.name)}${r.ticker ? ` <span class="sub">[${esc(r.ticker)}]</span>` : ''}</span></a></th>`).join('')}</tr></thead>
+      ${P.map(([p, l]) => `<tbody><tr class="sbh"><th colspan="${list.length + 1}">${l}</th></tr>${rows.filter(([, , , , all]) => !all || p === 'all').map(([lab, get, f, low]) => { const vals = list.map(r => get(r.stats[p])); return `<tr><td>${lab}</td>${vals.map((_, i) => cell(vals, i, f, low)).join('')}</tr>`; }).join('')}</tbody>`).join('')}
+      <tbody><tr class="sbh"><th colspan="${list.length + 1}">Other</th></tr>
+       <tr><td>All-time rank by kills</td>${list.map(r => `<td class="num">${r.stats.all.ships.rd ? '#' + n0(r.stats.all.ships.rd) : '–'}</td>`).join('')}</tr>
+       <tr><td>Trophy points</td>${(() => { const v = list.map(r => r.trophies ? r.trophies.points : null); return v.map((_, i) => cell(v, i, x => x == null ? '–' : n0(x))).join(''); })()}</tr>
+       <tr><td>Kills, last 12 months</td>${list.map(r => { const mx = Math.max(1, ...r.months.map(m => m.k)); return `<td><span class="spk">${r.months.map(m => `<i title="${m.m}: ${m.k} kills, ${m.l} losses" style="height:${Math.max(2, m.k / mx * 100)}%"></i>`).join('')}</span></td>`; }).join('')}</tr></tbody></table></div>
+      <p class="sub" style="margin:0;padding:8px 12px">The best figure in each row is highlighted.</p></div>`;
+  };
+  pk = picker($('#cmpp'), {cats: ['character', 'corporation', 'alliance'], items: sel, max: 4, placeholder: 'Add a pilot, corporation or alliance', onChange: l => { sel = l; go(); }});
+  load();
+}
+
+/* ---------- wars ---------- */
+const WST = {active: 'Active', pending: 'Starting soon', ending: 'Retracted, ending', finished: 'Finished'};
+const warSide = s => `${im(pic[s.kind](s.id, 64), 36)}<span><span class="nm">${esc(s.name)}</span>${s.ticker ? ` <span class="sub">[${esc(s.ticker)}]</span>` : ''}</span>`;
+const warRow = (w, role) => { const tot = w.ag.isk + w.df.isk; return `<a class="wrow" href="#/war/${w.id}"><div class="ws">${warSide(w.ag)}</div><div class="wvs"><span class="chip wst ${w.status}">${WST[w.status]}</span>${role ? `<span class="sub">${role === 'aggressor' ? 'They declared' : role === 'defender' ? 'Declared on them' : 'Ally'}</span>` : ''}<span class="sub">${w.mutual ? 'Mutual · ' : ''}${tEVE(w.declared || w.started).slice(0, 10)}${w.allies ? ` · ${w.allies} all${w.allies > 1 ? 'ies' : 'y'}` : ''}</span></div><div class="ws r">${warSide(w.df)}</div>
+  <div class="wsc"><span class="num"><b>${isk(w.ag.isk)}</b> · ${n0(w.ag.ships)}</span><span class="tug${tot ? '' : ' even'}"><i style="width:${tot ? w.ag.isk / tot * 100 : 0}%"></i></span><span class="num"><b>${isk(w.df.isk)}</b> · ${n0(w.df.ships)}</span></div></a>`; };
+const battleTabs = on => `<div class="tabs" role="tablist" style="margin-top:0"><a role="tab" class="tabl" href="#/battles" aria-selected="${on === 'b'}">Battle reports</a><a role="tab" class="tabl" href="#/wars" aria-selected="${on === 'w'}">Wars</a></div>`;
+async function viewWars(q) {
+  const which = q.get('which') === 'finished' ? 'finished' : 'active';
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Wars</h1><div class="sub">Wars declared in game, from CCP's public records: who declared on whom, their allies, and what each side has destroyed. Kills listed for a war are fetched and stored here too.</div></div></div>${battleTabs('w')}
+   <div class="seg" style="margin-bottom:12px"><a class="btn" href="#/wars" aria-pressed="${which === 'active'}">Active</a><a class="btn" href="#/wars?which=finished" aria-pressed="${which === 'finished'}">Finished</a></div><div id="wl2"><div class="pn"><p class="empty">Loading wars…</p></div></div></div>`;
+  let page = 0;
+  const load = async () => {
+    const {list, total} = await api('wars', {which, page});
+    const h = $('#wl2');
+    if (!page) h.innerHTML = list.length ? '<div class="pn wlist"></div><div class="more" style="text-align:center;margin-top:10px"><button class="btn" type="button">Load more</button></div>' : `<div class="pn cta"><p>${total ? 'No wars here.' : 'No wars fetched yet. The sync job pulls them from ESI every 15 minutes, starting with the newest.'}</p></div>`;
+    if (!list.length) { const m = $('.more', h); if (m) m.hidden = true; return; }
+    $('.wlist', h).insertAdjacentHTML('beforeend', list.map(w => warRow(w)).join(''));
+    const m = $('.more', h); m.hidden = list.length < 50; $('button', m).onclick = () => { page++; load(); };
+  };
+  load();
+}
+async function viewWar(id) {
+  main().innerHTML = '<div class="skel" role="status">Loading the war…</div>';
+  const w = await api('war', {id});
+  const tot = w.ag.isk + w.df.isk;
+  const big = (s, cls) => `<a class="wbig ${cls}" href="#/${s.kind}/${s.id}">${im(pic[s.kind](s.id, 128), 96)}<span class="nm">${esc(s.name)}</span>${s.ticker ? `<span class="sub">[${esc(s.ticker)}]</span>` : ''}</a>`;
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><div class="sub"><a href="#/wars">Wars</a> › war ${w.id}</div><h1>${esc(w.ag.name)} vs ${esc(w.df.name)}</h1>
+     <div class="tags" style="margin-top:8px"><span class="chip wst ${w.status}">${WST[w.status]}</span>${w.mutual ? '<span class="chip">Mutual</span>' : ''}${w.openAllies ? '<span class="chip">Open for allies</span>' : ''}<span class="sub"><span>Declared ${tEVE(w.declared || w.started).slice(0, 10)}</span>${w.started ? `<span>, fighting from ${tEVE(w.started)}</span>` : ''}${w.retracted ? `<span>, retracted ${tEVE(w.retracted).slice(0, 10)}</span>` : ''}${w.finished ? `<span>, ended ${tEVE(w.finished).slice(0, 10)}</span>` : ''}</span></div></div>
+     <div><a class="btn" href="https://zkillboard.com/war/${w.id}/" rel="noopener">zKillboard ›</a></div></div>
+   <div class="pn wscore"><div>${big(w.ag, 'l')}<div class="ln">Aggressor</div><b class="num" style="color:var(--kill)">${isk(w.ag.isk)}</b><span class="sub">ISK destroyed · ${n0(w.ag.ships)} ships</span></div>
+    <div class="wmid">vs</div>
+    <div class="r">${big(w.df, 'r')}<div class="ln">Defender</div><b class="num" style="color:var(--loss)">${isk(w.df.isk)}</b><span class="sub">ISK destroyed · ${n0(w.df.ships)} ships</span></div>
+    <div class="tug big${tot ? '' : ' even'}"><i style="width:${tot ? w.ag.isk / tot * 100 : 0}%"></i></div>
+    ${w.allyList.length ? `<div class="wal"><span class="sub">Defender's allies</span>${w.allyList.map(a => `<a class="pch" href="#/${a.kind}/${a.id}">${im(pic[a.kind](a.id, 64), 22)}<span>${esc(a.name)}</span></a>`).join('')}</div>` : ''}
+    <p class="sub" style="grid-column:1/-1;margin:0">Totals are CCP's. ${n0(w.stored.n)} of the ${n0(w.stored.listed)} kills ESI lists for this war are stored here so far${w.stored.listed > w.stored.n ? '; the rest arrive over the next sync runs' : ''}.</p></div>
+   <div id="wk" style="margin-top:14px"></div></div>`;
+  killList($('#wk'), before => api('war_kills', {id, before}).then(r => r.kills), {noFilter: true, title: 'Kills in this war', empty: 'None stored yet for this war.'});
+}
+async function warsTab(host, kind, id) {
+  host.innerHTML = '<div class="pn"><p class="empty">Loading wars…</p></div>';
+  const {list} = await api('entity_wars', {kind, id});
+  host.innerHTML = list.length ? `<div class="pn wlist">${list.map(w => warRow(w, w.role)).join('')}</div>` : '<div class="pn"><p class="empty">No wars found. Wars are fetched from ESI as the sync job runs, newest first.</p></div>';
+}
+
+/* ---------- threat profile on the Intel tab ---------- */
+function threatHTML(t, kind) {
+  if (!t) return '';
+  const who = kind === 'character' ? 'They' : 'Members';
+  const icons = l => l.length ? `<div class="thi">${l.map(x => `<span title="${esc(x.name)} ×${x.n}">${im(pic.icon(x.id, 32), 30, x.name)}<b>${x.n}</b></span>`).join('')}</div>` : '';
+  const box = (title, on, body) => `<div class="thb${on ? ' on' : ''}"><div class="tht">${title}</div>${body}</div>`;
+  const none = n => `<p class="sub">${n}</p>`;
+  if (!t.kills && !t.losses) return `<div class="pn" style="margin-bottom:14px"><div class="ph">Threat profile · last ${t.days} days</div><p class="empty">No kills or losses stored for the last ${t.days} days.</p></div>`;
+  const cy = t.cyno, cyParts = [cy.normal ? `${cy.normal} normal` : '', cy.covert ? `${cy.covert} covert` : '', cy.industrial ? `${cy.industrial} industrial` : ''].filter(Boolean).join(', ');
+  return `<div class="pn threat" style="margin-bottom:14px"><div class="ph">Threat profile · last ${t.days} days<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0;font-weight:500">from ${n0(t.kills)} kills and ${n0(t.losses)} losses stored here</span></div>
+   <div class="tht2">${t.tags.length ? t.tags.map(x => `<span class="chip${x.hot ? ' hot' : ''}">${esc(x.label)}</span>`).join('') : '<span class="sub">Nothing stands out: no capitals, drops, cynos or ganking in this window.</span>'}</div>
+   <div class="thrg">
+    ${box('Capitals', t.capKills, t.capKills ? `<p><b class="num">${n0(t.capKills)}</b> kill${t.capKills > 1 ? 's' : ''} ${kind === 'character' ? 'flying' : 'with a member in'} a capital${kind !== 'character' && t.capPilots ? ` · <b class="num">${t.capPilots}</b> pilot${t.capPilots > 1 ? 's' : ''}` : ''}</p>${icons(t.capFlown)}` : none(`${who} weren't seen in a capital.`))}
+    ${box('Hot drops', t.drops || t.blopsDrops, t.drops || t.blopsDrops ? `<p><b class="num">${t.dropShare}%</b> of kills had capitals on the mail (${n0(t.drops)})${t.blopsDrops ? ` · <b class="num">${n0(t.blopsDrops)}</b> with black ops` : ''}${t.lastDrop ? ` · last ${ago(t.lastDrop)}` : ''}</p>${icons(t.dropCaps)}` : none('No capitals or black ops on their kills.'))}
+    ${box('Cynos', t.cynoTotal, t.cynoTotal ? `<p>Lost <b class="num">${n0(t.cynoTotal)}</b> ship${t.cynoTotal > 1 ? 's' : ''} fitted with a cyno (${cyParts})${kind !== 'character' ? ` · <b class="num">${t.cynoPilots}</b> pilot${t.cynoPilots > 1 ? 's' : ''}` : ''}${t.lastCyno ? ` · last ${ago(t.lastCyno)}` : ''}</p>${icons(t.cynoHulls)}` : none('No cyno fitted on any loss.'))}
+    ${box('Other signs', t.cloak || t.concord, `<p>${t.losses ? `<b class="num">${n0(t.cloak)}</b> of ${n0(t.losses)} losses fitted a cloak` : 'No losses to read fits from'}${t.concord ? ` · <b class="num">${n0(t.concord)}</b> killed by CONCORD in high-sec` : ''}</p>`)}
+   </div><p class="sub" style="margin:0;padding:0 14px 12px">Cynos and cloaks come from the fits on their losses, so a pilot who never dies in a cyno ship won't show as one. Capitals and drops come from the ships on their kills.</p></div>`;
+}
+
+/* ---------- trophies ---------- */
+const TIERC = {Common: '#9aa6b0', Uncommon: '#62ad6a', Rare: '#4f97d6', Epic: '#a98bd6', Legendary: '#d6a446'};
+const tval = (t, v) => t.isk ? isk(v) : n0(v);
+const medal = (t, col) => t.icon ? im(pic.icon(t.icon, 64), 46, '', 'tico') : `<svg class="tico" viewBox="0 0 46 46" width="46" height="46" aria-hidden="true"><path d="M23 3l17 9.5v21L23 43 6 33.5v-21z" fill="#0a0f13" stroke="${col}" stroke-width="2"/><path d="M23 12l3.2 6.6 7.2 1-5.2 5 1.3 7.2L23 28.4l-6.5 3.4 1.3-7.2-5.2-5 7.2-1z" fill="${col}" opacity=".9"/></svg>`;
+async function trophiesTab(host, id) {
+  host.innerHTML = '<div class="pn"><p class="empty">Counting trophies…</p></div>';
+  const d = await api('trophies', {id});
+  let cat = 'All';
+  const cats = ['All', ...new Set(d.list.map(t => t.cat))];
+  const card = t => {
+    const col = t.level ? TIERC[t.tier] : 'var(--ln2)';
+    const pct = t.next ? Math.min(100, (t.have - t.prev) / (t.next - t.prev) * 100) : 100;
+    return `<div class="troph${t.level ? '' : ' none'}${t.scar ? ' scar' : ''}" style="--tc:${col}">${medal(t, col)}
+      <div><div class="tn">${esc(t.name)}</div><div class="td">${esc(t.desc)}</div>
+       <div class="tp"><span class="bar"><i style="width:${pct}%"></i></span><span class="num">${tval(t, t.have)}${t.next ? ' / ' + tval(t, t.next) : ''}</span></div>
+       <div class="tl">${t.levels.map((_, i) => `<i class="${i < t.level ? 'on' : ''}"></i>`).join('')}<span>${t.level ? `${esc(t.tier)} · level ${t.level} of ${t.max}` : 'Not yet'}${t.points ? ` · ${n0(t.points)} pts` : ''}</span></div></div></div>`;
+  };
+  const draw = () => {
+    host.innerHTML = `<div class="pn"><div class="tsum"><div><b class="num">${n0(d.points)}</b><span>Trophy points</span></div><div><b class="num">${d.earned} <small>of ${d.total}</small></b><span>Trophies</span></div><div><b class="num">${d.levels} <small>of ${d.maxLevels}</small></b><span>Levels</span></div>
+      <div class="seg" role="group" aria-label="Category">${cats.map(c => `<button class="btn" data-tc="${esc(c)}" aria-pressed="${c === cat}">${esc(c)}</button>`).join('')}</div></div>
+      <div class="tgrid2">${d.list.filter(t => cat === 'All' || t.cat === cat).sort((a, b) => (b.level > 0) - (a.level > 0) || b.level / b.max - a.level / a.max).map(card).join('')}</div>
+      <p class="sub" style="margin:0;padding:0 14px 12px">From public, non-NPC killmails stored on ${esc(SITE)}. Battle scars score no points. Updated every few hours.${d.ready ? '' : ' Older kills are still being counted.'}</p></div>`;
+    $$('[data-tc]', host).forEach(b => b.onclick = () => { cat = b.dataset.tc; draw(); });
+  };
+  draw();
+}
+
+/* ---------- hosted boards: one alliance or corp on its own subdomain ---------- */
+const logoOf = (h, s) => pic[h.kind](h.id, s);
+const monthYear = t => new Date(t * 1000).toLocaleDateString(LOC, {month: 'long', year: 'numeric', timeZone: 'UTC'});
+function hostedHero(d) {
+  const h = HOSTED, dy = d.day, eff = dy.isk + dy.lisk ? Math.round(dy.isk / (dy.isk + dy.lisk) * 100) : null;
+  const lg = h.logo || logoOf(h, 128), an = h.announce;
+  return `${an ? `<div class="hann" role="status"><span>${esc(an.text)}</span>${an.link ? `<a class="btn" href="${esc(an.link)}" target="_blank" rel="noopener">Read more</a>` : ''}</div>` : ''}<section class="hhero" style="--lg:url('${esc(lg)}')">
+   <img class="hlogo" src="${esc(lg)}" width="128" height="128" alt="">
+   <div class="hht"><div class="hkind">${h.kind === 'alliance' ? 'Alliance' : 'Corporation'} killboard${h.ticker ? ` <span class="tk">[${esc(h.ticker)}]</span>` : ''}</div>
+    <h1 translate="no">${esc(h.name)}</h1>${h.banner ? `<p class="hban" translate="no">${esc(h.banner)}</p>` : ''}
+    <div class="facts" id="facts"></div>
+    <div class="hlinks"><a class="btn pri" href="#/${h.kind}/${h.id}">Stats and intel</a><a class="btn" href="#/kills">Search our kills</a><a class="btn" href="#/battles">Our battles</a><a class="btn" href="#/report/${thisMonth()}">This month</a>${(h.links || []).map(l => `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('')}${h.visibility === 'members' ? '' : '<a class="btn" href="rss.php">RSS</a>'}</div></div>
+   <div class="htick">
+    <div><b class="num" style="color:var(--kill)">${n0(dy.kills)}</b><span>Kills, 24 hours</span></div>
+    <div><b class="num" style="color:var(--loss)">${n0(dy.losses)}</b><span>Losses, 24 hours</span></div>
+    <div><b class="num" style="color:var(--gold)">${isk(dy.isk)}</b><span>ISK destroyed, 24 hours</span></div>
+    <div><b class="num">${eff == null ? '–' : eff + '%'}</b><span>ISK efficiency, 24 hours</span></div>
+    <div class="wide"><b class="num">${n0(d.total)}</b><span>Killmails${d.since ? ` since ${monthYear(d.since)}` : ''}</span></div>
+   </div></section>`;
+}
+function hostedSide(d, topBox) {
+  const t = d.tops;
+  return `${secOn('pilots') ? topBox('Top pilots', t.characters, 'character') : ''}${secOn('ships') ? topBox('Ships we fly', t.ships, 'ship') : ''}${secOn('targets') ? topBox('Favourite targets', t.targets, 'alliance') : ''}${secOn('killers') ? topBox('Who kills us', t.killers, 'alliance') : ''}${secOn('systems') ? topBox('Where we fight', t.systems, 'system') : ''}
+   ${d.losses && d.losses.length && secOn('losses') ? `<div class="pn"><div class="ph">Worst losses<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${d.days ? d.days + ' days' : 'All stored'}</span></div>${d.losses.map((k, i) => `<a class="trow" href="#/kill/${k.id}"><span class="r">${i + 1}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || '')}</span></span><span class="c num" style="color:var(--loss)">${isk(k.value)}</span></a>`).join('')}</div>` : ''}`;
+}
+
+const secOn = k => !HOSTED || !HOSTED.sections || HOSTED.sections[k] !== false;
+const boardLogin = (next, fresh) => `${HOSTED.main}/login.php?board=${encodeURIComponent(HOSTED.slug)}${fresh ? '&fresh=1' : ''}&next=${encodeURIComponent(next || '#/')}`;
+/** The top-right corner on a board: its own login, separate from the main site's. */
+function drawBoardAcct(a) {
+  const full = `<a href="${esc(HOSTED.main)}/#/${HOSTED.kind}/${HOSTED.id}">Full page on ${esc(HOSTED.brand || 'Wrecklog')}</a>`;
+  if (!BME) { a.innerHTML = `<a class="btn" href="${boardLogin(location.hash || '#/')}">Log in</a>`; return; }
+  a.innerHTML = `<div class="menu"><button class="who btn" type="button" aria-expanded="false" style="padding:0 8px 0 0;min-height:40px">${im(pic.character(BME.id, 64), 34)}<span style="text-align:left"><span class="n" style="display:block">${esc(BME.name)}</span><span class="m">${BME.admin ? 'Board admin' : BME.member ? 'Member' : 'Visitor'}</span></span></button>
+   <div hidden>${BME.admin ? '<a href="#/admin">Board admin</a>' : ''}${full}<div class="sep"></div>
+   <form method="post" action="logout.php"><input type="hidden" name="csrf" value="${esc(CSRF)}"><button type="submit">Log out</button></form></div></div>`;
+  const btn = $('.menu > button', a), box = $('.menu > div', a);
+  btn.onclick = e => { e.stopPropagation(); box.hidden = !box.hidden; btn.setAttribute('aria-expanded', !box.hidden); };
+  document.addEventListener('click', e => { if (!a.contains(e.target)) { box.hidden = true; btn.setAttribute('aria-expanded', false); } });
+}
+function membersGate() {
+  return `<div class="wrap"><section class="gate pn"><img src="${esc(HOSTED.logo || logoOf(HOSTED, 128))}" width="96" height="96" alt="">
+   <h1>${esc(HOSTED.name)}</h1><p>This killboard is for members of the ${HOSTED.kind === 'alliance' ? 'alliance' : 'corporation'} only.</p>
+   ${BME ? `<p class="sub">You're logged in as ${esc(BME.name)}, who isn't a member. If you've just joined, it can take an hour for EVE to tell us.</p>` : ''}
+   <p><a class="btn pri" href="${boardLogin(location.hash || '#/', !!BME)}">${BME ? 'Log in with another character' : 'Log in with EVE Online'}</a></p></section></div>`;
+}
+
+/* ---------- a board's own admin panel ---------- */
+const THEME_SW = {wrecklog: ['#05070a', '#0e1318', '#5fb4d6'], amarr: ['#080604', '#15100a', '#d9a53f'], caldari: ['#05080b', '#0e141a', '#4fc6d9'], gallente: ['#040806', '#0c1510', '#5cc48a'],
+  minmatar: ['#090605', '#17100c', '#e07d4a'], triglavian: ['#080404', '#150b0b', '#e5483f'], jove: ['#06050a', '#100e18', '#9c87ec'], sansha: ['#04080a', '#0c1418', '#7fe3e0'],
+  guristas: ['#070707', '#121210', '#ecc71c'], concord: ['#060810', '#0f1320', '#cfd9ea']};
+const BTABS = [['', 'Overview'], ['branding', 'Look'], ['front', 'Front page'], ['links', 'Links'], ['access', 'Access'], ['discord', 'Discord'], ['admins', 'Admins'], ['activity', 'Activity']];
+let boardLook = null, admTab = '';
+/** Show a look on this page right now (same rules as look_body in looks.php). Put back on leaving if it isn't saved. */
+function lookPreview(L) {
+  const b = document.body, base = b.dataset.assets || '';
+  if (!boardLook) { boardLook = {t: b.dataset.theme, s: b.getAttribute('style') || '', c: b.className}; addEventListener('hashchange', lookRestore, {once: true}); }
+  b.dataset.theme = L.theme; b.setAttribute('style', '');
+  const set = (k, v) => b.style.setProperty(k, v);
+  if (L.theme === 'custom') { const c = L.custom;
+    [['--bg', c.bg], ['--pa', c.pa], ['--ln', c.ln], ['--ac', c.ac], ['--pb', `color-mix(in srgb,${c.pa} 90%,#fff)`], ['--ln2', `color-mix(in srgb,${c.ln} 72%,#fff)`], ['--in', `color-mix(in srgb,${c.bg} 55%,${c.pa})`],
+     ['--hv', `color-mix(in srgb,${c.pa} 84%,${c.ac})`], ['--ac2', `color-mix(in srgb,${c.ac} 55%,#fff)`], ['--g1', `color-mix(in srgb,${c.ac} 22%,${c.bg})`], ['--g2', `color-mix(in srgb,${c.pa} 60%,${c.bg})`]].forEach(([k, v]) => set(k, v));
+  } else if (L.accent) { set('--ac', L.accent); set('--ac2', `color-mix(in srgb,${L.accent} 55%,#fff)`); }
+  const g = L.bg, scene = id => `url('${base}assets/bg/${id}.jpg')`;
+  b.classList.remove('has-bg', 'bg-ship');
+  if (g.kind !== 'none') {
+    b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
+    if (g.kind === 'scene') set('--bgimg', scene(g.id));
+    if (g.kind === 'ship') { b.classList.add('bg-ship'); set('--bgimg', scene(g.scene)); set('--bgship', `url('${pic.render(g.id, 1024)}')`); }
+    if (g.kind === 'upload') set('--bgimg', `url('${base}bg.php?f=${encodeURIComponent(g.file)}')`);
+  }
+}
+/** The same readability rules as look_custom_problem in looks.php (WCAG contrast ratios). */
+function lookProblem(c) {
+  const lum = h => { const v = [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const cr = (a, b) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  if (cr('#c8d0d7', c.pa) < 7) return 'The panel colour is too light: text on it would be hard to read. Pick a darker one.';
+  if (cr('#7e8a95', c.pa) < 3.6) return 'The panel colour is too light for the smaller grey text. Pick a darker one.';
+  if (cr('#c8d0d7', c.bg) < 8) return 'The background colour is too light. Pick a darker one.';
+  if (cr(c.ac, c.pa) < 3) return 'The accent colour is too close to the panel colour to stand out. Pick a brighter accent.';
+  return '';
+}
+function lookRestore() { if (boardLook) { const b = document.body; b.dataset.theme = boardLook.t; b.setAttribute('style', boardLook.s); b.className = boardLook.c; boardLook = null; } }
+
+/**
+ * The look editor, used by Site admin (main site) and each board's admin panel.
+ * d: {look, themes, scenes, ships}; save(changes) and upload(dataUrl) return promises; upload resolves to the new look.
+ */
+function lookEditor(host, d, save, upload) {
+  let L = JSON.parse(JSON.stringify(d.look));
+  const base = document.body.dataset.assets || '';
+  const sw = k => k === 'custom' ? [L.custom.bg, L.custom.pa, L.custom.ac] : (THEME_SW[k] || THEME_SW.wrecklog);
+  const draw = () => {
+    const g = L.bg;
+    host.innerHTML = `<form class="form pn lookf"><div class="ph">Theme</div><div class="bpad">
+      <div class="themes" role="radiogroup" aria-label="Theme">${[...Object.entries(d.themes), ['custom', 'Your own colours']].map(([k, l]) => `<label class="thm"><input type="radio" name="theme" value="${k}" ${L.theme === k ? 'checked' : ''}><span class="sw">${sw(k).map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(l)}</span></label>`).join('')}</div>
+      ${L.theme === 'custom' ? `<div class="cust">${[['bg', 'Background'], ['pa', 'Panels'], ['ln', 'Borders'], ['ac', 'Accent']].map(([k, l]) => `<label>${l}<span class="cpick"><input type="color" name="c_${k}" value="${L.custom[k]}"><code>${L.custom[k]}</code></span></label>`).join('')}</div>
+        <p class="hint">Text stays the same light grey, so the background and panels need to stay dark enough to read it.</p><p class="cwarn" role="status">${esc(lookProblem(L.custom))}</p>`
+      : `<label class="ck"><input type="checkbox" name="own" ${L.accent ? 'checked' : ''}> Use my own accent colour</label>${L.accent ? `<label class="acc">Accent colour<input type="color" name="accent" value="${L.accent}"></label>` : ''}`}</div>
+      <div class="ph">Background</div><div class="bpad">
+      <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
+      ${g.kind === 'ship' ? `<p class="hint">Ship, from CCP's image server</p><div class="bgs ships">${d.ships.map(sh => `<label class="bgt"><input type="radio" name="ship" value="${sh.id}" ${+g.id === sh.id ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt=""><span>${esc(sh.name)}</span></label>`).join('')}</div>` : ''}
+      ${g.kind === 'upload' ? `<div class="bgup">${g.file ? `<img src="${base}bg.php?f=${encodeURIComponent(g.file)}" alt="Your background" width="240" height="135">` : ''}<div><p class="hint">An EVE screenshot or wallpaper: JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB.</p>
+        <label class="btn pri up">${g.file ? 'Upload a different picture' : 'Upload a picture'}<input type="file" name="bgfile" accept="image/jpeg,image/png,image/webp" hidden></label> <span class="msg upm" role="status"></span></div></div>` : ''}
+      ${g.kind !== 'none' ? `<label>How dark behind the panels <span class="hint">${g.dim}%</span><input type="range" name="dim" min="30" max="92" step="2" value="${g.dim}"></label>` : ''}
+      <p class="hint">Changes show on this page as you pick them. Visitors see them once you save.</p>
+      <div class="row"><button class="btn pri" type="submit">Save look</button><span class="msg" role="status"></span></div></div></form>`;
+    const f = $('form', host);
+    $$('input[name=theme]', f).forEach(r => r.onchange = () => { L.theme = r.value; if (r.value !== 'custom' && !L.accent) {} lookPreview(L); draw(); });
+    if (f.own) f.own.onchange = () => { L.accent = f.own.checked ? (THEME_SW[L.theme] || THEME_SW.wrecklog)[2] : ''; lookPreview(L); draw(); };
+    if (f.accent) f.accent.oninput = () => { L.accent = f.accent.value; lookPreview(L); };
+    $$('.cust input[type=color]', f).forEach(i => i.oninput = () => { L.custom[i.name.slice(2)] = i.value; i.nextElementSibling.textContent = i.value; $('.cwarn', f).textContent = lookProblem(L.custom); lookPreview(L); });
+    $$('input[name=bgk]', f).forEach(r => r.onchange = () => { const k = r.value; L.bg.kind = k;
+      if (k === 'scene' && !d.scenes[L.bg.id]) L.bg.id = L.bg.scene || 'deep-space';
+      if (k === 'ship' && !d.ships.some(x => x.id === +L.bg.id)) L.bg.id = String(d.ships[0].id);
+      if (k !== 'upload' || L.bg.file) lookPreview(L); draw(); });
+    $$('input[name=scene]', f).forEach(r => r.onchange = () => { if (L.bg.kind === 'scene') L.bg.id = r.value; else L.bg.scene = r.value; lookPreview(L); });
+    $$('input[name=ship]', f).forEach(r => r.onchange = () => { L.bg.id = r.value; lookPreview(L); });
+    if (f.dim) f.dim.oninput = () => { L.bg.dim = +f.dim.value; $('.hint', f.dim.parentElement).textContent = f.dim.value + '%'; lookPreview(L); };
+    if (f.bgfile) f.bgfile.onchange = () => { const file = f.bgfile.files[0], m = $('.upm', f); if (!file) return;
+      if (file.size > 6291456) { m.textContent = 'That file is over 6 MB.'; return; }
+      const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { const nl = await upload(rd.result); L.bg = nl.bg; lookPreview(L); boardLook = null; draw(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
+    f.onsubmit = async e => { e.preventDefault(); const m = $('.row .msg', f); m.textContent = 'Saving…';
+      const body = {theme: L.theme, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, scene: L.bg.scene, dim: L.bg.dim}};
+      if (L.theme === 'custom') body.custom = L.custom;
+      try { const r = await save(body); m.textContent = r.changed && r.changed.length ? 'Saved. Visitors see it now.' : 'Nothing changed.'; boardLook = null; d.look = JSON.parse(JSON.stringify(L)); } catch (x) { m.textContent = x.message; } };
+  };
+  draw();
+}
+
+async function viewBoardAdmin(tab = '') {
+  const gate = (msg, again) => { main().innerHTML = `<div class="wrap"><section class="gate pn"><h1>Board admin</h1><p>${msg}</p>
+    <p><a class="btn pri" href="${boardLogin('#/admin', again)}">${again ? 'Log in again' : 'Log in with EVE Online'}</a></p><p class="sub">Only ${esc(HOSTED.name)}'s owner and the admins they added can open this. Log in with that exact character, not an alt.</p></section></div>`; };
+  if (!BME) { gate(`Log in with your EVE character to manage ${esc(HOSTED.name)}.`, false); return; }
+  main().innerHTML = '<div class="skel" role="status">Loading…</div>';
+  let d;
+  try { d = await api('b_admin'); } catch (e) {
+    if (e.status === 401 || e.status === 403) { gate(esc(e.message), true); return; }
+    throw e;
+  }
+  const st = d.settings, S = d.site;
+  if (!BTABS.some(t => t[0] === tab)) tab = '';
+  const nav = BTABS.map(([k, l]) => `<a href="#/admin${k ? '/' + k : ''}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('');
+  const body = {
+    '': () => {
+      const todo = [[!!S.logo, 'Upload your own logo', 'branding'], [!!S.banner, 'Add a line of banner text', 'branding'], [S.theme !== 'wrecklog' || !!S.accent, 'Pick a theme', 'branding'], [d.discord.set, 'Post kills to your Discord', 'discord'], [st.links.length > 0, 'Add links (Discord invite, recruitment)', 'links'], [d.admins.extra.length > 0, 'Add other admins', 'admins']];
+      return `<div class="bstat"><div><b class="num">${n0(d.stats.kills)}</b><span>Killmails on this board</span></div><div><b class="num">${d.stats.first ? monthYear(d.stats.first) : '–'}</b><span>History goes back to</span></div>
+        <div><b class="num">${1 + d.admins.extra.length}</b><span>Owner and admins</span></div><div><b>${st.visibility === 'members' ? 'Members only' : 'Public'}</b><span>Who can see it</span></div></div>
+       <div class="pn"><div class="ph">Your board</div><div class="bpad"><p><a href="${esc(S.url)}">${esc(S.url.replace(/^https?:\/\//, ''))}</a> · live since ${d.stats.approved ? new Date(d.stats.approved * 1000).toLocaleDateString(LOC, {day: 'numeric', month: 'long', year: 'numeric'}) : 'today'}</p>
+        <ul class="todo">${todo.map(([ok, l, t]) => `<li class="${ok ? 'y' : ''}"><span aria-hidden="true">${ok ? '✓' : '○'}</span><a href="#/admin/${t}">${l}</a></li>`).join('')}</ul></div></div>`;
+    },
+    branding: () => `<form class="form pn bf" id="bf"><div class="ph">Name and banner</div><div class="bpad">
+       <label>Board name<input type="text" name="name" value="${esc(S.name)}" maxlength="60" required></label>
+       <label>Banner text<span class="hint">One line under the name: a motto, or a recruitment note.</span><input type="text" name="banner" value="${esc(S.banner)}" maxlength="240"></label>
+       <div class="row"><button class="btn pri" type="submit">Save</button><span class="msg" role="status"></span></div></div></form>
+      <div class="pn"><div class="ph">Logo</div><div class="bpad blogo"><img src="${esc(S.logo || logoOf(S, 128))}" width="96" height="96" alt="Current logo" id="lgimg">
+       <div><p>${S.logo ? 'Your own logo.' : 'The in-game logo. Upload your own to replace it.'}</p><p class="hint">PNG, JPEG or WebP, square, 32 to 1024 pixels, up to 1 MB.</p>
+       <div class="row"><label class="btn pri up">Upload a logo<input type="file" id="lgf" accept="image/png,image/jpeg,image/webp" hidden></label>${S.logo ? '<button class="btn" type="button" id="lgr">Use the in-game logo</button>' : ''}<span class="msg" id="lgm" role="status"></span></div></div></div></div>
+      <div id="lookx"></div>`,
+    front: () => `<form class="form pn" id="ff"><div class="ph">Sections</div><div class="bpad"><div class="checks">${Object.entries(d.sections).map(([k, l]) => `<label class="ck"><input type="checkbox" name="s_${k}" ${st.sections[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
+       <label>Kill feed shows<select name="feed">${Object.entries(d.feeds).map(([k, l]) => `<option value="${k}" ${st.feed === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
+       <div class="ph">Announcement</div><div class="bpad"><label>Text<span class="hint">Shown in a bar above everything. Leave empty for none.</span><input type="text" name="an_text" value="${esc(st.announce.text)}" maxlength="200"></label>
+       <label>Link<span class="hint">Optional, https:// only.</span><input type="url" name="an_link" value="${esc(st.announce.link)}" placeholder="https://"></label>
+       <label>Take it down after<span class="hint">Optional. Leave empty to keep it up until you remove it.</span><input type="date" name="an_until" value="${st.announce.until ? new Date(st.announce.until * 1000).toISOString().slice(0, 10) : ''}"></label>
+       <div class="row"><button class="btn pri" type="submit">Save</button><span class="msg" role="status"></span></div></div></form>`,
+    links: () => `<form class="form pn" id="lf"><div class="ph">Links</div><div class="bpad"><p class="hint">Up to 6 buttons under your name, such as your Discord invite, recruitment form or website. https:// only.</p>
+       <div class="lrows">${[0, 1, 2, 3, 4, 5].map(i => `<div class="lrow"><input type="text" name="l${i}" value="${esc(st.links[i]?.label || '')}" placeholder="Label" maxlength="30" aria-label="Link ${i + 1} label"><input type="url" name="u${i}" value="${esc(st.links[i]?.url || '')}" placeholder="https://" aria-label="Link ${i + 1} address"></div>`).join('')}</div>
+       <div class="row"><button class="btn pri" type="submit">Save links</button><span class="msg" role="status"></span></div></div></form>`,
+    access: () => `<form class="form pn" id="af"><div class="ph">Who can see this board</div><div class="bpad"><div class="radio">
+       <label><input type="radio" name="vis" value="public" ${st.visibility === 'public' ? 'checked' : ''}><span><b>Everyone</b><br><span class="hint">Anyone with the address can browse it.</span></span></label>
+       <label><input type="radio" name="vis" value="members" ${st.visibility === 'members' ? 'checked' : ''}><span><b>Members only</b><br><span class="hint">Visitors log in with EVE, and only pilots in the ${S.kind === 'alliance' ? 'alliance' : 'corporation'} (and your admins) get in. The kills themselves are still public on zKillboard; this hides the board.</span></span></label></div>
+       <div class="row"><button class="btn pri" type="submit">Save</button><span class="msg" role="status"></span></div></div></form>`,
+    discord: () => `<form class="form pn" id="df"><div class="ph">Discord</div><div class="bpad">
+       <label>Webhook<span class="hint">${d.discord.set ? 'A webhook is set. Paste a new one to replace it.' : 'In Discord: channel settings › Integrations › Webhooks › New webhook › Copy webhook URL.'}</span><input type="url" name="hook" placeholder="${d.discord.set ? 'Webhook set' : 'https://discord.com/api/webhooks/…'}" autocomplete="off"></label>
+       <div class="checks"><label class="ck"><input type="checkbox" name="kills" ${st.discord.kills ? 'checked' : ''}> Post kills</label><label class="ck"><input type="checkbox" name="losses" ${st.discord.losses ? 'checked' : ''}> Post losses</label><label class="ck"><input type="checkbox" name="monthly" ${st.discord.monthly ? 'checked' : ''}> Post a monthly report on the 1st</label>${d.discord.set ? '<label class="ck"><input type="checkbox" name="stop"> Stop posting (remove the webhook)</label>' : ''}</div>
+       <label>Only post kills worth at least<span class="hint">ISK. 0 posts everything.</span><input type="number" name="min" min="0" step="1000000" value="${d.discord.min || 0}"></label>
+       <div class="row"><button class="btn pri" type="submit">Save</button>${d.discord.set ? '<button class="btn" type="button" id="dtest">Send a test post</button>' : ''}<span class="msg" role="status"></span></div></div></form>`,
+    admins: () => { const own = d.role === 'owner', A = d.admins;
+      const away = a => a.in ? '' : ` <span class="pill off">Not in the ${S.kind === 'alliance' ? 'alliance' : 'corporation'}, so locked out</span>`;
+      return `<div class="pn"><div class="ph">Admins</div><div class="bpad"><p class="hint">Only these pilots can open this page, each with their own character (not an alt), while they're in the ${S.kind === 'alliance' ? 'alliance' : 'corporation'}. Each one is tied to the EVE account they first log in from, so a character that's sold loses access. Nobody else gets in, not CEOs or directors automatically, and not the site admin.</p></div>
+       <div class="prow">${im(pic.character(A.owner.id, 64), 28)}<span style="flex:1">${esc(A.owner.name)}${away(A.owner)}</span><span class="pill active">Owner</span></div>
+       ${A.extra.map(a => `<div class="prow">${im(pic.character(a.id, 64), 28)}<span style="flex:1">${esc(a.name)} <span class="sub">added by <span translate="no">${esc(a.by)}</span> <span>${ago(a.added)}${a.seen ? '' : ' · hasn\'t logged in yet'}</span></span>${away(a)}</span>
+         ${own ? `<button class="btn" data-own="${a.id}" type="button">Make owner</button><button class="btn" data-rm="${a.id}" type="button">Remove</button>` : a.id === d.me ? `<button class="btn" data-rm="${a.id}" type="button">Step down</button>` : ''}</div>`).join('')}
+       ${own ? `<form class="form bpad addf" id="adf"><label>Add an admin<span class="hint">Their exact pilot name. They log in here with that character.</span><span class="row"><input type="text" name="who" required autocomplete="off" spellcheck="false"><button class="btn pri" type="submit">Add</button></span></label><span class="msg" role="status"></span></form>` : '<p class="bpad hint">Only the owner can add or remove admins.</p>'}</div>`; },
+    activity: () => `<div class="pn"><div class="ph">Activity</div>${d.log.length ? d.log.map(l => `<div class="prow"><span class="sub" style="width:110px;flex:none">${ago(l.at)}</span><span style="flex:1"><b>${esc(l.who || 'Someone')}</b> ${esc(l.what.charAt(0).toLowerCase() + l.what.slice(1))}</span></div>`).join('') : '<p class="empty">No changes yet.</p>'}</div>`,
+  };
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Board admin</h1><div class="sub">${esc(S.name)} · ${esc(S.url.replace(/^https?:\/\//, ''))}</div></div><a class="btn" href="#/">View the board</a></div>
+   <div class="badm"><nav class="bnav" aria-label="Board admin sections">${nav}</nav><div class="bbody">${body[tab]()}</div></div></div>`;
+  const save = async (form, data) => { const m = $('.msg', form); m.textContent = 'Saving…'; try { const r = await post('b_save', data); m.textContent = r.changed.length ? 'Saved.' : 'Nothing changed.'; boardLook = null; return true; } catch (x) { m.textContent = x.message; return false; } };
+  const reloadSoon = () => setTimeout(() => location.reload(), 600);
+  const f = id => $(id);
+  if (f('#bf')) f('#bf').onsubmit = async e => { e.preventDefault(); if (await save(e.target, {name: e.target.name.value, banner: e.target.banner.value})) reloadSoon(); };
+  if (f('#lookx')) lookEditor(f('#lookx'), {look: {theme: st.theme, accent: st.accent, custom: st.custom, bg: st.bg}, ...d.lookOpts},
+    body => post('b_save', body), async data => (await post('b_bg', {data})).site && (await api('b_admin')).settings);
+  if (f('#lgf')) f('#lgf').onchange = e => { const file = e.target.files[0]; if (!file) return; const m = f('#lgm');
+    if (file.size > 1048576) { m.textContent = 'That file is over 1 MB.'; return; }
+    const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { await post('b_logo', {data: rd.result}); m.textContent = 'Saved.'; reloadSoon(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
+  if (f('#lgr')) f('#lgr').onclick = async () => { try { await post('b_logo', {reset: true}); reloadSoon(); } catch (x) { f('#lgm').textContent = x.message; } };
+  if (f('#ff')) f('#ff').onsubmit = async e => { e.preventDefault(); const t = e.target, sec = {};
+    Object.keys(d.sections).forEach(k => sec[k] = t['s_' + k].checked);
+    const until = t.an_until.value ? Math.floor(Date.parse(t.an_until.value + 'T23:59:59Z') / 1000) : 0;
+    if (await save(t, {sections: sec, feed: t.feed.value, announce: {text: t.an_text.value, link: t.an_link.value, until}})) reloadSoon(); };
+  if (f('#lf')) f('#lf').onsubmit = async e => { e.preventDefault(); const t = e.target; if (await save(t, {links: [0, 1, 2, 3, 4, 5].map(i => ({label: t['l' + i].value, url: t['u' + i].value}))})) reloadSoon(); };
+  if (f('#af')) f('#af').onsubmit = async e => { e.preventDefault(); if (await save(e.target, {visibility: e.target.vis.value})) reloadSoon(); };
+  if (f('#df')) {
+    f('#df').onsubmit = async e => { e.preventDefault(); const t = e.target, dc = {kills: t.kills.checked, losses: t.losses.checked, monthly: t.monthly.checked, min: +t.min.value || 0};
+      if (t.stop && t.stop.checked) dc.webhook = ''; else if (t.hook.value.trim()) dc.webhook = t.hook.value.trim();
+      if (await save(t, {discord: dc})) setTimeout(() => viewBoardAdmin('discord'), 700); };
+    if (f('#dtest')) f('#dtest').onclick = async () => { const m = $('.msg', f('#df')); m.textContent = 'Posting…'; try { await post('b_discord_test', {}); m.textContent = 'Posted. Check the channel.'; } catch (x) { m.textContent = x.message; } };
+  }
+  if (f('#adf')) f('#adf').onsubmit = async e => { e.preventDefault(); const m = $('.msg', e.target); m.textContent = 'Adding…'; try { await post('b_admin_add', {name: e.target.who.value}); viewBoardAdmin('admins'); } catch (x) { m.textContent = x.message; } };
+  $$('[data-own]').forEach(b => b.onclick = async () => { if (!confirm('Hand this board to them? They become the owner, and you stay on as an admin.')) return; try { await post('b_owner', {id: +b.dataset.own}); viewBoardAdmin('admins'); } catch (x) { alert(x.message); } });
+  $$('[data-rm]').forEach(b => b.onclick = async () => { if (!confirm(+b.dataset.rm === d.me ? 'Step down as an admin of this board?' : 'Remove this admin?')) return; try { await post('b_admin_remove', {id: +b.dataset.rm}); viewBoardAdmin('admins'); } catch (x) { alert(x.message); } });
+}
+
+/* ---------- monthly reports and the hall of fame ---------- */
+const monthName = p => p === 'all' ? 'All time' : new Date(p + '-01T00:00:00Z').toLocaleDateString(LOC, {month: 'long', year: 'numeric', timeZone: 'UTC'});
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+const repHref = (kind, id, p) => HOSTED && kind === HOSTED.kind && +id === HOSTED.id ? `#/report/${p}` : `#/report/${kind}/${id}/${p}`;
+async function viewReport(kind, id, period) {
+  main().innerHTML = '<div class="skel" role="status">Putting the report together…</div>';
+  const r = await api('report', HOSTED && !kind ? {p: period} : {kind, id, p: period});
+  kind = r.kind; id = r.id; period = r.period;
+  const t = r.totals, pv = r.prev ? r.prev.totals : null, all = period === 'all';
+  const chg = (a, b, money) => { if (!pv || !b) return ''; const d = Math.round((a - b) / b * 100); return `<span class="chg ${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}%</span>`; };
+  const avatar = (k, i, s) => k === 'character' ? pic.character(i, s) : pic[k](i, s);
+  const months = (r.available || []).slice().reverse();
+  if (!all && !months.includes(period)) months.unshift(period);
+  const kcard = (k, loss) => `<a class="rk2 ${loss ? 'loss' : ''}" href="#/kill/${k.id}">${im(pic.render(k.ship.id, 256), 96, k.ship.name)}<span><b class="num">${isk(k.value)}</b><span class="nm">${esc(k.ship.name)}</span><span class="sub">${esc(loss ? (k.fb?.name ? 'killed by ' + k.fb.name : '') : (k.v.char?.name || k.v.corp?.name || ''))}</span><span class="sub">${k.sys ? `<span class="sec" style="color:${secC(k.sys.sec)}">${secT(k.sys.sec)}</span> ${esc(k.sys.name)} · ` : ''}${new Date(k.t * 1000).toLocaleDateString(LOC, {day: 'numeric', month: 'short', year: all ? 'numeric' : undefined, timeZone: 'UTC'})}</span></span></a>`;
+  const list = (title, rows, kindOf, extra = '') => rows && rows.length ? `<div class="pn"><div class="ph">${title}${extra}</div>${rows.map((x, i) => {
+      const k = kindOf === 'ship' ? 'ship' : kindOf === 'system' ? 'system' : catKind(x.cat || kindOf);
+      const img = k === 'ship' ? im(pic.icon(x.id, 64), 28) : k === 'system' ? `<span class="sec" style="width:28px;text-align:center;color:${secC(x.sec)}">${secT(x.sec)}</span>` : im(pic[k] ? pic[k](x.id, 64) : '', 28);
+      return `<a class="trow tb" href="#/${k}/${x.id}" style="--w:${(x.n / rows[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(x.name)}${k === 'system' ? ` <span class="sub">${esc(x.region)}</span>` : ''}</span><span class="c num">${n0(x.n)}</span></a>`; }).join('')}</div>` : '';
+  // the chart: kills up, losses down, one bar per day (or per month for all time)
+  const series = all ? (r.months || []).map(m => ({lab: m.m, k: m.k, l: m.l})) : (r.days || []).map(d => ({lab: new Date(d.d * 1000).getUTCDate(), k: d.k, l: d.l}));
+  const mx = Math.max(1, ...series.map(x => Math.max(x.k, x.l)));
+  const chart = series.length ? `<div class="pn rchart"><div class="ph">${all ? 'Month by month' : 'Day by day'}<span class="sp"></span><span class="lg"><i class="k"></i>Kills <i class="l"></i>Losses</span></div>
+    <div class="rbars" style="--n:${series.length}">${series.map(x => `<div class="rb" title="${all ? x.lab : monthName(period).split(' ')[0] + ' ' + x.lab}: ${x.k} kills, ${x.l} losses"><i class="k" style="height:${x.k / mx * 100}%"></i><i class="l" style="height:${x.l / mx * 100}%"></i></div>`).join('')}</div>
+    <div class="rlab" style="--n:${series.length}">${series.map((x, i) => `<span>${all ? (String(x.lab).endsWith('-01') || i === 0 ? String(x.lab).slice(0, 4) : '') : ([1, 5, 10, 15, 20, 25].includes(x.lab) ? x.lab : '')}</span>`).join('')}</div></div>` : '';
+  const hmx = Math.max(1, ...r.hours);
+  main().innerHTML = `<div class="wrap rep">
+   <div class="rhead">${im(avatar(kind, id, 128), 72, '', 'rav')}<div><div class="sub">${all ? 'Hall of fame' : 'Monthly report'} · <a href="#/${kind}/${id}">${esc(r.name)}</a></div><h1>${esc(monthName(period))}</h1></div>
+    <nav class="rnav" aria-label="Pick a month">${!all && r.prev ? `<a class="btn" href="${repHref(kind, id, r.prev.period)}" aria-label="Previous month">‹</a>` : ''}
+     <select id="rmon" aria-label="Month">${months.map(m => `<option value="${m}" ${m === period ? 'selected' : ''}>${monthName(m)}</option>`).join('')}${all ? '<option value="all" selected>All time</option>' : ''}</select>
+     ${!all && r.next ? `<a class="btn" href="${repHref(kind, id, r.next)}" aria-label="Next month">›</a>` : ''}
+     <a class="btn ${all ? 'pri' : ''}" href="${repHref(kind, id, all ? thisMonth() : 'all')}">${all ? 'This month' : 'Hall of fame'}</a>
+     <button class="btn" id="rshare" type="button">Copy link</button></nav></div>
+   <div class="rstat">
+    <div><b class="num" style="color:var(--kill)">${n0(t.kills)}</b><span>Kills ${chg(t.kills, pv?.kills)}</span></div>
+    <div><b class="num" style="color:var(--loss)">${n0(t.losses)}</b><span>Losses ${chg(t.losses, pv?.losses)}</span></div>
+    <div><b class="num" style="color:var(--gold)">${isk(t.isk)}</b><span>ISK destroyed ${chg(t.isk, pv?.isk)}</span></div>
+    <div><b class="num">${isk(t.lisk)}</b><span>ISK lost</span></div>
+    <div><b class="num">${t.eff == null ? '–' : t.eff + '%'}</b><span>ISK efficiency${pv && pv.eff != null && t.eff != null ? ` <span class="chg ${t.eff >= pv.eff ? 'up' : 'dn'}">${t.eff >= pv.eff ? '▲' : '▼'} ${Math.abs(Math.round((t.eff - pv.eff) * 10) / 10)} pts</span>` : ''}</span></div>
+    <div><b class="num">${n0(t.solo)}</b><span>Solo kills</span></div></div>
+   ${all && (r.bestMonth || r.bestDay) ? `<div class="hof">${r.bestMonth ? `<div><span class="sub">Best month</span><b>${monthName(r.bestMonth.m)}</b><span class="sub">${n0(r.bestMonth.k)} kills · ${isk(r.bestMonth.ik)} ISK</span></div>` : ''}${r.bestDay ? `<div><span class="sub">Busiest day</span><b>${new Date(r.bestDay.d * 1000).toLocaleDateString(LOC, {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'})}</b><span class="sub">${n0(r.bestDay.n)} kills</span></div>` : ''}${r.first ? `<div><span class="sub">First kill stored</span><b>${new Date(r.first * 1000).toLocaleDateString(LOC, {month: 'long', year: 'numeric', timeZone: 'UTC'})}</b><span class="sub">${n0(t.kills + t.losses)} killmails since</span></div>` : ''}</div>` : ''}
+   ${r.awards.length ? `<div class="awards">${r.awards.map((a, i) => `<a class="aw ${i === 0 ? 'first' : ''}" href="#/character/${a.p.id}">${im(pic.character(a.p.id, 128), 64)}<span><span class="sub">${esc(a.title)}</span><b>${esc(a.p.name)}</b><span class="why">${esc(a.why)}</span></span></a>`).join('')}</div>` : ''}
+   ${t.kills + t.losses ? '' : `<p class="empty pn" style="padding:24px">No kills or losses stored for ${esc(monthName(period))}.</p>`}
+   ${chart}
+   <div class="rgrid">
+    <div class="pn"><div class="ph">${all ? 'Biggest kills ever' : 'Best kills'}</div><div class="rk2s">${r.bestKills.map(k => kcard(k, false)).join('') || '<p class="empty">None.</p>'}</div></div>
+    <div class="pn"><div class="ph">${all ? 'Worst losses ever' : 'Worst losses'}</div><div class="rk2s">${r.worstLosses.map(k => kcard(k, true)).join('') || '<p class="empty">None. Nice.</p>'}</div></div>
+   </div>
+   ${r.pilots.length > 1 ? `<div class="pn"><div class="ph">Top pilots</div><table class="tbl stack rpil"><thead><tr><th>#</th><th>Pilot</th><th class="num">Kills</th><th class="num">ISK destroyed</th><th class="num">Final blows</th><th class="num">Solo</th></tr></thead><tbody>${r.pilots.map((p, i) => `<tr><td>${i + 1}</td><td><a class="pl" href="#/character/${p.id}">${im(pic.character(p.id, 64), 26)}${esc(p.name)}</a></td><td class="num">${n0(p.kills)}</td><td class="num">${isk(p.isk)}</td><td class="num">${n0(p.fb)}</td><td class="num">${n0(p.solo)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+   <div class="rgrid3">${list('Ships we flew', r.ships, 'ship')}${list('Ships we killed', r.killed, 'ship')}${list('Ships we lost', r.lost, 'ship')}${list('Who we killed', r.targets, 'alliance')}${list('Who killed us', r.killers, 'alliance')}${list('Where', r.systems, 'system')}</div>
+   ${r.hours.some(Boolean) ? `<div class="pn"><div class="ph">Kills by hour (EVE time)</div><div class="hrs">${r.hours.map((n, h) => `<i style="height:${n / hmx * 100}%" title="${String(h).padStart(2, '0')}:00, ${n} kills"></i>`).join('')}</div><div class="hlab2"><span>00:00</span><span>12:00</span><span>23:00</span></div></div>` : ''}
+  </div>`;
+  $('#rmon').onchange = e => { location.hash = repHref(kind, id, e.target.value); };
+  $('#rshare').onclick = async () => { const u = location.href; passLink(u, $('#rshare')); };
+}
+
+/** The page offering a killboard: host your own from GitHub, or get NAME.domain here. */
+async function viewGetKb() {
+  main().innerHTML = '<div class="skel" role="status">Loading…</div>';
+  const d = await api('get_kb');
+  const repo = d.repo ? `https://github.com/${d.repo}` : '';
+  const opt = d.options || [];
+  main().innerHTML = `<div class="wrap gkb">
+   <div class="khead"><div><h1>Get a killboard</h1><div class="sub">For your alliance or corporation, with every kill back to ${esc(SITE)}'s full history.</div></div></div>
+   <div class="gkg">
+    <section class="pn gk"><div class="ph">Hosted here</div><div class="gkb2">
+     <p class="gkh"><b>Your own address</b>, like <span class="dom">yourname.${esc(d.domain || 'example.com')}</span></p>
+     <p>Nothing to install or pay for. Your board runs on ${esc(SITE)}'s server and reads the same killmail store, so it opens with your whole history already there. Your name and logo go at the top, with a line of your own text, and kills can post to your Discord.</p>
+     <p class="sub">Any CEO or director can ask for a corporation board. Alliance boards are for the CEO or a director of the executor corporation.${d.auto ? '' : ' The site admin approves each one.'}</p>
+     <div id="gkform">${!d.domain ? '<p class="empty">Hosted boards are switched off on this site.</p>' : !ME ? `<p>Log in with the leader's character to ask for one.</p>${ssoBtn()}` : !opt.length ? `<p class="empty">None of your characters is a CEO or director. If you've just been given roles, log in again so EVE tells ${esc(SITE)}.</p><p><a class="btn" href="login.php?as=director">Log in again with corp roles</a></p>` : opt.map(o => gkOpt(o, d.domain)).join('')}</div>
+    </div></section>
+    <section class="pn gk"><div class="ph">Host your own</div><div class="gkb2">
+     <p class="gkh"><b>Run ${esc(SITE)} on your own server</b></p>
+     <p>The code is free. It runs on any PHP 8.1 host, or in Docker on a home server with a Cloudflare tunnel. Your copy builds its own killmail store from zKillboard and EVE Ref's archives, back to 2007 if you want it.</p>
+     ${repo ? `<p><a class="btn pri" href="${esc(repo)}" target="_blank" rel="noopener">Get the code on GitHub</a> <a class="btn" href="${esc(repo)}/archive/refs/heads/main.zip" rel="noopener">Download .zip</a></p>` : '<p class="empty">Ask the site admin for a copy.</p>'}
+    </div></section>
+   </div>
+   ${d.boards.length ? `<div class="pn" style="margin-top:14px"><div class="ph">Boards on ${esc(SITE)}</div><div class="gkl">${d.boards.map(b => `<a class="gkc" href="${esc(b.url)}">${im(pic[b.kind](b.id, 128), 56)}<span><b>${esc(b.name)}</b><span class="sub">${esc(b.url.replace(/^https:\/\//, ''))}</span></span></a>`).join('')}</div></div>` : ''}
+  </div>`;
+  wireGkb(d);
+}
+function gkOpt(o, dom) {
+  const s = o.site, slugDef = (o.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+  const head = `<div class="gko-h">${im(pic[o.kind](o.id, 64), 40)}<b>${esc(o.name)}</b><span class="sub">${o.kind === 'alliance' ? 'Alliance' : 'Corporation'}</span></div>`;
+  if (!s || s.status === 'denied') return `<form class="gko form" data-k="${o.kind}" data-id="${o.id}">${head}
+    ${s ? `<p class="gks"><span class="pill denied">Declined</span> ${s.note ? esc(s.note) : 'The site admin turned down the last request.'} You can ask again.</p>` : ''}
+    <label>Address<span class="slug"><input type="text" name="slug" value="${esc(slugDef)}" maxlength="30" autocomplete="off" spellcheck="false" aria-describedby="sm-${o.id}"><span>.${esc(dom)}</span></span><span class="hint" id="sm-${o.id}"></span></label>
+    <button class="btn pri" type="submit">Ask for this board</button><span class="msg"></span></form>`;
+  const st = {active: 'Live', pending: 'Waiting for approval', off: 'Suspended'}[s.status] || s.status;
+  return `<div class="gko">${head}
+   <p class="gks"><span class="pill ${s.status}">${st}</span> ${s.status === 'active' ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https?:\/\//, ''))}</a>` : esc(s.url.replace(/^https?:\/\//, ''))}</p>
+   ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ''}
+   ${s.status === 'active' ? `<p><a class="btn pri" href="${esc(s.url)}/#/admin">Open its admin panel</a></p><p class="hint">Settings live on the board itself. Its owner and the admins they add log in there.</p>` : s.status === 'pending' ? '<p class="hint">The site admin will look at it soon.</p>' : ''}</div>`;
+}
+function wireGkb(d) {
+  $$('.gko[data-k]').forEach(f => {
+    const inp = f.slug, hint = $('.hint', f); let t;
+    const check = () => { clearTimeout(t); t = setTimeout(async () => { const r = await api('site_slug', {slug: inp.value}).catch(() => null); if (r) { hint.textContent = r.problem || `${r.slug}.${d.domain} is free.`; hint.classList.toggle('bad', !!r.problem); } }, 250); };
+    inp.addEventListener('input', check); check();
+    f.onsubmit = async ev => { ev.preventDefault(); const m = $('.msg', f); m.textContent = 'Sending…';
+      try { const r = await post('site_request', {kind: f.dataset.k, id: +f.dataset.id, slug: inp.value}); m.textContent = r.site.status === 'active' ? 'Your board is live.' : 'Sent. The site admin will approve it.'; setTimeout(viewGetKb, 900); } catch (x) { m.textContent = x.message; } };
+  });
+}
+async function drawAdminSites() {
+  const h = $('#admsites'); if (!h) return;
+  const d = await api('admin_sites');
+  const cf = d.cf, cfBox = d.token && cf && cf.ok ? `<details class="cfs ok cfd"><summary><b>Cloudflare is set up.</b> Every address ending .${esc(cf.domain)} reaches this server. You can delete CF_API_TOKEN now.</summary><ul>${cf.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : d.token ? `<div class="cfs ${cf ? (cf.ok ? 'ok' : 'bad') : ''}">${!cf ? '<b>Cloudflare setup is waiting to run.</b> It runs with the sync job within a few minutes, or now:' : cf.ok ? `<b>Cloudflare is set up.</b> Every address ending .${esc(cf.domain)} now reaches this server. You can delete CF_API_TOKEN from .env and the token in Cloudflare.` : `<b>Cloudflare setup didn't finish:</b> ${esc(cf.error)}`}
+     ${cf && cf.steps && cf.steps.length ? `<ul>${cf.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}${!cf || !cf.ok ? '<button class="btn pri" id="cfrun" type="button">Run Cloudflare setup now</button>' : ''}</div>` : '';
+  const wireCf = () => { const b = $('#cfrun'); if (b) b.onclick = async () => { b.disabled = true; b.textContent = 'Talking to Cloudflare…'; try { await post('admin_cfsetup', {}); } catch (x) { alert(x.message); } drawAdminSites(); }; };
+  const thSel = '', wireTh = () => {};
+  if (!d.domain) { h.innerHTML = `<div class="ph">Hosted boards</div>${cfBox || '<p class="sub" style="padding:10px 12px;margin:0">Off. Put a Cloudflare API token in CF_API_TOKEN and Wrecklog sets up the subdomains itself; README.md, "Hosted boards", says which permissions it needs.</p>'}`; wireCf(); wireTh(); return; }
+  const st = {active: 'Live', pending: 'Waiting', off: 'Suspended', denied: 'Declined'};
+  const cnt = k => d.sites.filter(s => s.status === k).length;
+  if (ME) { ME.waiting = cnt('pending'); const wb = $('h1 .admwait'); if (wb) { if (ME.waiting) wb.textContent = `${ME.waiting} board${ME.waiting > 1 ? 's' : ''} waiting`; else wb.remove(); } }
+  const tabs = [['pending', 'Waiting'], ['active', 'Live'], ['off', 'Suspended'], ['denied', 'Declined'], ['all', 'All']].filter(([k]) => k === 'all' || k === 'pending' || cnt(k));
+  if (!tabs.some(t => t[0] === admTab)) admTab = cnt('pending') ? 'pending' : 'all';
+  const rows = d.sites.filter(s => admTab === 'all' || s.status === admTab);
+  const tools = `<div class="htools"><label class="ck"><input type="checkbox" id="hauto" ${d.auto ? 'checked' : ''}> New boards go live without waiting for me</label>${thSel}</div>`;
+  const row = s => {
+    const acts = s.status === 'pending' ? `<button class="btn pri" data-sa="${s.id}" data-do="active">Approve</button><button class="btn" data-open="deny" data-id="${s.id}">Deny</button>`
+      : s.status === 'active' ? `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Visit</a><button class="btn" data-open="off" data-id="${s.id}">Suspend</button><button class="btn" data-open="rename" data-id="${s.id}">Move address</button><button class="btn" data-open="owner" data-id="${s.id}">Change owner</button><button class="btn" data-open="delete" data-id="${s.id}">Delete</button>`
+      : s.status === 'off' ? `<button class="btn pri" data-sa="${s.id}" data-do="active">Reactivate</button><button class="btn" data-open="owner" data-id="${s.id}">Change owner</button><button class="btn" data-open="delete" data-id="${s.id}">Delete</button>`
+      : `<button class="btn" data-sa="${s.id}" data-do="delete">Remove</button>`;
+    const facts = [`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.slug)}.${esc(d.domain)}</a>`, `${s.kind === 'alliance' ? 'Alliance' : 'Corporation'}: <a href="#/${s.kind}/${s.eid}">${esc(s.ent)}</a>`, `${s.status === 'pending' || s.status === 'denied' ? 'asked by' : 'owner'} <a href="#/character/${s.requested_by}">${esc(s.by || '?')}</a>${s.status === 'pending' || s.status === 'denied' ? ' ' + ago(s.created) : ''}`];
+    if (s.status === 'active') facts.push(`${n0(s.kills)} killmail${s.kills === 1 ? '' : 's'}`, `${esc(d.themes[s.theme] || '')} theme`, s.visibility === 'members' ? 'members only' : 'public');
+    else if (s.kills) facts.push(`${n0(s.kills)} killmail${s.kills === 1 ? '' : 's'} stored for them`);
+    if (s.admins) facts.push(`${s.admins} extra admin${s.admins > 1 ? 's' : ''}`);
+    return `<div class="hsrow st-${s.status}" data-row="${s.id}">
+     <img src="${esc(s.logo || pic[s.kind](s.eid, 64))}" width="40" height="40" alt="">
+     <div class="hsm"><div><b>${esc(s.name || s.ent)}</b> <span class="pill ${s.status}">${st[s.status] || s.status}</span></div>
+      <div class="sub">${facts.join(' · ')}</div>${s.note ? `<div class="hnote">${s.status === 'off' ? 'Suspended' : 'Declined'}: ${esc(s.note)}</div>` : ''}</div>
+     <div class="hsa">${acts}</div>
+     <form class="hinl" data-for="${s.id}" hidden></form></div>`;
+  };
+  h.innerHTML = `<div class="ph">Hosted boards<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">*.${esc(d.domain)}</span></div>${cfBox}
+    <div class="htabs" role="tablist">${tabs.map(([k, l]) => `<button class="btn" role="tab" data-ht="${k}" aria-selected="${k === admTab}">${l}${k === 'all' ? ` · ${d.sites.length}` : cnt(k) ? ` · ${cnt(k)}` : ''}</button>`).join('')}</div>
+    ${rows.length ? rows.map(row).join('') : `<p class="empty">${admTab === 'pending' ? 'No requests waiting. Leaders ask from the Get a killboard page' + (d.auto ? ', and new boards go live without you while the box below is ticked.' : '.') : 'None.'}</p>`}${tools}`;
+  wireCf(); wireTh();
+  $('#hauto').onchange = e => post('admin_hosted', {auto: e.target.checked}).then(drawAdminSites).catch(x => alert(x.message));
+  $$('[data-ht]', h).forEach(b => b.onclick = () => { admTab = b.dataset.ht; drawAdminSites(); });
+  const act = async body => { try { await post('admin_site', body); drawAdminSites(); } catch (x) { return x.message; } };
+  $$('[data-sa]', h).forEach(b => b.onclick = () => act({site: +b.dataset.sa, do: b.dataset.do}).then(m => m && alert(m)));
+  $$('[data-open]', h).forEach(b => b.onclick = () => {
+    const id = +b.dataset.id, s = d.sites.find(x => x.id === id), f = $(`.hinl[data-for="${id}"]`, h), kind = b.dataset.open;
+    $$('.hinl', h).forEach(x => { if (x !== f) x.hidden = true; });
+    if (!f.hidden && f.dataset.kind === kind) { f.hidden = true; return; }
+    f.dataset.kind = kind; f.hidden = false;
+    f.innerHTML = {
+      deny: `<label>Reason<span class="hint">Optional. ${esc(s.by || 'They')} will see it on the Get a killboard page, and can ask again.</span><input type="text" name="v" maxlength="300" placeholder="For example: please use your alliance's name"></label><div class="row"><button class="btn danger" type="submit">Deny request</button><button class="btn" type="button" data-x>Cancel</button><span class="msg"></span></div>`,
+      off: `<label>Reason<span class="hint">Optional. Shown to anyone who visits ${esc(s.slug)}.${esc(d.domain)} while it's suspended.</span><input type="text" name="v" maxlength="300"></label><div class="row"><button class="btn danger" type="submit">Suspend board</button><button class="btn" type="button" data-x>Cancel</button><span class="msg"></span></div>`,
+      rename: `<label>New address<span class="slug"><input type="text" name="v" value="${esc(s.slug)}" maxlength="30" spellcheck="false" autocomplete="off"><span>.${esc(d.domain)}</span></span><span class="hint">The old address stops working straight away.</span></label><div class="row"><button class="btn pri" type="submit">Move</button><button class="btn" type="button" data-x>Cancel</button><span class="msg"></span></div>`,
+      owner: `<label>New owner<span class="hint">Their exact pilot name. Use this when the owner has quit EVE or left the ${s.kind === 'alliance' ? 'alliance' : 'corporation'}. The new owner's EVE account is pinned the first time they open the admin panel. You still get no access yourself.</span><input type="text" name="v" maxlength="40" spellcheck="false" autocomplete="off"></label><div class="row"><button class="btn pri" type="submit">Change owner</button><button class="btn" type="button" data-x>Cancel</button><span class="msg"></span></div>`,
+      delete: `<p>Delete <b>${esc(s.name || s.ent)}</b>? Its address stops working, and its logo, admins, settings and activity log are removed. Killmails stay stored.</p><div class="row"><button class="btn danger" type="submit">Delete board</button><button class="btn" type="button" data-x>Cancel</button><span class="msg"></span></div>`,
+    }[kind];
+    $('[data-x]', f).onclick = () => { f.hidden = true; };
+    const inp = $('input', f); if (inp) inp.focus(); else $('button[type=submit]', f).focus();
+    f.onsubmit = async e => { e.preventDefault(); const v = f.v ? f.v.value : '';
+      const body = {site: id, do: {deny: 'denied', off: 'off', rename: 'rename', delete: 'delete', owner: 'owner'}[kind]}; if (kind === 'rename') body.slug = v; else if (kind === 'owner') body.name = v; else body.note = v;
+      $('.msg', f).textContent = 'Saving…'; const m = await act(body); if (m) $('.msg', f).textContent = m; };
+  });
+}
+
+/* ---------- front page: right now ---------- */
+function nowHTML(n) {
+  const mx = Math.max(1, ...n.hours.map(h => h.n)), tk = n.hours.reduce((s, h) => s + h.n, 0), ti = n.hours.reduce((s, h) => s + h.isk, 0);
+  const peak = n.hours.reduce((a, h) => h.n > a.n ? h : a, n.hours[0]);
+  return `<section class="pn now" aria-label="Right now"><div class="nowg">
+   <div class="nowc"><div class="ph">Last 24 hours<span class="sp"></span><span class="sub nows">${n0(tk)} kills · ${isk(ti)} ISK</span></div>
+    <div class="hbars">${n.hours.map(h => `<i class="t${tierOf(h.isk / Math.max(1, h.n) * 4)}" style="height:${Math.max(2, h.n / mx * 100)}%" title="${hm(h.h)} ${TZ()}: ${h.n} kills, ${isk(h.isk)} ISK"></i>`).join('')}</div>
+    <div class="hlab2"><span>${hm(n.hours[0].h)}</span><span>${peak.n ? `Busiest ${hm(peak.h)}, ${peak.n} kills` : ''}</span><span>now</span></div></div>
+   <div class="nowc"><div class="ph">Fights, last 3 hours</div>${n.fights.length ? n.fights.map(f => `<a class="fnow" href="#/battle/${f.key}">${f.live ? '<span class="lv" title="Kills in the last 30 minutes"></span>' : '<span class="lv off"></span>'}<span class="fnx"><span class="nm"><span class="sec" style="color:${secC(f.sys.sec)}">${secT(f.sys.sec)}</span> ${esc(f.sys.name)}</span><span class="sub">${esc(f.sys.region)} · ${f.count} destroyed · ${ago(f.end)}</span></span><span class="fi">${f.ships.map(s => im(pic.icon(s, 32), 24)).join('')}</span><b class="num t${tierOf(f.isk)}">${isk(f.isk)}</b></a>`).join('') : '<p class="empty">No fights of 3 or more kills in the last 3 hours.</p>'}</div>
+   <div class="nowc"><div class="ph">Busiest systems, last hour</div>${n.hot.length ? n.hot.map((s, i) => `<a class="trow tb" href="#/system/${s.id}" style="--w:${(s.n / n.hot[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span><span class="sec" style="color:${secC(s.sec)};width:30px;text-align:center">${secT(s.sec)}</span><span class="nm">${esc(s.name)} <span class="sub">${esc(s.region)}</span></span><span class="c num">${n0(s.n)}</span></a>`).join('') : '<p class="empty">Quiet: no kills in the last hour.</p>'}</div>
+  </div></section>`;
+}
+
+/* ---------- kill explorer ---------- */
+const XGROUPS = [
+  ['a', 'Activity', [['solo', 'Solo'], ['pvp', 'PvP only'], ['awox', 'Awox'], ['gank', 'Highsec ganks'], ['npc', 'NPC']]],
+  ['s', 'Space', [['hs', 'High'], ['ls', 'Low'], ['ns', 'Null'], ['wh', 'W-space'], ['pv', 'Pochven'], ['abyss', 'Abyssal']]],
+  ['v', 'Value', [['1b', '1b+'], ['5b', '5b+'], ['10b', '10b+'], ['100b', '100b+']]],
+  ['c', 'Victim', [['c:frig', 'Frigates'], ['c:dessie', 'Destroyers'], ['c:cruiser', 'Cruisers'], ['c:bc', 'Battlecruisers'], ['c:bs', 'Battleships'], ['c:cap', 'Capitals'], ['c:super', 'Supers'], ['c:titan', 'Titans'], ['c:freighter', 'Freighters'], ['c:indy', 'Industrials'], ['c:struct', 'Structures'], ['c:pod', 'Pods']]],
+  ['g', 'Attackers', [['g1', '1'], ['g2', '2–4'], ['g5', '5–9'], ['g10', '10–24'], ['g25', '25–49'], ['g50', '50–99'], ['g100', '100+']]],
+  ['tz', 'Timezone', [['tz:au', 'AU'], ['tz:ru', 'RU'], ['tz:eu', 'EU'], ['tz:use', 'US East'], ['tz:usw', 'US West']]],
+];
+const XPER = [['d7', '7 days'], ['d30', '30 days'], ['d90', '90 days'], ['d365', '1 year'], ['', 'All time']];
+const XPRESET = [['Big kills', {v: '10b'}], ['Solo', {a: 'solo'}], ['Capitals', {c: 'c:cap'}], ['Supers & titans', {c: 'c:titan'}], ['Structures', {c: 'c:struct'}], ['Awox', {a: 'awox'}], ['Ganks', {a: 'gank'}], ['W-space', {s: 'wh'}], ['Abyssal', {s: 'abyss'}]];
+function viewExplore(q) {
+  const st = {}; XGROUPS.forEach(([k]) => { if (q.get(k)) st[k] = q.get(k); });
+  st.d = q.has('d') ? q.get('d') : 'd30';
+  // advanced search: who (with side), lost ship, where, dates. Kept in the address as w=kind:id:name|… so links can be shared.
+  let who = (q.get('w') || '').split('|').filter(Boolean).map(s => { const [kind, id, ...n] = s.split(':'); return {kind, id: +id, name: decodeURIComponent(n.join(':'))}; }).filter(x => CATL[x.kind] && x.id);
+  st.side = q.get('side') || 'any'; st.from = q.get('from') || ''; st.to = q.get('to') || '';
+  const go = () => { const p = new URLSearchParams(); Object.entries(st).forEach(([k, v]) => { if (v || k === 'd') p.set(k, v); }); if (st.side === 'any') p.delete('side'); if (who.length) p.set('w', who.map(x => `${x.kind}:${x.id}:${encodeURIComponent(x.name)}`).join('|')); history.replaceState(null, '', '#/kills?' + p); draw(); };
+  const whoTok = () => who.map(x => ['character', 'corporation', 'alliance'].includes(x.kind) ? `e:${x.kind}:${x.id}:${st.side}` : x.kind === 'ship' ? `ship:${x.id}` : x.kind === 'system' ? `sys:${x.id}` : `reg:${x.id}`);
+  const dt = s => s ? s.replace(/-/g, '') : '';
+  const tokens = () => [...XGROUPS.map(([k]) => st[k]).filter(Boolean), ...whoTok(), st.from ? 'from:' + dt(st.from) : '', st.to ? 'to:' + dt(st.to) : '', st.from || st.to ? '' : st.d].filter(Boolean).join(',');
+  const label = () => { const parts = [...who.map(x => x.name + (['character', 'corporation', 'alliance'].includes(x.kind) && st.side !== 'any' ? (st.side === 'att' ? ' killing' : ' dying') : '')), ...XGROUPS.map(([k, , os]) => os.find(o => o[0] === st[k])?.[1]).filter(Boolean)]; return (parts.length ? parts.join(' · ') : 'All kills') + ' · ' + (st.from || st.to ? `${st.from || 'start'} to ${st.to || 'now'}` : XPER.find(p => p[0] === st.d)[1].toLowerCase()); };
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Kill explorer</h1><div class="sub">Every stored killmail, sliced the way you want. Pick one option in any row and combine rows freely.</div></div></div>
+   <div class="xpre">${XPRESET.map(([l, p], i) => `<button class="btn" type="button" data-pre="${i}">${l}</button>`).join('')}</div>
+   <div class="pn xf">${XGROUPS.map(([k, l, os]) => `<div class="xr"><span class="xl">${l}</span><div class="seg" role="group" aria-label="${l}"><button class="btn" data-g="${k}" data-v="">Any</button>${os.map(([v, t]) => `<button class="btn" data-g="${k}" data-v="${v}">${t}</button>`).join('')}</div></div>`).join('')}
+    <div class="xr"><span class="xl">Period</span><div class="seg" role="group" aria-label="Period">${XPER.map(([v, t]) => `<button class="btn" data-g="d" data-v="${v}">${t}</button>`).join('')}</div></div>
+    <div class="xr"><span class="xl">Dates</span><div class="xd"><input type="date" id="xfrom" aria-label="From" value="${esc(st.from)}"><span class="sub">to</span><input type="date" id="xto" aria-label="To" value="${esc(st.to)}"><span class="sub">Dates replace the period.</span></div></div>
+    <div class="xr"><span class="xl">Search</span><div class="xw"><div id="xwho"></div><div class="seg" role="group" aria-label="Pilots, corps and alliances as"><span class="sub" style="align-self:center">Pilots, corps and alliances as</span><button class="btn" data-g="side" data-v="any">Either</button><button class="btn" data-g="side" data-v="att">Attacker</button><button class="btn" data-g="side" data-v="vic">Victim</button></div></div></div></div>
+   <div id="xl" style="margin-top:14px"></div></div>`;
+  $$('[data-g]').forEach(b => b.onclick = () => { st[b.dataset.g] = b.dataset.v; go(); });
+  $$('[data-pre]').forEach(b => b.onclick = () => { XGROUPS.forEach(([k]) => delete st[k]); Object.assign(st, XPRESET[+b.dataset.pre][1]); go(); });
+  picker($('#xwho'), {cats: ['character', 'corporation', 'alliance', 'ship', 'system', 'region'], items: who, max: 10, placeholder: 'Add a pilot, corp, alliance, lost ship, system or region', onChange: l => { who = l; go(); }});
+  $('#xfrom').onchange = e => { st.from = e.target.value; go(); }; $('#xto').onchange = e => { st.to = e.target.value; go(); };
+  const draw = () => {
+    $$('[data-g]').forEach(b => b.setAttribute('aria-pressed', (st[b.dataset.g] || '') === b.dataset.v && !(b.dataset.g === 'd' && (st.from || st.to))));
+    const f = tokens();
+    killList($('#xl'), before => api('feed', {before, f}).then(r => r.kills), {noFilter: true, title: esc(label()), empty: 'No stored kills match. Try a longer period or fewer filters.'});
+  };
+  draw();
+}
+
+/* ---------- front page ---------- */
+let livePoll = null;
+async function viewFront() {
+  main().innerHTML = '<div class="skel" role="status">Loading the latest kills…</div>';
+  const d = await api('front');
+  const per = d.days ? d.days + ' days' : 'All stored';
+  const topBox = (title, rows, kind) => `<div class="pn"><div class="ph">${title}<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div>${rows.length ? rows.map((r, i) => {
+      const k = kind === 'ship' ? 'ship' : kind === 'system' ? 'system' : catKind(r.cat || kind);
+      const img = kind === 'ship' ? im(pic.icon(r.id, 64), 32) : kind === 'system' ? `<span style="width:32px;text-align:center" class="sec" ><span style="color:${secC(r.sec)}">${secT(r.sec)}</span></span>` : im(pic[k] ? pic[k](r.id, 64) : '', 32);
+      return `<a class="trow tb" href="#/${k}/${r.id}" style="--w:${(r.n / rows[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(r.name)}${kind === 'system' ? ` <span class="sub">${esc(r.region)}</span>` : ''}</span><span class="c num">${n0(r.n)}</span></a>`;
+    }).join('') : '<p class="empty">Nothing yet.</p>'}</div>`;
+  main().innerHTML = `<div class="wrap">
+   ${HOSTED ? hostedHero(d) : `<div class="fhead"><div><h1>Latest kills</h1><div class="sub">Live from zKillboard. Search anyone to see their kills and intel, watch the people you care about, and log in to start your own board or your corp's.</div></div>
+    <div class="tick"><div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span></div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span></div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div></div></div>`}
+   ${!ME && !HOSTED ? `<div class="pn cta"><p><b style="color:var(--hi)">Your own killboard, and your corp's.</b> Log in with EVE Online, start a board, and ${esc(SITE)} pulls your history from zKillboard and keeps it current. Boards can be public or members-only, with private notes on every kill.</p>${ssoBtn()}</div>` : ''}
+   ${(d.big.length || d.bigStruct.length) && secOn('biggest') ? `<section class="pn mv" aria-label="Most valuable kills"><div class="ph">${HOSTED ? 'Biggest kills' : 'Most valuable'}<span class="sub mvp">${d.days ? 'last ' + per : 'all stored'}</span><span class="sp"></span>
+     <span class="seg" role="group" aria-label="Ships or structures">${d.big.length ? '<button class="btn" data-bk="big" aria-pressed="true">Ships</button>' : ''}${d.bigStruct.length ? `<button class="btn" data-bk="bigStruct" aria-pressed="${!d.big.length}">Structures</button>` : ''}</span>
+     <button class="btn mvb" type="button" data-mv="-1" aria-label="Scroll left">‹</button><button class="btn mvb" type="button" data-mv="1" aria-label="Scroll right">›</button></div>
+    <div class="mvs" id="bigk" tabindex="0" aria-label="Most valuable kills, scroll sideways"></div></section>` : ''}
+   ${d.now && secOn('now') ? nowHTML(d.now) : ''}
+   ${HOSTED && secOn('record') ? '<div class="pn hrec"><div class="ph">Record</div><div id="statbox"></div></div>' : ''}
+   <div class="fgrid"><div id="feed"></div>
+    <div class="side">${HOSTED ? hostedSide(d, topBox) : `${topBox('Top pilots', d.tops.characters, 'character')}${topBox('Top corporations', d.tops.corporations, 'corporation')}${topBox('Top alliances', d.tops.alliances, 'alliance')}${topBox('Top ships', d.tops.ships, 'ship')}${topBox('Top systems', d.tops.systems, 'system')}
+     ${d.comments && d.comments.length ? `<div class="pn"><div class="ph">Latest comments</div>${d.comments.map(c => `<a class="lcm" href="#/kill/${c.kill}">${im(pic.icon(c.ship.id, 64), 32)}<div><div class="s"><b>${esc(c.by.name)}</b> on ${esc(c.ship.name)} · ${ago(c.t)}</div><div class="b">${esc(c.body)}</div></div></a>`).join('')}</div>` : ''}
+     ${d.drops.length ? `<div class="pn"><div class="ph">Biggest drops<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div>${d.drops.map((k, i) => `<a class="trow" href="#/kill/${k.id}"><span class="r">${i + 1}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || k.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--killt)">${isk(k.dropped)}</span></a>`).join('')}</div>` : ''}
+     ${d.boards.length ? `<div class="pn"><div class="ph">Boards on ${esc(SITE)}</div>${d.boards.map(b => `<a class="trow" href="#/${b.kind}/${b.id}"><span></span>${im(pic[b.kind](b.id, 64), 32)}<span class="nm">${esc(b.name)}</span><span class="r">${b.kind === 'character' ? 'Pilot' : 'Corp'}</span></a>`).join('')}</div>` : ''}`}
+    </div></div></div>`;
+  const bigk = which => {
+    const h = $('#bigk'); if (!h) return;
+    h.innerHTML = d[which].map((k, i) => `<a class="mvc t${tierOf(k.value)}" href="#/kill/${k.id}"><span class="mvi">${im(pic.render(k.ship.id, 256), 256, k.ship.name)}</span><span class="mvr num">${i + 1}</span>
+      <b class="num mvv">${isk(k.value)}</b><span class="mvn">${esc(k.ship.name)}</span><span class="mvw">${esc(k.v.char?.name || k.v.corp?.name || '')}</span>
+      <span class="mvx"><span class="sec" style="color:${k.sys ? secC(k.sys.sec) : ''}">${k.sys ? secT(k.sys.sec) : ''}</span> ${esc(k.sys?.name || '')} · ${ago(k.t)}</span></a>`).join('');
+    h.scrollLeft = 0;
+    $$('[data-bk]').forEach(b => b.setAttribute('aria-pressed', b.dataset.bk === which));
+  };
+  $$('[data-mv]').forEach(b => b.onclick = () => { const h = $('#bigk'); h.scrollBy({left: +b.dataset.mv * h.clientWidth * 0.8, behavior: RM ? 'auto' : 'smooth'}); });
+  if ($('#bigk')) $('#bigk').addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); $('#bigk').scrollBy({left: (e.key === 'ArrowRight' ? 1 : -1) * 220, behavior: RM ? 'auto' : 'smooth'}); } });
+  $$('[data-bk]').forEach(b => b.onclick = () => bigk(b.dataset.bk));
+  bigk(d.big.length ? 'big' : 'bigStruct');
+  const L = killList($('#feed'), (before, f) => api('feed', {before, f}).then(r => r.kills), {filter: HOSTED ? ({nonpc: 'pvp', big: 'big'}[HOSTED.feed] || '') : '', title: HOSTED ? 'Kills and losses' : 'Kill feed', extra: '<span class="live"><i></i>Live</span>', empty: HOSTED ? 'No kills or losses stored yet. The history import fills this in as it reaches them.' : 'No public kills stored yet. Start a board and the history arrives within a few minutes.'});
+  if (HOSTED) { if (secOn('record')) api('statbox', {kind: HOSTED.kind, id: HOSTED.id}).then(drawStatBox).catch(() => {}); api('facts', {kind: HOSTED.kind, id: HOSTED.id}).then(drawFacts).catch(() => {}); }
+  clearInterval(livePoll);
+  livePoll = setInterval(async () => { if (document.hidden || !$('#feed')) return; try { const r = await api('feed', {f: L.filter()}); L.prepend(r.kills.slice(0, 20)); } catch (e) {} }, 30000);
+}
+
+/* ---------- entity pages ---------- */
+const KLBL = {character: 'Pilot', corporation: 'Corporation', alliance: 'Alliance'};
+const sumCat = c => c === 6 ? 'ship' : c === 87 ? 'fighter' : [22, 23, 40, 65].includes(c) ? 'struct' : 'other';
+async function viewEntity(kind, id, tab) {
+  main().innerHTML = '<div class="skel" role="status">Loading…</div>';
+  const acct = kind === 'account';
+  const e = acct ? await api('account') : await api('entity', {kind, id});
+  if (acct) id = e.id;
+  const b = e.board, z = e.zkb;
+  const st = z ? {k: z.shipsDestroyed, l: z.shipsLost, ik: z.iskDestroyed, il: z.iskLost, solo: z.soloKills, src: 'All time, from zKillboard'} : {k: e.local.kills, l: e.local.losses, ik: e.local.iskK, il: e.local.iskL, solo: e.local.solo, src: 'From mails stored here'};
+  const eff = st.ik + st.il ? st.ik / (st.ik + st.il) * 100 : 0;
+  const admin = b && b.admin, member = b && b.member;
+  const vis = b ? (b.visibility === 'public' ? '<span class="badge">Public board</span>' : `<span class="badge priv">${kind === 'character' ? 'Private board' : 'Members-only board'}</span>`) : '';
+  const tabs = [['recent', 'Recent'], ['intel', 'Intel'], ['kills', 'Kills'], ['losses', 'Losses'], ['top', 'Top'], ['battles', 'Battles']];
+  if (kind === 'character') tabs.push(['trophies', 'Trophies']);
+  if (kind === 'corporation' || kind === 'alliance') { tabs.splice(5, 0, ['members', 'Members']); tabs.push(['wars', 'Wars']); }
+  if (acct) tabs.push(['characters', `Characters · ${e.chars.length}`]);
+  if (admin) tabs.push(['settings', 'Board settings']);
+  tab = tabs.some(t => t[0] === tab) ? tab : 'recent';
+  const head = acct ? `<div class="pn ehead">${im(pic.character(id, 256), 128, '', 'pic')}
+    <div><div class="sub">My board · every character on your login</div><h1>${esc(e.name)}${e.chars.length > 1 ? ` <span class="sub" style="font-size:1.125rem">+${e.chars.length - 1} alt${e.chars.length > 2 ? 's' : ''}</span>` : ''}</h1>
+     <div class="aff">${e.chars.map(c => `<a href="#/character/${c.id}">${im(pic.character(c.id, 64), 32)}${esc(c.name)}</a>`).join('')}</div><div id="cal" class="hcal"></div></div>
+    <div class="act"><span class="badge priv">Only you see this view</span><a class="btn" href="login.php?alt=1">Add a character</a></div></div>` : '';
+  main().innerHTML = `<div class="wrap">
+   ${head}${acct ? '' : `<section class="pn ehead eh2" style="--mark:url(${e.ally ? pic.alliance(e.ally.id, 256) : e.corp ? pic.corporation(e.corp.id, 256) : pic[kind](id, 256)})">${im(pic[kind](id, 256), 128, '', 'pic')}
+    <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}${e.members ? ` · ${n0(e.members)} members` : ''} ${vis}</div><h1>${esc(e.name)}</h1>
+     <div class="aff">${e.corp ? `<a href="#/corporation/${e.corp.id}">${im(pic.corporation(e.corp.id, 64), 32)}${esc(e.corp.name)}</a>` : ''}${e.ally ? `<a href="#/alliance/${e.ally.id}">${im(pic.alliance(e.ally.id, 64), 32)}${esc(e.ally.name)}</a>` : ''}</div>
+     ${b && b.blurb ? `<p style="margin:10px 0 0;max-width:70ch">${esc(b.blurb)}</p>` : ''}
+     <div class="etools">${ME ? `<button class="btn${e.watching ? ' pri' : ''}" id="watchb" type="button" aria-pressed="${!!e.watching}">${e.watching ? 'Watching' : 'Watch'}</button>` : ''}<button class="btn" type="button" id="elink">Copy link</button><a class="btn" href="#/compare?e=${kind}:${id}">Compare</a><a class="btn" href="${repHref(kind, id, thisMonth())}">Report</a><a class="btn" href="rss.php?kind=${kind}&id=${id}" title="RSS feed of their kills and losses">RSS</a><span class="ext"><a href="https://zkillboard.com/${kind}/${id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/${kind}/${id}" rel="noopener">EVE-KILL</a>${kind === 'character' ? `<a href="https://evewho.com/character/${id}" rel="noopener">EVEWho</a>` : ''}</span></div><div class="facts" id="facts"></div><div id="cal" class="hcal"></div></div>
+    <div class="est"><div class="esg"><div><b class="num" style="color:var(--killt)">${n0(st.k)}</b><span>Ships destroyed</span></div><div><b class="num" style="color:var(--losst)">${n0(st.l)}</b><span>Ships lost</span></div><div><b class="num" style="color:var(--gold)">${isk(st.ik)}</b><span>ISK destroyed</span></div><div><b class="num">${isk(st.il)}</b><span>ISK lost</span></div><div><b class="num">${n0(st.solo)}</b><span>Solo kills</span></div><div><b class="num">${eff.toFixed(1)}%</b><span>ISK efficiency</span></div></div>
+     <div class="effb" title="ISK efficiency ${eff.toFixed(1)}%"><i style="width:${eff}%"></i></div>
+     <p class="sub">${st.src}${z ? ` · ${n0(e.local.kills + e.local.losses)} stored here` : ''}${z && z.dangerRatio != null ? ` · ${z.dangerRatio}% dangerous, ${z.gangRatio}% in gangs` : ''}</p></div></section>`}
+   ${e.canCreate ? `<div class="pn cta"><p><b style="color:var(--hi)">${kind === 'character' ? 'This is you. Start your personal board?' : 'Start a board for your corporation?'}</b> ${esc(SITE)} will pull ${kind === 'character' ? 'your' : 'the corp\'s'} history from zKillboard and keep it current from the live feed. You choose whether it's public or ${kind === 'character' ? 'just for you' : 'for corp members only'}.</p><button class="btn pri" id="mkboard" type="button">Start ${kind === 'character' ? 'my' : 'corp'} board</button></div>` : ''}
+   ${b && !b.canView ? `<div class="flash">This is a members-only board. You can see the kills that are public on zKillboard; notes, battle write-ups and privately synced mails are for ${kind === 'character' ? 'the pilot' : 'corp members'} only.</div>` : ''}
+   <div id="pullf"></div>
+   ${e.history && !e.history.complete ? `<p class="sub" style="margin:10px 0 0">History on ${esc(SITE)} currently goes back to ${tEVE(e.history.oldest).slice(0, 10)} and is still being imported; older kills will appear as it reaches them.</p>` : ''}
+   ${b && b.backfilling && b.canView ? `<div class="flash">Pulling history from zKillboard. New pages arrive every minute; ${n0(b.queued)} mails waiting to load.</div>` : ''}
+   ${acct ? `<div class="skv" style="margin-top:14px"><div><b class="num">${n0(st.k)}</b><span>Ships destroyed</span></div><div><b class="num">${n0(st.l)}</b><span>Ships lost</span></div><div><b class="num" style="color:var(--gold)">${isk(st.ik)}</b><span>ISK destroyed</span></div><div><b class="num">${isk(st.il)}</b><span>ISK lost</span></div><div><b class="num">${eff.toFixed(1)}%</b><span>ISK efficiency</span></div><div><b class="num">${n0(st.solo)}</b><span>Solo kills</span></div></div>
+   <p class="sub" style="margin:6px 0 14px">${st.src}</p>` : '<div style="height:14px"></div>'}
+   <div class="pn sumpn" id="sumpn"><div class="ph"><span>Stats</span><span class="sp"></span><button class="btn" id="sumt" type="button" aria-expanded="true" aria-controls="sumb" style="min-height:30px">Hide</button></div>
+    <div id="sumb">${acct ? '' : '<div id="statbox"></div>'}<div class="ig" id="sumh" style="padding:12px 14px 0">Summary</div>
+     <div class="sumctl"><div class="seg" role="group" aria-label="Show"><button class="btn" data-sf="all" aria-pressed="true">All</button><button class="btn" data-sf="ship" aria-pressed="false">Ships</button><button class="btn" data-sf="struct" aria-pressed="false">Structures and deployables</button><button class="btn" data-sf="fighter" aria-pressed="false">Fighters</button></div>
+      <div class="seg" role="group" aria-label="Sort"><button class="btn" data-ss="name" aria-pressed="true">A–Z</button><button class="btn" data-ss="k" aria-pressed="false">Most killed</button><button class="btn" data-ss="l" aria-pressed="false">Most lost</button></div></div>
+     <div class="sumgrid" id="sumg"><p class="empty">Loading…</p></div><div style="height:14px"></div></div></div>
+   <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div>
+   <div id="tabc"></div></div>`;
+  // summary box
+  let sumRows = [], sumF = 'all', sumS = 'name';
+  const drawSum = () => {
+    const rows = sumRows.filter(r => sumF === 'all' || sumCat(r.cat) === sumF).sort((a, b) => sumS === 'name' ? a.name.localeCompare(b.name) : sumS === 'k' ? b.k - a.k || b.l - a.l : b.l - a.l || b.k - a.k);
+    const mk = Math.max(1, ...rows.map(r => r.k));
+    $('#sumg').innerHTML = `<div class="srow hd"><span>Ship class</span><span style="text-align:right">Killed</span><span style="text-align:right">Lost</span></div>` + rows.map(r => `<div class="srow" title="${esc(r.name)}: ${r.k} killed, ${r.l} lost"><span class="nm">${esc(r.name)}</span><span class="num k${r.k ? '' : ' z'}">${n0(r.k)}</span><span class="num l${r.l ? '' : ' z'}">${n0(r.l)}</span><i class="bar" style="width:${r.k / mk * 100}%"></i></div>`).join('') || '<p class="empty">Nothing in this group.</p>';
+  };
+  $$('[data-sf]').forEach(x => x.onclick = () => { sumF = x.dataset.sf; $$('[data-sf]').forEach(y => y.setAttribute('aria-pressed', y === x)); drawSum(); });
+  $$('[data-ss]').forEach(x => x.onclick = () => { sumS = x.dataset.ss; $$('[data-ss]').forEach(y => y.setAttribute('aria-pressed', y === x)); drawSum(); });
+  const sumSet = open => { $('#sumb').hidden = !open; $('#sumt').textContent = open ? 'Hide' : 'Show'; $('#sumt').setAttribute('aria-expanded', open); try { localStorage.setItem('wl-sum-open', open ? '1' : '0') } catch (x) {} };
+  $('#sumt').onclick = () => sumSet($('#sumb').hidden);
+  { let o = true; try { o = localStorage.getItem('wl-sum-open') !== '0' } catch (x) {} sumSet(o); }
+  if (!acct) api('statbox', {kind, id}).then(drawStatBox).catch(() => {});
+  api('calendar', {kind, id}).then(drawCalendar).catch(() => {});
+  if (!acct) api('facts', {kind, id}).then(drawFacts).catch(() => {});
+  api('summary', {kind, id}).then(s => { if (!$('#sumg')) return; sumRows = s.groups; $('#sumh').textContent = s.src === 'zkb' ? 'Summary · all time · zKillboard' : `Summary · from mails stored on ${SITE}`; drawSum(); }).catch(x => { if ($('#sumg')) $('#sumg').innerHTML = `<p class="empty">${esc(x.message)}</p>`; });
+
+  if ($('#mkboard')) $('#mkboard').onclick = async ev => { ev.target.disabled = true; try { await post('board_create', {kind: e.canCreate}); await loadMe(); route(); } catch (x) { ev.target.disabled = false; alert(x.message); } };
+  const showTab = t => {
+    $$('.tabs [data-tab]').forEach(x => x.setAttribute('aria-selected', x.dataset.tab === t));
+    history.replaceState(null, '', acct ? `#/me${t === 'recent' ? '' : '/' + t}` : `#/${kind}/${id}${t === 'recent' ? '' : '/' + t}`);
+    const host = $('#tabc');
+    if (['recent', 'kills', 'losses'].includes(t)) {
+      const side = t === 'recent' ? 'all' : t;
+      killList(host, (before, f) => api('entity_kills', {kind, id, side, before, f}).then(r => r.kills), {title: t === 'recent' ? 'Kills and losses' : t === 'kills' ? 'Kills' : 'Losses', empty: b ? 'Nothing here yet. If the board is new, history is still loading.' : 'No kills stored for them yet.'});
+    } else if (t === 'top') entityTops(host, kind, id);
+    else if (t === 'intel') intelTab(host, kind, id, e);
+    else if (t === 'battles') battleList(host, {kind, id}, `${kind}:${id}`);
+    else if (t === 'members') leaderboardTab(host, kind, id);
+    else if (t === 'trophies') trophiesTab(host, id);
+    else if (t === 'wars') warsTab(host, kind, id);
+    else if (t === 'characters') charactersTab(host, e);
+    else if (t === 'settings') boardSettings(host, e);
+  };
+  $$('.tabs [data-tab]').forEach(x => x.onclick = () => showTab(x.dataset.tab));
+  showTab(tab);
+  if ($('#elink')) $('#elink').onclick = async ev => { const url = shareUrl(kind, `#/${kind}/${id}`); passLink(url, ev.target); };
+  if ($('#watchb')) $('#watchb').onclick = async ev => {
+    const btn = ev.currentTarget, on = btn.getAttribute('aria-pressed') !== 'true';
+    btn.disabled = true;
+    try { const r = await post('watch', {kind, id, on}); btn.setAttribute('aria-pressed', r.watching); btn.textContent = r.watching ? 'Watching' : 'Watch'; btn.classList.toggle('pri', r.watching); } catch (x) { alert(x.message); }
+    btn.disabled = false;
+  };
+  // refresh only the kill lists as history arrives, so other tabs keep their state
+  if (e.pull && !e.pull.done) runPull(kind, id, () => { const t = $('.tabs [aria-selected=true]')?.dataset.tab || 'recent'; if (['recent', 'kills', 'losses'].includes(t)) showTab(t); });
+}
+
+/** First look at someone: pull their recent zKillboard history, a few seconds per request, with progress. */
+let pullRun = 0;
+async function runPull(kind, id, onDone) {
+  const my = ++pullRun, box = $('#pullf');
+  const draw = p => {
+    if (!box || my !== pullRun) return;
+    const got = Math.max(0, p.found - p.left), pct = p.found ? got / p.found * 100 : 5;
+    box.innerHTML = `<div class="pn pullbox"><div><b>Pulling recent history from zKillboard</b><div class="sub">${p.listed ? `${n0(got)} of ${n0(p.found)} killmails loaded` : 'Asking zKillboard for the latest kills…'} · keep browsing, it carries on in the background.</div></div><div class="pbar"><i style="width:${pct}%"></i></div></div>`;
+  };
+  draw({found: 0, left: 0, listed: false});
+  let lastShown = 0;
+  for (let i = 0; i < 150 && my === pullRun && document.body.contains(box); i++) {
+    let p;
+    try { p = await api('pull', {kind, id}); } catch (e) { box.innerHTML = ''; return; }
+    draw(p);
+    const got = p.found - p.left;
+    if (!document.body.contains(box) || my !== pullRun) return;   // they moved on; the cron job finishes the rest
+    if (p.done) { box.innerHTML = ''; onDone(); return; }
+    if (got - lastShown >= 40) { lastShown = got; onDone(); }
+    await new Promise(r => setTimeout(r, 700));
+  }
+}
+
+/* ---------- intel ---------- */
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const yrs = t => { const d = (Date.now() / 1000 - t) / 86400; return d >= 365 ? (d / 365.25).toFixed(1) + ' years' : Math.round(d) + ' days'; };
+const span = (a, b) => { const d = ((b || Date.now() / 1000) - a) / 86400; return d >= 365 ? (d / 365.25).toFixed(1) + ' y' : d >= 30 ? Math.round(d / 30.4) + ' mo' : Math.max(1, Math.round(d)) + ' d'; };
+const hh = h => String(h).padStart(2, '0') + ':00';
+async function intelTab(host, kind, id, e) {
+  host.innerHTML = '<p class="empty">Reading the record…</p>';
+  let d;
+  try { d = await api('intel', {kind, id}); } catch (x) { host.innerHTML = `<p class="empty">${esc(x.message)}</p>`; return; }
+  const g = (b, s) => `<div><b class="num">${b}</b><span>${s}</span></div>`;
+  const r = d.record || {};
+  let rec = '';
+  if (kind === 'character') rec = g(r.born ? yrs(r.born) : '—', r.born ? 'Pilot age · born ' + tEVE(r.born).slice(0, 10) : 'Pilot age')
+    + (r.sec != null ? `<div><b class="num" style="color:${r.sec < -2 ? 'var(--loss)' : r.sec < 0 ? '#e0a144' : 'var(--kill)'}">${r.sec.toFixed(2)}</b><span>Security status</span></div>` : g('—', 'Security status'))
+    + g(d.historyCount ?? '—', 'Corporations joined') + g(d.history && d.history[0] ? span(d.history[0].from) : '—', 'In current corp');
+  else if (kind === 'corporation') rec = g(r.founded ? yrs(r.founded) : '—', r.founded ? 'Founded ' + tEVE(r.founded).slice(0, 10) : 'Age') + g(r.members != null ? n0(r.members) : '—', 'Members')
+    + g(n0(d.active || 0), 'Pilots on a kill, 30 days') + g(r.ceo ? ent(r.ceo, 'character') : '—', 'CEO') + g(r.tax != null ? r.tax + '%' : '—', 'Tax rate');
+  else if (kind === 'alliance') rec = g(r.founded ? yrs(r.founded) : '—', r.founded ? 'Founded ' + tEVE(r.founded).slice(0, 10) : 'Age') + g(r.corps != null ? n0(r.corps) : '—', 'Member corporations')
+    + g(n0(d.active || 0), 'Pilots on a kill, 30 days') + g(r.executor ? ent(r.executor, 'corporation') : '—', 'Executor');
+  const G = d.gang, pc = n => G.kills ? Math.round(n / G.kills * 100) + '%' : '—';
+  const L = d.last;
+  const mx = Math.max(1, ...d.heat.grid.flat());
+  const heat = `<div class="heat" role="img" aria-label="Activity by weekday and hour, EVE time">${d.heat.grid.map((row, di) => `<span class="dl">${DAYS[di]}</span>${row.map((n, h) => `<i title="${DAYS[di]} ${hh(h)} · ${n}" style="opacity:${n ? .15 + n / mx * .85 : .06}"></i>`).join('')}`).join('')}<span></span>${[0, 6, 12, 18].map(h => `<span class="hl" style="grid-column:${h + 2} / span 6">${hh(h)}</span>`).join('')}</div>`;
+  const hk = kind === 'character' ? 'corporation' : 'alliance';
+  const hist = d.history ? `<div class="pn" style="margin-top:14px"><div class="ph">${kind === 'character' ? 'Corporation history' : 'Alliance history'}${d.historyCount > d.history.length ? ` · latest ${d.history.length} of ${d.historyCount}` : ''}</div>${d.history.map(h => `<div class="hrow">${h.id ? im(pic[hk](h.id, 64), 28) : '<span></span>'}<div>${h.id ? ent(h, hk) : esc(h.name)}${h.npc ? ' <span class="sub">NPC corp</span>' : ''}<div class="sub">${tEVE(h.from).slice(0, 10)} – ${h.to ? tEVE(h.to).slice(0, 10) : 'now'}</div></div><span class="sub num">${span(h.from, h.to)}</span></div>`).join('')}</div>` : '';
+  const side = d.associates
+    ? `<div class="pn"><div class="ph">Flies with · 180 days</div>${d.associates.length ? d.associates.map((x, i) => `<a class="trow" href="#/character/${x.id}"><span class="r">${i + 1}</span>${im(pic.character(x.id, 64), 32)}<span class="nm">${esc(x.name)}${x.corp ? ` <span class="grp-ship">${esc(x.corp.name)}</span>` : ''}</span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('') : '<p class="empty">No shared killmails stored.</p>'}</div>`
+    : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
+  host.innerHTML = `${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
+   <div class="igrid">
+    <div class="pn"><div class="ph">Last seen</div><div class="st">${L ? `<a class="lrow" href="#/kill/${L.kill}" style="border:0;padding:0">${L.ship ? shipImg(L.ship.id, 44) : '<span></span>'}<div><div class="n">${ago(L.t)}${L.ship ? ' · ' + esc(L.ship.name) : ''}</div><div class="s">${L.sys ? `<span style="color:${secC(L.sys.sec)}">${secT(L.sys.sec)}</span> ${esc(L.sys.name)}, ${esc(L.sys.region)} · ` : ''}${tEVE(L.t)}</div></div></a>` : '<p class="sub" style="margin:0">No killmails stored yet.</p>'}
+     <h3>How they fight · 180 days</h3><div class="grid2">${g(G.kills ? n0(G.kills) : '0', 'Kills') + g(G.avg ?? '—', 'Average pilots on their kills') + g(pc(G.solo), 'Solo') + g(pc(G.small), '5 pilots or fewer') + g(pc(G.big), '30 pilots or more')}</div></div></div>
+    <div class="pn"><div class="ph">When they're active<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${d.heat.src === 'zkb' ? 'all time, zKillboard' : 'stored kills, 180 days'}</span></div><div class="st">
+     ${d.peak ? `<p style="margin:0 0 10px">Busiest ${hh(d.peak.from)}–${hh(d.peak.to)} EVE, with ${d.peak.share}% of their kills.</p>` : '<p class="sub" style="margin:0 0 10px">Not enough kills to tell.</p>'}${heat}</div></div>
+   </div>
+   <div class="igrid">
+    <div class="pn"><div class="ph">Flies most · 180 days</div>${d.ships.length ? d.ships.map((x, i) => `<a class="trow" href="#/ship/${x.id}"><span class="r">${i + 1}</span>${im(pic.icon(x.id, 64), 32)}<span class="nm">${esc(x.name)} <span class="grp-ship">${esc(x.group)}</span></span><span class="c num">${n0(x.n)}</span></a>`).join('') : '<p class="empty">Nothing stored.</p>'}
+     <div class="ig">Regions</div>${d.regions.length ? d.regions.map(x => `<div class="trow" style="grid-template-columns:minmax(0,1fr) auto"><span class="nm">${esc(x.name)}</span><span class="c num">${n0(x.n)}</span></div>`).join('') : '<p class="empty">Nothing stored.</p>'}</div>
+    ${side}
+   </div>
+   ${hist}
+   <p class="sub">From CCP's public records and the killmails stored here. Looking someone up pulls their latest kills from zKillboard; watch them to keep everything.</p>`;
+}
+
+
+async function entityTops(host, kind, id) {
+  host.innerHTML = '<p class="empty">Loading…</p>';
+  const draw = async days => {
+    const t = await api('entity_tops', {kind, id, days});
+    const box = (title, rows, how) => `<div class="pn"><div class="ph">${title}</div>${rows && rows.length ? rows.map((r, i) => {
+        const k = how === 'ship' ? 'ship' : how === 'system' ? 'system' : catKind(r.cat || 'corporation');
+        const img = how === 'ship' ? im(pic.icon(r.id, 64), 32) : how === 'system' ? `<span class="sec" style="width:32px;text-align:center;color:${secC(r.sec)}">${secT(r.sec)}</span>` : im((pic[k] || pic.corporation)(r.id, 64), 32);
+        return `<a class="trow" href="#/${k}/${r.id}"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(r.name)}${how === 'ship' ? ` <span class="grp-ship">${esc(r.group)}</span>` : how === 'system' ? ` <span class="grp-ship">${esc(r.region)}</span>` : ''}</span><span class="c num">${n0(r.n)}</span></a>`;
+      }).join('') : '<p class="empty">Nothing yet.</p>'}</div>`;
+    const mx = Math.max(1, ...t.hours);
+    host.innerHTML = `<div class="pn" style="margin-bottom:14px"><div class="ph">Last 12 months<span class="sp"></span><span class="live" style="gap:12px"><span><i style="background:var(--kill);box-shadow:none;animation:none"></i> Kills</span><span><i style="background:var(--loss);box-shadow:none;animation:none"></i> Losses</span></span></div><div id="months"><p class="empty">Loading…</p></div></div>
+     <div class="filt" role="group" aria-label="Period">${[[0, 'All stored'], [7, '7 days'], [30, '30 days'], [90, '90 days']].map(([d, l]) => `<button class="btn" data-days="${d}" aria-pressed="${d === days}">${l}</button>`).join('')}</div>
+     <div class="tgrid">${box('Ships flown', t.ships, 'ship')}${box('Ships killed', t.victims, 'ship')}${box('Systems', t.systems, 'system')}${box('Most killed', t.opponents, 'ent')}${box('Killed by', t.killers, 'ent')}${t.pilots ? box('Top pilots', t.pilots.map(p => ({...p, cat: 'character'})), 'ent') : ''}</div>
+     <div class="pn" style="margin-top:14px"><div class="ph">Kills by hour · EVE time</div><div class="hours">${t.hours.map((n, h) => `<i title="${String(h).padStart(2, '0')}:00 · ${n} kills" style="height:${n / mx * 100}%"></i>`).join('')}</div><div class="hlab"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div></div>`;
+    $$('[data-days]', host).forEach(x => x.onclick = () => draw(+x.dataset.days));
+    api('months', {kind, id}).then(r => { if ($('#months')) $('#months').innerHTML = monthsChart(r.months); }).catch(() => {});
+  };
+  try { await draw(0); } catch (e) { host.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+}
+
+function monthsChart(ms) {
+  const mk = Math.max(1, ...ms.map(m => m.k)), ml = Math.max(1, ...ms.map(m => m.l));
+  const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `<div class="mchart">${ms.map(m => `<div class="mc" title="${m.m}: ${m.k} kills (${isk(m.ik)} ISK), ${m.l} losses (${isk(m.il)} ISK)"><span class="u"><b class="num">${m.k || ''}</b><i style="height:${m.k / mk * 100}%"></i></span><span class="d"><i style="height:${m.l / ml * 100}%"></i><b class="num">${m.l || ''}</b></span><span class="lb">${MN[+m.m.slice(5) - 1]}</span></div>`).join('')}</div>
+  <div class="sumtot" style="padding:4px 14px 12px"><span>Kills <b>${n0(ms.reduce((s, m) => s + m.k, 0))}</b></span><span>ISK destroyed <b>${isk(ms.reduce((s, m) => s + m.ik, 0))}</b></span><span>Losses <b>${n0(ms.reduce((s, m) => s + m.l, 0))}</b></span><span>ISK lost <b>${isk(ms.reduce((s, m) => s + m.il, 0))}</b></span></div>`;
+}
+
+async function leaderboardTab(host, kind, id, month = '') {
+  host.innerHTML = '<p class="empty">Loading…</p>';
+  let d;
+  try { d = await api('leaderboard', {kind, id, month}); } catch (e) { host.innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  let sort = 'kills';
+  const MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const label = m => MN[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
+  const cols = [['kills', 'Kills'], ['fb', 'Final blows'], ['solo', 'Solo'], ['isk', 'ISK destroyed'], ['dmg', 'Damage'], ['losses', 'Losses'], ['iskL', 'ISK lost'], ['eff', 'Efficiency']];
+  d.rows.forEach(r => r.eff = r.isk + r.iskL ? r.isk / (r.isk + r.iskL) * 100 : 0);
+  const draw = () => {
+    const rows = [...d.rows].sort((a, b) => b[sort] - a[sort] || b.kills - a.kills);
+    const fmt = (k, v) => k === 'isk' || k === 'iskL' ? isk(v) : k === 'eff' ? v.toFixed(1) + '%' : n0(v);
+    $('#lbt').innerHTML = `<table class="stack lb"><thead><tr><th>#</th><th>Pilot</th>${cols.map(([k, l]) => `<th class="num"><button type="button" data-sort="${k}" aria-pressed="${k === sort}">${l}</button></th>`).join('')}</tr></thead>
+     <tbody>${rows.map((r, i) => `<tr${ME && r.id === ME.id ? ' class="me"' : ''}><td class="num">${i + 1}</td><td><a class="lbn" href="#/character/${r.id}">${im(pic.character(r.id, 64), 28)}${esc(r.name)}</a></td>${cols.map(([k]) => `<td class="num${k === sort ? ' on' : ''}">${fmt(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    $$('#lbt [data-sort]').forEach(b => b.onclick = () => { sort = b.dataset.sort; draw(); });
+  };
+  host.innerHTML = `<div class="pn"><div class="ph">Members · ${label(d.month)}<span class="sp"></span><label class="sub" style="text-transform:none;letter-spacing:0">Month <select id="lbm" class="msel">${d.months.map(m => `<option value="${m}"${m === d.month ? ' selected' : ''}>${label(m)}</option>`).join('')}</select></label></div>
+   <div class="sumtot" style="padding:10px 14px"><span>Kills <b>${n0(d.total.kills)}</b></span><span>Pilots on a kill <b>${n0(d.total.pilots)}</b></span></div>
+   ${d.rows.length ? '<div class="scroll" id="lbt"></div>' : '<p class="empty">Nobody on a killmail this month.</p>'}
+   <p class="sub" style="padding:0 14px 12px;margin:0">Counts pilots by the ${kind === 'corporation' ? 'corporation' : 'alliance'} they were in on each killmail. Tap a column to sort.</p></div>`;
+  $('#lbm').onchange = ev => leaderboardTab(host, kind, id, ev.target.value);
+  if (d.rows.length) draw();
+}
+
+function charactersTab(host, e) {
+  host.innerHTML = `<div class="pn"><div class="ph">Characters on this login</div>${e.chars.map(c => `<div class="lrow" style="grid-template-columns:44px minmax(0,1fr) auto">${im(pic.character(c.id, 64), 44)}<div><div class="n"><a href="#/character/${c.id}" style="color:inherit">${esc(c.name)}</a>${c.main ? ' <span class="chip">Main</span>' : ''}</div>
+     <div class="s">${esc(c.corp?.name || '')} · ${c.board ? (c.board === 'public' ? 'Public board' : 'Private board') : 'No board'} · ${c.sync ? 'Killmail sync on' + (c.synced ? ', ' + ago(c.synced) : '') : 'No killmail sync'}</div></div>
+     <div class="extl">${c.sync ? '' : `<a class="btn" href="login.php?alt=1">Allow sync</a>`}${c.main ? '' : `<button class="btn dng" type="button" data-unlink="${c.id}">Unlink</button>`}</div></div>`).join('')}
+   <div class="form"><p style="margin:0">Log in with another character and it joins this account: its kills appear on My board, and its own page gets a private board. Other people never see which characters are linked.</p>
+    <div class="extl"><a class="btn pri" href="login.php?alt=1">Add a character</a><a class="btn" href="login.php?alt=1&as=director">Add a director (corp sync)</a></div>
+    <p class="sub" style="margin:0">Tip: when EVE asks which character to log in with, pick the one you want to add.</p></div></div>`;
+  $$('[data-unlink]', host).forEach(b => b.onclick = async () => { if (!confirm('Unlink this character? Its kills leave My board; its own page keeps its board.')) return; try { await post('alt_unlink', {char: +b.dataset.unlink}); route(); } catch (x) { alert(x.message); } });
+}
+
+function boardSettings(host, e) {
+  const b = e.board, me = e.kind === 'character';
+  host.innerHTML = `<div class="pn"><div class="ph">Board settings</div><form class="form" id="bset">
+   <fieldset style="border:0;padding:0;margin:0;display:grid;gap:8px"><legend class="dsp" style="font-size:1rem;margin-bottom:6px">Who can see this board</legend><div class="radio">
+    <label><input type="radio" name="vis" value="public" ${b.visibility === 'public' ? 'checked' : ''}><span><b>Public</b><br><span class="hint">Anyone can open it, like zKillboard. Privately synced mails show here too.</span></span></label>
+    <label><input type="radio" name="vis" value="members" ${b.visibility === 'members' ? 'checked' : ''}><span><b>${me ? 'Only me' : 'Corp members only'}</b><br><span class="hint">Others still see kills that are public on zKillboard, but not this board's notes, private mails or write-ups.</span></span></label></div></fieldset>
+   <label>About this board<span class="hint">A line or two shown under the name.</span><textarea name="blurb" rows="2" maxlength="400">${esc(b.blurb || '')}</textarea></label>
+   <label>Discord webhook<span class="hint">Post new kills and losses to a channel. In Discord: channel settings › Integrations › Webhooks › Copy webhook URL.</span><input type="url" name="webhook" value="${esc(b.webhook || '')}" placeholder="https://discord.com/api/webhooks/…"></label>
+   <label>Only post kills worth at least (million ISK)<input type="number" name="min" min="0" step="1" value="${Math.round((b.webhook_min || 0) / 1e6)}"></label>
+   <label class="ck"><input type="checkbox" name="digest"${b.digest ? ' checked' : ''}> ${me ? 'Post a weekly summary to the same channel every Monday: kills, losses, efficiency, best kill, worst loss' : 'Post a weekly summary to the same channel every Monday: kills, losses, efficiency, best kill, worst loss and top pilots'}</label>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit">Save</button><span class="sub" id="bmsg" role="status"></span></div>
+   <hr style="border:0;border-top:1px solid var(--ln);width:100%">
+   <div><b>Private killmails</b><p class="sub" style="margin:4px 0 8px">${me ? 'Mails that never reach zKillboard (or arrive there late) can be read straight from ESI. Log in once with the killmail permission and the sync runs every 15 minutes.' : 'A director can log in with corporation killmail access, and every mail the corp has from ESI is pulled in every 15 minutes.'}</p>
+    <a class="btn" href="login.php?as=${me ? 'pilot' : 'director'}&next=${encodeURIComponent(location.hash)}">${me ? 'Allow killmail sync' : 'Log in as director for corp sync'}</a>
+    ${ME && ME.sync ? `<span class="sub" style="margin-left:8px">Sync is on${ME.synced ? ', last run ' + ago(ME.synced) : ''}.</span>` : ''}</div>
+   <hr style="border:0;border-top:1px solid var(--ln);width:100%">
+   <div><button class="btn dng" type="button" id="bdel">Remove this board</button><p class="sub" style="margin:6px 0 0">Removes the board and its notes. Killmails stay in the database.</p></div>
+  </form></div>`;
+  $('#bset').onsubmit = async ev => {
+    ev.preventDefault(); const f = ev.target;
+    try { await post('board_update', {board: b.id, visibility: f.vis.value, blurb: f.blurb.value, webhook: f.webhook.value, webhook_min: (+f.min.value || 0) * 1e6, digest: f.digest.checked}); $('#bmsg').textContent = 'Saved.'; }
+    catch (x) { $('#bmsg').textContent = x.message; }
+  };
+  $('#bdel').onclick = async () => { if (!confirm('Remove this board and all of its notes? Killmails stay stored.')) return; try { await post('board_delete', {board: b.id}); await loadMe(); route(); } catch (x) { alert(x.message); } };
+}
+
+/* ---------- battles ---------- */
+async function battleList(host, q, pov) {
+  host.innerHTML = '<p class="empty">Looking for fights…</p>';
+  try {
+    const {battles} = await api('battles', q);
+    host.innerHTML = `<div class="pn"><div class="ph">${q.kind ? 'Fights, last 90 days' : 'Recent fights · 3 or more kills · last 14 days'}</div>${battles.length ? battles.map(b => `<a class="bcard" href="#/battle/${b.key}${pov ? '?pov=' + pov : ''}"><div><div class="sub">${tEVE(b.start).slice(0, 10)} · ${hm(b.start)}–${hm(b.end)} ${TZ()}</div><h2><span class="sec" style="color:${secC(b.sys.sec)}">${secT(b.sys.sec)}</span> ${esc(b.sys.name)}</h2><div class="sub">${esc(b.sys.region)} · ${b.count} destroyed · ${b.pilots} pilots</div></div>
+      <div style="text-align:right"><b class="dsp num" style="font-size:1.625rem;color:var(--gold)">${isk(b.isk)}</b><div class="sub">ISK destroyed</div></div>
+      <div class="strip">${b.ships.map(s => `<span>${im(pic.icon(s, 64), 40)}</span>`).join('')}</div></a>`).join('') : '<p class="empty">No fights found. Kills in the same system less than 15 minutes apart count as one fight.</p>'}</div>`;
+  } catch (e) { host.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+}
+async function viewBattles(q = new URLSearchParams()) {
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Battle reports</h1><div class="sub">Kills in the same system less than 15 minutes apart are grouped into one fight. Sides are worked out from who shot whom; on any report you can move a group to the other side.</div></div></div>${battleTabs('b')}
+   <details class="pn bld"${q.get('sys') ? ' open' : ''}><summary class="ph">Build a battle report<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">for fights across several systems or a longer window</span></summary>
+    <form class="form" id="bf" style="max-width:none"><div><span class="fl">Systems <span class="sub">(up to 10)</span></span><div id="bsys"></div></div>
+     <div class="f3"><label>Date (EVE)<input type="date" name="d" required></label><label>From (EVE time)<input type="time" name="f" required></label><label>To (EVE time)<input type="time" name="t" required></label></div>
+     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" type="submit">Build report</button><span class="sub" id="bmsg" role="status">At most 48 hours. A "to" time earlier than "from" runs into the next day.</span></div></form></details>
+   <div id="bl"></div></div>`;
+  const pre = (q.get('sys') || '').split(',').filter(Boolean).map(Number);
+  const from = +q.get('from') || Math.floor(Date.now() / 1000) - 3600, to = +q.get('to') || Math.floor(Date.now() / 1000);
+  const f = $('#bf'); f.d.value = tUTC(from).slice(0, 10); f.f.value = hmU(from); f.t.value = hmU(to);
+  // systems passed in from a report: look their names up
+  const items = (await Promise.all(pre.map(id => api('where', {what: 'system', id}).then(r => ({kind: 'system', id, name: r.head.name})).catch(() => null)))).filter(Boolean);
+  const sp = picker($('#bsys'), {cats: ['system'], items, max: 10, placeholder: 'Add a system'});
+  f.onsubmit = e => { e.preventDefault(); const sys = sp.get().map(s => s.id); if (!sys.length) { $('#bmsg').textContent = 'Add at least one system.'; return; }
+    const a = Date.parse(f.d.value + 'T' + f.f.value + ':00Z') / 1000; let b2 = Date.parse(f.d.value + 'T' + f.t.value + ':00Z') / 1000; if (b2 <= a) b2 += 86400;
+    location.hash = `#/battle/custom?sys=${sys.join(',')}&from=${a}&to=${b2}`; };
+  battleList($('#bl'), {});
+}
+const CLC = {frig: ['Frigates', '#7fd1c0'], dessie: ['Destroyers', '#5fb4d6'], cruiser: ['Cruisers', '#4f97d6'], bc: ['Battlecruisers', '#8f7ad6'], bs: ['Battleships', '#a98bd6'], cap: ['Capitals', '#d6a446'], super: ['Supercarriers', '#e09a3e'], titan: ['Titans', '#ff8a4c'], freighter: ['Freighters', '#8fb86a'], indy: ['Industrials', '#6f9a5a'], pod: ['Capsules', '#56636e'], struct: ['Structures', '#d07a5a'], other: ['Other', '#36434f']};
+function compBar(comp) {
+  const tot = Object.values(comp).reduce((a, b) => a + b, 0) || 1;
+  const e = Object.entries(comp);
+  return `<div class="comp"><div class="compb">${e.map(([k, n]) => `<i style="width:${n / tot * 100}%;background:${(CLC[k] || CLC.other)[1]}" title="${(CLC[k] || CLC.other)[0]}: ${n}"></i>`).join('')}</div>
+   <div class="compl">${e.map(([k, n]) => `<span><i style="background:${(CLC[k] || CLC.other)[1]}"></i>${(CLC[k] || CLC.other)[0]} <b class="num">${n}</b></span>`).join('')}</div></div>`;
+}
+async function viewBattle(key, q) {
+  main().innerHTML = '<div class="skel" role="status">Building the battle report…</div>';
+  const pov = (q.get('pov') || '').split(':');
+  const swap = (q.get('swap') || '').split(',').filter(Boolean);
+  const b = await api('battle', {key, pov: pov[0] || '', povid: pov[1] || '', swap: swap.join(','), sys: q.get('sys') || '', from: q.get('from') || '', to: q.get('to') || ''});
+  const sysName = b.systems ? b.systems.map(s => esc(s.name)).join(', ') : esc(b.sys.name);
+  const A = b.teams.A, B = b.teams.B, tot = A.isk + B.isk || 1;
+  const name = t => { const g = t.groups.slice(0, 3).map(x => esc(x.name)).join(', '); return g + (t.groups.length > 3 ? ` +${t.groups.length - 3}` : '') || '—'; };
+  const T = (t, o, label, cls) => `<div class="pn team ${cls}"><div class="ph">${label} · ${name(t)}</div>
+    ${t.comp && Object.keys(t.comp).length ? compBar(t.comp) : ''}
+    <div class="grps">${t.groups.map(g => `<span class="pch">${g.cat && pic[g.cat] ? im(pic[g.cat](g.id, 64), 22) : ''}<span>${esc(g.name)}</span><button type="button" data-swap="${g.id}" title="Move ${esc(g.name)} to the other side" aria-label="Move ${esc(g.name)} to the other side">⇄</button></span>`).join('')}</div>
+    <div class="tkv"><div><b class="num">${isk(t.isk)}</b><span>ISK lost</span></div><div><b class="num">${t.lost.length}</b><span>Ships lost</span></div><div><b class="num">${t.pilots.length}</b><span>Pilots</span></div><div><b class="num">${(o.isk + t.isk ? o.isk / (o.isk + t.isk) * 100 : 0).toFixed(1)}%</b><span>ISK efficiency</span></div></div>
+    <div class="ig">Losses</div>${t.lost.length ? t.lost.map(k => `<a class="lrow" href="#/kill/${k.id}">${shipImg(k.ship.id, 44)}<div><div class="n">${esc(k.ship.name)}</div><div class="s">${esc(k.v.char?.name || k.v.corp?.name || '')} · ${hm(k.t)} · final blow ${esc(k.fb.char?.name || 'NPC')}</div></div><div class="v num">${isk(k.value)}</div></a>`).join('') : '<p class="empty">No losses.</p>'}
+    <div class="ig">Pilots</div>${t.pilots.map(p => `<div class="prow${p.dead ? ' dead' : ''}">${im(pic.character(p.id, 64), 28)}${p.ships.map(s => im(pic.icon(s.id, 32), 28, s.name)).join('')}<a class="pn2" href="#/character/${p.id}" style="color:inherit">${esc(p.name)}</a><span class="sub">${esc(p.corp?.name || '')}${p.ships.length ? ' · ' + p.ships.map(s => esc(s.name)).join(', ') : ''}${p.dead ? ' · lost ' + p.dead : ''}${p.dmg ? ' · ' + n0(p.dmg) + ' dmg' : ''}</span></div>`).join('')}</div>`;
+  main().innerHTML = `<div class="wrap"><div class="khead" style="margin-bottom:0"><div><div class="sub"><a href="#/battles">Battles</a> › ${sysName}</div><h1>Battle in ${sysName}</h1>
+    <div class="sub" style="margin-top:6px">${b.systems ? b.systems.map(secH).join(' · ') : `${secH(b.sys)}, ${esc(b.sys.region)}`} · ${tEVE(b.start).slice(0, 10)} ${hm(b.start)}–${hm(b.end)} ${TZ()} · ${Math.max(1, Math.round((b.end - b.start) / 60))} minutes</div>
+    <div class="tags"><span class="chip">${b.count} destroyed</span><button class="btn" id="b-brlink" type="button" style="min-height:28px">Copy link</button><a class="btn" style="min-height:28px" href="#/battles?sys=${(b.systems || [b.sys]).map(s => s.id).join(',')}&from=${b.start - 900}&to=${b.end + 900}">Adjust systems and times</a>${swap.length ? `<button class="btn" id="b-reset" type="button" style="min-height:28px">Reset sides</button>` : ''}</div></div>
+    <div class="val"><div class="sub">ISK destroyed</div><b class="num">${isk(b.isk)} ISK</b></div></div>
+   <div class="pn" style="padding:12px 16px;margin-top:14px"><div class="sub" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span class="ta" style="color:var(--tc)">Side A lost ${isk(A.isk)}</span><span class="tb" style="color:var(--tc)">Side B lost ${isk(B.isk)}</span></div><div class="split" style="height:18px"><i style="width:${A.isk / tot * 100}%;background:#5fb4d6"></i><i style="width:${B.isk / tot * 100}%;background:#e0a144"></i></div>
+    <p class="sub" style="margin:8px 0 0">Built from killmails stored on ${esc(SITE)}, so it covers fights involving its boards rather than every loss in the system.</p></div>
+   <div class="teams">${T(A, B, 'Side A', 'ta')}${T(B, A, 'Side B', 'tb')}</div>
+   <div class="pn" style="margin:14px 0 0"><div class="ph">Timeline</div>${b.timeline.map(k => `<a class="tl ${k.side === 'A' ? 'ta' : 'tb'}" href="#/kill/${k.id}"><span class="num sub">${hm(k.t)}</span><i></i><span><b style="color:var(--hi)">${esc(k.v.char?.name || k.v.corp?.name || '')}</b>'s ${esc(k.ship.name)} destroyed <span class="sub">· ${k.n} involved, final blow ${esc(k.fb.char?.name || 'NPC')}</span></span><span class="num" style="color:var(--gold)">${isk(k.value)}</span></a>`).join('')}</div></div>`;
+  $('#b-brlink').onclick = async ev => { const url = shareUrl('battle', location.hash); passLink(url, ev.target); };
+  const setSwap = list => { const p = new URLSearchParams(q); if (list.length) p.set('swap', list.join(',')); else p.delete('swap'); location.hash = `#/battle/${key}${[...p].length ? '?' + p : ''}`; };
+  $$('[data-swap]').forEach(x => x.onclick = () => { const g = x.dataset.swap; setSwap(swap.includes(g) ? swap.filter(s => s !== g) : [...swap, g]); });
+  if ($('#b-reset')) $('#b-reset').onclick = () => setSwap([]);
+}
+
+/* ---------- kill page: fitting wheel laid out like the client's fitting window ---------- */
+const GRP = {hi: {c: -90, col: '#5fb4d6'}, mid: {c: 0, col: '#d6a446'}, lo: {c: 90, col: '#8fb86a'}, rig: {c: 150, col: '#a98bd6'}, sub: {c: -165, col: '#d07a5a'}, drone: {c: 180, col: '#7fd1c0'}};
+const GK = ['hi', 'mid', 'lo', 'rig', 'sub', 'drone'];
+const SL = {hi: 'High slot', mid: 'Mid slot', lo: 'Low slot', rig: 'Rig slot', sub: 'Subsystem', drone: 'Drone bay', fighter: 'Fighter bay', cargo: 'Cargo', implant: 'Implant', hold: 'Other hold', other: 'Other'};
+const SLG = {hi: 'High slots', mid: 'Mid slots', lo: 'Low slots', rig: 'Rig slots', sub: 'Subsystems', drone: 'Drone bay', fighter: 'Fighter bay', cargo: 'Cargo', implant: 'Implants', hold: 'Other holds', other: 'Other'};
+const SP = 12.6, RR = 45;
+const pt = (a, r) => [50 + r * Math.cos(a * Math.PI / 180), 50 + r * Math.sin(a * Math.PI / 180)];
+const arc = (r, a0, a1) => { const [x0, y0] = pt(a0, r), [x1, y1] = pt(a1, r); return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`; };
+const isWeapon = m => /Weapon|Launcher|Projector|Disintegrator/.test(m.group) && !/Probe|Sphere|Survey|Defender|Interdiction/.test(m.group);
+const isLauncher = m => /Launcher/.test(m.group);
+let cur = null, sel = -1, slots = [], mode = '3', forcedR = false, glInit = false, glOK = true;
+const sv = () => window.SV && window.SV.ok ? window.SV : null;
+
+function buildFit(k) {
+  const mods = [], charges = [];
+  k.items.forEach((it, i) => { it.i = i; it.st = it.qd > 0 ? 'o' : 'x'; it.q = it.qd + it.qx; (it.charge && GK.includes(it.slot) && it.slot !== 'drone' ? charges : mods).push(it); });
+  charges.forEach(c => { const m = mods.find(m => m.flag === c.flag && !m.charge && GK.includes(m.slot)); if (m) m.c = c; else mods.push(c); });
+  const fit = mods.filter(m => ['hi', 'mid', 'lo', 'rig', 'sub'].includes(m.slot));
+  const drones = mods.filter(m => m.slot === 'drone');
+  drones.forEach((d, j) => d.dix = j);
+  const lay = {...k.layout, drone: Math.min(5, drones.length)};
+  return {fit, drones, lay};
+}
+function layout(k) {
+  const out = []; let mount = 0;
+  GK.forEach(g => {
+    const n = k.lay[g]; if (!n) return;
+    for (let j = 0; j < n; j++) {
+      const a = GRP[g].c + (j - (n - 1) / 2) * SP;
+      const m = g === 'drone' ? k.drones[j] : k.fit.find(x => x.slot === g && x.ix === j);
+      const o = {g, a, m: m || null, mount: null};
+      if (m && g === 'hi' && isWeapon(m)) o.mount = mount++;
+      if (m && /Propulsion/.test(m.group)) o.mount = 'engine';
+      out.push(o);
+    }
+  });
+  return out;
+}
+function ringSVG(k) {
+  let s = `<defs><radialGradient id="rg" cx="50%" cy="50%" r="50%"><stop offset="78%" stop-color="#0a0f14" stop-opacity="0"/><stop offset="80%" stop-color="#070b0f" stop-opacity=".92"/><stop offset="99%" stop-color="#0b1117"/><stop offset="100%" stop-color="#1b2530"/></radialGradient></defs>
+  <circle cx="50" cy="50" r="50" fill="url(#rg)"/><circle cx="50" cy="50" r="49.7" fill="none" stroke="#3a4855" stroke-width=".35"/><circle cx="50" cy="50" r="40" fill="none" stroke="#2a3540" stroke-width=".3"/>`;
+  for (let i = 0; i < 180; i++) { const a = i * 2, [x0, y0] = pt(a, 40), [x1, y1] = pt(a, i % 5 ? 40.6 : 41.3); s += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}" stroke="#a6dcf0" stroke-opacity="${i % 5 ? .12 : .32}" stroke-width=".22"/>`; }
+  GK.forEach(g => {
+    const n = k.lay[g]; if (!n) return;
+    const a0 = GRP[g].c - (n - 1) / 2 * SP - SP / 2, a1 = GRP[g].c + (n - 1) / 2 * SP + SP / 2;
+    s += `<path d="${arc(RR, a0, a1)}" fill="none" stroke="#0d141b" stroke-width="10.8"/><path d="${arc(RR, a0, a1)}" fill="none" stroke="${GRP[g].col}" stroke-opacity=".10" stroke-width="10.8"/>
+    <path d="${arc(49.75, a0 + .6, a1 - .6)}" fill="none" stroke="${GRP[g].col}" stroke-opacity=".9" stroke-width=".7"/><path d="${arc(39.9, a0 + .6, a1 - .6)}" fill="none" stroke="${GRP[g].col}" stroke-opacity=".45" stroke-width=".35"/>`;
+    [a0, a1].forEach(a => { const [x0, y0] = pt(a, 39.6), [x1, y1] = pt(a, 50); s += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}" stroke="${GRP[g].col}" stroke-opacity=".5" stroke-width=".3"/>`; });
+  });
+  return s;
+}
+const iconOf = (m, s = 64) => im(pic.icon(m.id, s), s, '', 'mi');
+function minfoHTML(o) {
+  if (!o) return `<div class="ic">${cur ? im(pic.icon(cur.ship.id, 64), 44, '', 'mi') : ''}</div><b>Tap a slot to inspect it</b><span class="sub">Drag to rotate the ship, pinch or scroll to zoom. Weapon slots fly the camera to their hardpoint.</span>`;
+  if (!o.m) return `<div class="ic" style="color:#3c4853"></div><b>Empty ${SL[o.g].toLowerCase()}</b><span class="sub">Nothing fitted.</span>`;
+  const m = o.m;
+  return `<div class="ic" style="overflow:hidden">${iconOf(m)}</div><b>${m.q > 1 ? m.q + ' × ' : ''}<a href="#/item/${m.id}" title="How often this is lost, and where">${esc(m.name)}</a></b><span class="sub">${SL[o.g]} · ${esc(m.group)} · <span style="color:${m.st === 'x' ? 'var(--losst)' : 'var(--killt)'}">${m.st === 'x' ? 'Destroyed' : 'Dropped'}</span> · ${isk(m.price * m.q)} ISK${m.c ? ' · loaded with ' + esc(m.c.name) : ''}${o.mount == null ? '' : o.mount === 'engine' ? ' · engines' : ' · hardpoint ' + (o.mount + 1) + ' (approximate position)'}</span>`;
+}
+function select(i) {
+  sel = i; const o = slots[i];
+  $$('#socks .sk').forEach((b, j) => b.classList.toggle('on', j === i));
+  $$('#items .it[data-i]').forEach(b => b.classList.toggle('on', !!(o && o.m && +b.dataset.i === o.m.i)));
+  $('#minfo').innerHTML = minfoHTML(o);
+  if (mode === '3') { const S = sv(); if (S) { S.focus(o && typeof o.mount === 'number' ? o.mount : null); syncAuto(); } }
+}
+function factsHTML(k) {
+  const g = (b, s) => `<div><b class="num">${b}</b><span>${s}</span></div>`;
+  const tot = k.attackers.reduce((s, a) => s + a.dmg, 0) || 1, npc = k.attackers.filter(a => !a.char).reduce((s, a) => s + a.dmg, 0);
+  const top = [...k.attackers].sort((a, b) => b.dmg - a.dmg)[0];
+  const used = ['hi', 'mid', 'lo', 'rig', 'sub'].filter(x => k.lay[x]).map(x => `<span>${SLG[x]} ${k.fit.filter(m => m.slot === x).length}/${k.lay[x]}</span>`).join(" · ");
+  const L = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && isLauncher(m)).length, T = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && !isLauncher(m)).length;
+  return `<h3>Killmail</h3><div class="grid2">${g(n0(k.victim.damage), 'Damage taken') + g(k.attackers.length, 'Pilots involved') + g(esc(top?.char?.name || top?.ship?.name || '—'), `Top damage · ${top ? (top.dmg / tot * 100).toFixed(1) : 0}%`) + g((npc / tot * 100).toFixed(1) + '%', 'Damage from NPCs') + g(k.points || '—', 'zKillboard points') + g(esc(k.near || '—'), 'Nearest celestial')}</div>
+  <h3>Value</h3>${k.breakdown ? valBar(k) : ''}<div class="grid2">${g(isk(k.value.hull), 'Hull (market average)') + g(isk(k.value.fitted), 'Fitted value')}<div><b class="num" style="color:var(--killt)">${isk(k.value.dropped)}</b><span>Dropped</span></div><div><b class="num" style="color:var(--losst)">${isk(k.value.destroyed)}</b><span>Destroyed</span></div></div>
+  <h3>Fit</h3><div class="grid2">${g(T + (k.hull.turrets != null ? ' / ' + k.hull.turrets : ''), 'Turrets fitted / hardpoints') + g(L + (k.hull.launchers != null ? ' / ' + k.hull.launchers : ''), 'Launchers fitted / hardpoints')}<div style="grid-column:1/-1"><span>${used || 'No fitted modules on this mail.'}</span></div></div>
+  ${hullHTML(k)}`;
+}
+/** The victim's other recent losses and the final blow pilot's other recent kills. */
+function prevHTML(k) {
+  const p = k.prev; if (!p || (!p.victim.length && !p.fb.length)) return '';
+  const fbp = k.attackers.find(a => a.fb)?.char, vc = k.victim.char;
+  const row = (r, lost) => `<a class="pvr" href="#/kill/${r.id}">${im(pic.icon(r.ship.id, 32), 28)}<span class="nm">${esc(r.ship.name)} <span class="sub">${lost ? (r.sys ? `<span style="color:${secC(r.sys.sec)}">${secT(r.sys.sec)}</span> ${esc(r.sys.name)}` : '') : esc(r.v.char?.name || r.v.corp?.name || '')}</span></span><span class="sub">${ago(r.t)}</span><b class="num t${tierOf(r.value)}">${isk(r.value)}</b></a>`;
+  return `<div class="pn" style="margin-top:14px"><div class="ph">Previously</div><div class="prevg">
+   ${p.victim.length && vc ? `<div><div class="pvh">${esc(vc.name)} also lost</div>${p.victim.map(r => row(r, true)).join('')}</div>` : ''}
+   ${p.fb.length && fbp ? `<div><div class="pvh">${esc(fbp.name)} also killed</div>${p.fb.map(r => row(r, false)).join('')}</div>` : ''}</div></div>`;
+}
+/** Who was on the mail, grouped by alliance (or corp), and the hulls they brought. */
+function invSummary(k) {
+  const g = new Map(), sh = new Map();
+  k.attackers.forEach(a => { const o = a.ally || a.corp || a.faction; if (o) { const key = (a.ally ? 'alliance' : a.corp ? 'corporation' : 'faction') + ':' + o.id; const v = g.get(key) || {o, kind: key.split(':')[0], n: 0, dmg: 0}; v.n++; v.dmg += a.dmg; g.set(key, v); }
+    if (a.ship) { const v = sh.get(a.ship.id) || {s: a.ship, n: 0}; v.n++; sh.set(a.ship.id, v); } });
+  const tot = k.attackers.reduce((s, a) => s + a.dmg, 0) || 1;
+  const G = [...g.values()].sort((a, b) => b.n - a.n || b.dmg - a.dmg).slice(0, 6), S = [...sh.values()].sort((a, b) => b.n - a.n).slice(0, 10);
+  return `<div class="invs">${G.map(x => `<a class="invg" href="${x.kind === 'faction' ? '#' : `#/${x.kind}/${x.o.id}`}" title="${esc(x.o.name)}: ${x.n} pilots, ${(x.dmg / tot * 100).toFixed(1)}% of damage">${x.kind !== 'faction' ? im(pic[x.kind](x.o.id, 64), 28) : '<span></span>'}<span class="nm">${esc(x.o.name)}</span><b class="num">${x.n}</b><i style="width:${(x.dmg / tot * 100).toFixed(1)}%"></i></a>`).join('')}${g.size > 6 ? `<span class="sub">+${g.size - 6} more groups</span>` : ''}</div>
+   <div class="invsh">${S.map(x => `<span title="${esc(x.s.name)} ×${x.n}">${im(pic.icon(x.s.id, 32), 28, x.s.name)}<b>${x.n}</b></span>`).join('')}</div>`;
+}
+function valBar(k) {
+  const b = k.breakdown, tot = b.hull + b.modules + b.other || 1;
+  const seg = (v, c, l) => v > 0 ? `<i style="width:${v / tot * 100}%;background:${c}" title="${l}: ${isk(v)} ISK"></i>` : '';
+  return `<div class="vbar">${seg(b.hull, '#4f97d6', 'Hull')}${seg(b.modules, '#d6a446', 'Modules')}${seg(b.other, '#7e8a95', 'Cargo, drones and other')}</div>
+   <div class="vleg"><span><i style="background:#4f97d6"></i>Hull ${isk(b.hull)}</span><span><i style="background:#d6a446"></i>Modules ${isk(b.modules)}</span><span><i style="background:#7e8a95"></i>Cargo and other ${isk(b.other)}</span><span>${b.dropPct}% dropped</span></div>`;
+}
+/** DNA fitting string: ship, subsystems, highs, mids, lows, rigs, drones, charges, then '::'. */
+function dna(k) {
+  const cnt = list => { const m = new Map(); list.forEach(x => m.set(x.id, (m.get(x.id) || 0) + (x.q || 1))); return [...m].map(([id, q]) => `${id};${q}`); };
+  const by = g => k.fit.filter(m => m.slot === g);
+  const charges = k.fit.filter(m => m.c).map(m => m.c);
+  return [k.ship.id, ...cnt(by('sub')), ...cnt(by('hi')), ...cnt(by('mid')), ...cnt(by('lo')), ...cnt(by('rig')), ...cnt(k.drones), ...cnt(charges)].join(':') + '::';
+}
+function hullHTML(k) {
+  const h = k.hull, r = k.resists; if (!h || !Object.keys(h).length) return '';
+  const g = (b, s) => `<div><b class="num">${b}</b><span>${s}</span></div>`;
+  const RC = ['#4f97d6', '#d4534d', '#b4bec6', '#e09a3e'];
+  const res = Object.keys(r).length ? `<div class="resg"><span></span><span class="hd">EM</span><span class="hd">Thermal</span><span class="hd">Kinetic</span><span class="hd">Explosive</span></div>` + ['shield', 'armor', 'structure'].filter(l => r[l]).map(l => `<div class="resg"><span>${l[0].toUpperCase() + l.slice(1)} ${h[l] != null ? `<span class="sub num">${n0(h[l])}</span>` : ''}</span>${r[l].map((v, i) => `<div class="c"><i style="width:${v}%;background:${RC[i]}"></i><span>${v.toFixed(0)}%</span></div>`).join('')}</div>`).join('') : '';
+  const sp = [];
+  if (h.cap != null) sp.push(g(n0(Math.round(h.cap)) + ' GJ', 'Capacitor'));
+  if (h.speed != null) sp.push(g(n0(Math.round(h.speed)) + ' m/s', 'Max velocity'));
+  if (h.sig != null) sp.push(g(n0(Math.round(h.sig)) + ' m', 'Signature radius'));
+  if (h.range != null) sp.push(g((h.range / 1000).toFixed(1) + ' km', `Targeting range${h.targets ? ' · ' + h.targets + ' targets' : ''}`));
+  if (h.cpu != null) sp.push(g(n0(Math.round(h.cpu)) + ' tf', 'CPU'));
+  if (h.pg != null) sp.push(g(n0(Math.round(h.pg)) + ' MW', 'Powergrid'));
+  if (h.dronebay) sp.push(g(n0(h.dronebay) + ' m³', `Drone bay${h.bandwidth ? ' · ' + n0(h.bandwidth) + ' Mbit/s' : ''}`));
+  if (h.cargo) sp.push(g(n0(Math.round(h.cargo)) + ' m³', 'Cargo hold'));
+  return `<h3>Hull <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--dim)">base values, before modules and skills</span></h3>${res}<div class="grid2" style="margin-top:8px">${sp.join('')}</div>`;
+}
+function itemsHTML(k) {
+  const by = g => k.items.filter(m => m.slot === g).sort((a, b) => a.flag - b.flag || a.charge - b.charge);
+  const order = ['hi', 'mid', 'lo', 'rig', 'sub', 'drone', 'fighter', 'cargo', 'implant', 'hold', 'other'];
+  const row = m => `<button type="button" class="it ${m.st}${m.charge ? ' chg' : ''}" data-i="${m.i}"><span class="iic">${iconOf(m, 32)}</span><span>${esc(m.name)}${m.in ? ` <span class="sub">in ${esc(m.in)}</span>` : ''}${m.bpc ? ' <span class="sub">(copy)</span>' : ''}</span><span class="num">${m.q > 1 ? '×' + n0(m.q) : ''}</span><span class="num" style="text-align:right">${isk(m.price * m.q)}</span></button>`;
+  return `<div class="it" style="font-weight:600;color:var(--hi)"><span class="iic">${im(pic.icon(k.ship.id, 32), 30, '', 'mi')}</span><span>${esc(k.ship.name)}</span><span></span><span class="num" style="text-align:right">${isk(k.value.hull)}</span></div>` +
+    order.map(g => { const ms = by(g); return ms.length ? `<div class="ig">${SLG[g]}</div>` + ms.map(row).join('') : ''; }).join('') +
+    `<div class="tot"><div><span class="sub">Destroyed</span><b class="num" style="color:var(--losst)">${isk(k.value.destroyed)}</b></div><div><span class="sub">Dropped</span><b class="num" style="color:var(--killt)">${isk(k.value.dropped)}</b></div><div><span class="sub">Total</span><b class="num" style="color:var(--gold)">${isk(k.value.total)}</b></div></div>`;
+}
+function attHTML(k) {
+  const tot = k.attackers.reduce((a, x) => a + x.dmg, 0) || 1, top = Math.max(1, ...k.attackers.map(x => x.dmg));
+  return k.attackers.map(a => {
+    const nm = a.char ? ent(a.char, 'character') : esc(a.ship?.name || a.faction?.name || 'NPC');
+    return `<div class="att"><div class="av">${a.char ? im(pic.character(a.char.id, 64), 44) : a.ship ? im(pic.icon(a.ship.id, 64), 44) : ''}${a.char && a.ship ? `<img class="sh" src="${pic.icon(a.ship.id, 32)}" alt="" loading="lazy">` : ''}</div>
+    <div><div class="n">${nm}</div><div class="w">${org(a.corp, a.ally) || esc(a.faction?.name || '')}</div><div class="w">${a.ship ? esc(a.ship.name) : ''}${a.weapon && a.weapon.id !== a.ship?.id ? ' · ' + im(pic.icon(a.weapon.id, 32), 18) + esc(a.weapon.name) : ''}</div>
+    <div class="tags" style="margin-top:4px">${a.fb ? '<span class="chip l">Final blow</span>' : ''}${a.dmg === top ? '<span class="chip">Top damage</span>' : ''}</div></div>
+    <div class="d"><span class="num">${n0(a.dmg)}</span><div class="sub num" style="font-size:0.7812rem">${(a.dmg / tot * 100).toFixed(1)}%</div><p><i style="width:${a.dmg / top * 100}%"></i></p></div></div>`;
+  }).join('');
+}
+function eft(k) {
+  const by = g => k.fit.filter(m => m.slot === g).sort((a, b) => a.ix - b.ix);
+  const line = m => m.name + (m.c ? ', ' + m.c.name : '');
+  const who = k.victim.char?.name || k.victim.corp?.name || '';
+  return [`[${k.ship.name}, ${who}'s ${k.ship.name}]`, ...by('lo').map(line), '', ...by('mid').map(line), '', ...by('hi').map(line), '', ...by('rig').map(line), '', ...by('sub').map(line), '', ...k.drones.map(m => `${m.name} x${m.q}`), '', ...k.items.filter(m => m.slot === 'cargo').map(m => `${m.name} x${m.q}`)].join('\n').replace(/\n{3,}/g, '\n\n');
+}
+function hpPips(k) {
+  const L = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && isLauncher(m)).length, T = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && !isLauncher(m)).length;
+  const row = (n, of, lbl, svg) => (n || of) ? `<div class="hpr" title="${n} of ${of || n} ${lbl}">${svg}<span>${'<i></i>'.repeat(n)}${'<i style="opacity:.25"></i>'.repeat(Math.max(0, (of || 0) - n))}</span></div>` : '';
+  return row(T, k.hull.turrets, 'turret hardpoints used', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="15" r="5"/><path d="M12 10V3M9 10V5M15 10V5"/></svg>') + row(L, k.hull.launchers, 'launcher hardpoints used', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2c3 3 4 7 4 12l-4 3-4-3c0-5 1-9 4-12z"/></svg>');
+}
+function notesHTML(k) {
+  if (!k.notes.length) return ME ? '' : `<div class="pn" style="margin-top:14px"><div class="ph">Notes</div><div class="note"><p class="sub" style="margin:0 0 10px">Log in and start a board to keep private notes on kills, for yourself or your corp.</p>${ssoBtn()}</div></div>`;
+  return `<div class="pn" style="margin-top:14px"><div class="ph">Notes<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500" id="nwho"></span></div><div class="note">
+   ${k.notes.length > 1 ? `<div class="ntabs" role="tablist">${k.notes.map((n, i) => `<button class="btn" data-nb="${i}" aria-pressed="${i === 0}">${n.label}</button>`).join('')}</div>` : ''}
+   <div class="tags" id="ntags" style="margin:0 0 10px"></div><textarea id="ntext" placeholder="What happened? Who baited, what we'd do differently…" aria-label="Note for this kill"></textarea><div class="sub" id="nsaved" style="margin-top:6px"></div></div></div>`;
+}
+function drawComments(kid, list) {
+  const h = $('#cmts'); if (!h) return;
+  h.innerHTML = `<div class="ph">Comments · ${list.length}</div>
+   ${list.length ? `<div class="cml">${list.map(c => `<div class="cm1">${im(pic.character(c.by.id, 64), 32)}<div><div class="cmh"><a href="#/character/${c.by.id}">${esc(c.by.name)}</a><span class="sub">${ago(c.t)}</span>${ME && (ME.id === c.by.id || ME.admin) ? `<button class="btn" type="button" data-cdel="${c.id}" style="min-height:24px;padding:0 8px;margin-left:auto">Remove</button>` : ''}</div><p translate="no">${esc(c.body)}</p></div></div>`).join('')}</div>` : '<p class="empty" style="padding:12px">No comments yet.</p>'}
+   ${ME ? `<form class="cmf" id="cmf"><textarea name="body" rows="2" maxlength="1000" placeholder="Say something about this kill. Everyone can read comments." aria-label="Comment"></textarea><div><button class="btn pri" type="submit">Post comment</button><span class="sub" id="cmsg2" role="status"></span></div></form>` : `<p class="sub" style="padding:0 12px 12px;margin:0">Log in to comment.</p>`}`;
+  $$('[data-cdel]', h).forEach(b => b.onclick = async () => { try { drawComments(kid, (await post('comment_delete', {id: +b.dataset.cdel})).comments); } catch (x) { alert(x.message); } });
+  const f = $('#cmf');
+  if (f) f.onsubmit = async e => { e.preventDefault(); try { drawComments(kid, (await post('comment', {kill: kid, body: f.body.value})).comments); } catch (x) { $('#cmsg2').textContent = x.message; } };
+}
+function wireNotes(k) {
+  if (!k.notes.length) return;
+  let cur = 0, timer = null;
+  const show = i => {
+    cur = i; const n = k.notes[i];
+    $$('[data-nb]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.nb === i));
+    $('#nwho').textContent = n.kind === 'char' ? 'Only you can see these' : 'Shared with your corp';
+    $('#ntext').value = n.body;
+    $('#ntags').innerHTML = k.noteTags.map(t => `<button type="button" class="btn" aria-pressed="${n.tags.includes(t)}">${esc(t)}</button>`).join('');
+    $('#nsaved').textContent = n.updated ? `Last saved ${ago(n.updated)}${n.author ? ' by ' + n.author : ''}` : '';
+    $$('#ntags .btn').forEach(b => b.onclick = () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); save(); });
+  };
+  const save = () => {
+    const n = k.notes[cur];
+    n.body = $('#ntext').value; n.tags = $$('#ntags .btn').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
+    clearTimeout(timer); $('#nsaved').textContent = 'Saving…';
+    timer = setTimeout(async () => { try { await post('note', {kill: k.id, board: n.board, body: n.body, tags: n.tags}); n.updated = Date.now() / 1000; $('#nsaved').textContent = 'Saved'; } catch (e) { $('#nsaved').textContent = e.message; } }, 700);
+  };
+  $('#ntext').oninput = save;
+  $$('[data-nb]').forEach(b => b.onclick = () => show(+b.dataset.nb));
+  show(0);
+}
+
+async function viewKill(id) {
+  main().innerHTML = '<div class="skel" role="status">Loading killmail…</div>';
+  let k;
+  try { k = structuredClone(await killFetch(+id)); }
+  catch (e) {
+    if (e.status === 404) { main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Killmail ${esc(id)}</h1><div class="sub">${esc(e.message)} Only kills involving a board on ${esc(SITE)} are stored.</div></div></div>${ME ? `<a class="btn pri" href="#/add?link=${encodeURIComponent(id)}">Load it from zKillboard</a>` : ''} <a class="btn" href="https://zkillboard.com/kill/${encodeURIComponent(id)}/">Open on zKillboard ›</a></div>`; return; }
+    throw e;
+  }
+  Object.assign(k, buildFit(k));
+  cur = k; sel = -1;
+  const v = k.victim, loss = ME && (v.char?.id === ME.id || (ME.corp && v.corp?.id === ME.corp.id));
+  main().innerHTML = `<section class="wrap">
+  <div class="khead" id="khead" style="--bgimg:url(${pic.render(k.ship.id, 512)})"><div><div class="sub kn"><a href="#/">Kills</a> › ${k.id}<span class="knav">${k.prev ? `<a class="btn" href="#/kill/${k.prev}" id="k-prev" aria-label="Older kill" title="Older kill (←)">‹</a>` : ''}${k.next ? `<a class="btn" href="#/kill/${k.next}" id="k-next" aria-label="Newer kill" title="Newer kill (→)">›</a>` : ''}</span></div><h1>${esc(k.ship.name)} destroyed</h1>
+   <div class="sub" style="margin-top:6px">${v.char ? ent(v.char, 'character') + ' · ' : ''}${org(v.corp, v.ally) || esc(v.faction?.name || '')} · ${secH(k.sys)}, ${k.sys?.rid ? `<a href="#/region/${k.sys.rid}">${esc(k.sys.region)}</a>` : esc(k.sys?.region || '')} · ${tEVE(k.t)} ${TZ()}</div>
+   <div class="tags">${ME ? `<span class="chip ${loss ? 'l' : 'k'}">${loss ? 'Loss' : 'Kill'}</span>` : ''}${k.solo ? '' : `<span class="chip">${k.attackers.length} involved</span>`}<span class="chip">${esc(k.ship.group)}</span>${(k.tags || []).map(t => `<span class="chip tag${['Awox', 'Gank', 'Titan', 'Supercarrier', 'Big kill'].includes(t) ? ' hot' : ''}">${esc(t)}</span>`).join('')}${k.public ? '' : '<span class="chip" style="color:#ecd3a4;border-color:#6b5128">Private · from ESI</span>'}<button class="btn" id="b-link" type="button" style="min-height:28px">Copy link</button><span class="ext"><a href="https://zkillboard.com/kill/${k.id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/kill/${k.id}" rel="noopener">EVE-KILL</a>${k.hash ? `<a href="https://esi.evetech.net/killmails/${k.id}/${k.hash}/" rel="noopener">ESI</a>` : ''}${k.sys ? `<a href="https://evemaps.dotlan.net/system/${encodeURIComponent(k.sys.name)}" rel="noopener">DOTLAN</a>` : ''}${v.char ? `<a href="https://evewho.com/character/${v.char.id}" rel="noopener">EVEWho</a>` : ''}</span></div></div>
+   <div class="val"><div class="sub">Total value</div><b class="num t${tierOf(k.value.total)}">${isk(k.value.total)} ISK</b><div class="sub num">${isk(k.value.dropped)} dropped</div></div></div>
+  <div class="kgrid">
+   <div class="pn"><div class="ph">Fitting<span class="sp"></span><span class="xp" id="xp"><button class="btn" id="b-eft" type="button">Copy fit (EFT)</button>${HOSTED ? '' : '<button class="btn" id="b-fit" type="button" title="Put this fit into your saved fittings in EVE">Save to EVE</button>'}<button class="btn" id="b-xp" type="button" aria-expanded="false" aria-label="More export formats">More…</button><span class="xpm" id="xpm" hidden><button type="button" data-xp="dna">Copy DNA</button><button type="button" data-xp="chat">Copy in-game fitting link</button><button type="button" data-xp="esi"${k.hash ? '' : ' disabled'}>Copy ESI killmail link</button><button type="button" data-xp="game"${k.hash ? '' : ' disabled'}>Copy in-game killmail link</button></span></span></div>
+    <div class="wheel m3d" id="wheel"><div class="stage" id="stage"><div class="layer" id="layer"><img id="shipimg" alt="${esc(k.ship.name)}" draggable="false" src="${pic.render(k.ship.id, 512)}"></div></div><div class="vig"></div><svg class="ring" id="ring" viewBox="0 0 100 100" aria-hidden="true"></svg><div class="hp" id="hp"></div><div id="socks"></div><div class="glmsg" id="glmsg">Loading 3D view…</div></div>
+    <div class="wctl" role="group" aria-label="View mode"><button class="btn" id="m-3" type="button" aria-pressed="true">3D model</button><button class="btn" id="m-r" type="button" aria-pressed="false">Render</button></div>
+    <div class="wctl" role="group" aria-label="View controls"><button class="btn" id="z-out" type="button" aria-label="Zoom out"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 9h12" stroke="currentColor" stroke-width="2"/></svg></button><button class="btn" id="z-in" type="button" aria-label="Zoom in"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 9h12M9 3v12" stroke="currentColor" stroke-width="2"/></svg></button><button class="btn" id="v-reset" type="button">Reset view</button><button class="btn" id="v-auto" type="button" aria-pressed="true">Auto-rotate</button></div>
+    <div class="legend"><span><i style="background:#5fb4d6"></i>High</span><span><i style="background:#d6a446"></i>Mid</span><span><i style="background:#8fb86a"></i>Low</span><span><i style="background:#a98bd6"></i>Rig</span><span><i style="background:var(--loss)"></i>Destroyed</span><span><i style="background:var(--kill)"></i>Dropped</span></div>
+    <div class="minfo" id="minfo"></div><textarea class="copyfb" id="copyfb" hidden readonly aria-label="Fit in EFT format"></textarea></div>
+   <div class="pn"><div class="ph">Killmail facts</div><div class="st">${factsHTML(k)}</div></div>
+  </div>
+  <div class="kgrid2">
+   <div><div class="pn"><div class="ph">Items</div><div id="items">${itemsHTML(k)}</div></div><div class="pn" id="fitcmp" hidden style="margin-top:14px"></div></div>
+   <div>
+    ${k.fight ? `<div class="pn" style="margin-bottom:14px"><div class="ph">Same fight · ${k.fight.count} destroyed<span class="sp"></span><a class="btn" href="#/battle/${k.fight.key}" style="min-height:30px;text-transform:none;letter-spacing:0">Battle report ›</a></div>${k.fight.kills.filter(x => x.id !== k.id).slice(0, 8).map(x => `<a class="lrow" href="#/kill/${x.id}">${shipImg(x.ship.id, 44)}<div><div class="n">${esc(x.ship.name)}</div><div class="s">${esc(x.v.char?.name || x.v.corp?.name || '')} · ${hm(x.t)}</div></div><div class="v num">${isk(x.value)}</div></a>`).join('')}</div>` : ''}
+    <div class="pn"><div class="ph">Involved · ${k.attackers.length}</div>${k.attackers.length > 2 ? invSummary(k) : ''}<div id="atts">${attHTML(k)}</div></div>
+    ${prevHTML(k)}
+    ${notesHTML(k)}
+    <div class="pn" style="margin-top:14px" id="cmts"></div>
+   </div></div>
+  <p class="sub" style="margin:14px 0 0">3D hulls are EVE Online game assets converted to glTF by EstamelGG's EVE Model Gallery. Turrets aren't part of the hull models, so hardpoint markers are approximate. Hull values come from CCP's static data; fitted EHP and DPS would need a full dogma engine and are not shown.</p>
+  </section>`;
+  slots = layout(k);
+  $('#ring').innerHTML = ringSVG(k); $('#hp').innerHTML = hpPips(k);
+  $('#socks').innerHTML = slots.map((o, i) => { const [x, y] = pt(o.a, RR); return `<button type="button" class="sk${o.m ? '' : ' empty'}${o.g === 'sub' ? ' sub' : ''}" style="left:${x}%;top:${y}%" ${o.m ? `data-st="${o.m.st}"` : ''} aria-label="${o.m ? esc(SL[o.g] + ': ' + o.m.name) : 'Empty ' + SL[o.g].toLowerCase()}" title="${o.m ? esc(o.m.name) : 'Empty'}">${o.m ? iconOf(o.m) : ''}${o.m && o.m.q > 1 ? `<span class="q">×${o.m.q}</span>` : ''}</button>`; }).join('');
+  $$('#socks .sk').forEach((b, i) => b.onclick = () => select(sel === i ? -1 : i));
+  $$('#items .it[data-i]').forEach(b => b.onclick = () => { const i = slots.findIndex(o => o.m && o.m.i === +b.dataset.i); if (i >= 0) { select(i); $('#wheel').scrollIntoView({behavior: 'smooth', block: 'center'}); } else $$('#items .it').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#minfo').innerHTML = minfoHTML(null);
+  $('#b-link').onclick = async e => { const url = shareUrl('kill', '#/kill/' + k.id); passLink(url, e.target); };
+  $('#b-eft').hidden = !k.fit.length;
+  const xcopy = async (t, b) => { const old = b.textContent; try { await navigator.clipboard.writeText(t); b.textContent = 'Copied'; } catch (e) { prompt('Copy this:', t); } setTimeout(() => b.textContent = old, 1500); };
+  $('#b-xp').onclick = e => { e.stopPropagation(); const m = $('#xpm'); m.hidden = !m.hidden; $('#b-xp').setAttribute('aria-expanded', !m.hidden); };
+  document.addEventListener('click', e => { if ($('#xpm') && !e.target.closest('#xp')) $('#xpm').hidden = true; });
+  $$('[data-xp]').forEach(b => b.onclick = () => {
+    const x = b.dataset.xp, d = dna(k);
+    xcopy(x === 'dna' ? d : x === 'chat' ? `<url=fitting:${d}>${k.ship.name}</url>` : x === 'esi' ? `https://esi.evetech.net/killmails/${k.id}/${k.hash}/` : `<url=killReport:${k.id}:${k.hash}>Kill: ${(v.char?.name || v.corp?.name || '')} (${k.ship.name})</url>`, b);
+  });
+
+  if ($('#b-fit')) $('#b-fit').onclick = async () => {
+    const b = $('#b-fit'), go = 'login.php?as=fits&next=' + encodeURIComponent('#/kill/' + k.id);
+    if (!ME) { location.href = go; return; }
+    b.disabled = true; b.textContent = 'Saving…';
+    try {
+      const r = await post('fit_save', {id: k.id});
+      if (r.need === 'scope') { b.disabled = false; b.textContent = 'Save to EVE'; if (confirm('To save fits, EVE needs your OK once. Continue to EVE?')) location.href = go; return; }
+      b.textContent = 'Saved in EVE as “' + r.name + '”';
+    } catch (x) { b.disabled = false; b.textContent = 'Save to EVE'; alert(x.message); }
+  };
+  $('#b-eft').onclick = async () => { const t = eft(k); try { await navigator.clipboard.writeText(t); $('#b-eft').textContent = 'Copied, paste into Pyfa or the game'; } catch (e) { const f = $('#copyfb'); f.hidden = false; f.value = t; f.select(); $('#b-eft').textContent = 'Select and copy below'; } };
+  wireNotes(k);
+  drawComments(k.id, k.comments || []);
+  wireViewer();
+  setMode(forcedR ? 'r' : '3', forcedR);
+  drawFitCompare(k);
+  // the page is up: now fetch the 3D viewer; if it can't load, the picture view stays
+  setTimeout(loadViewer, 30); setTimeout(() => { if (!sv() && mode === '3' && $('#wheel')) setMode('r', true); }, 12000);
+}
+
+/* still render: pan and zoom */
+const RV = {s: 1, x: 0, y: 0}; let rvA = 0;
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('rm');
+function wireViewer() {
+  const stg = $('#stage'), lay = $('#layer');
+  const apply = () => { lay.style.transform = `translate(${RV.x}px,${RV.y}px) scale(${RV.s})`; };
+  const clamp = o => { const w = stg.clientWidth, m = (o.s - 1) * w / 2; o.x = Math.max(-m, Math.min(m, o.x)); o.y = Math.max(-m, Math.min(m, o.y)); return o; };
+  const to = (t, d = 520) => { t = clamp({...t, s: Math.max(1, Math.min(5, t.s))}); if (RM) d = 1; const f = {...RV}, t0 = performance.now(); cancelAnimationFrame(rvA); const step = n => { const q = Math.min(1, Math.max(0, (n - t0) / d)), e = q < .5 ? 2 * q * q : 1 - ((2 - 2 * q) ** 2) / 2; RV.s = f.s + (t.s - f.s) * e; RV.x = f.x + (t.x - f.x) * e; RV.y = f.y + (t.y - f.y) * e; apply(); if (q < 1) rvA = requestAnimationFrame(step); }; rvA = requestAnimationFrame(step); };
+  const zoomAt = (f, cx = 0, cy = 0, anim = true) => { const s2 = Math.max(1, Math.min(5, RV.s * f)), r = s2 / RV.s; const t = {s: s2, x: cx - (cx - RV.x) * r, y: cy - (cy - RV.y) * r}; if (anim) to(t, 260); else { cancelAnimationFrame(rvA); Object.assign(RV, clamp(t)); apply(); } };
+  Object.assign(RV, {s: 1, x: 0, y: 0}); apply();
+  const pts = new Map(); let pinch = null; const rel = (x, y) => { const r = stg.getBoundingClientRect(); return [x - r.left - r.width / 2, y - r.top - r.height / 2]; };
+  stg.onpointerdown = e => { try { stg.setPointerCapture(e.pointerId) } catch (x) {} pts.set(e.pointerId, {x: e.clientX, y: e.clientY}); cancelAnimationFrame(rvA); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = {d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: RV.s}; } };
+  stg.onpointermove = e => { if (!pts.has(e.pointerId)) return; const p0 = pts.get(e.pointerId), p1 = {x: e.clientX, y: e.clientY}; pts.set(e.pointerId, p1); if (pts.size === 1) { RV.x += p1.x - p0.x; RV.y += p1.y - p0.y; clamp(RV); apply(); } else if (pinch) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); const [cx, cy] = rel((a.x + b.x) / 2, (a.y + b.y) / 2); zoomAt(pinch.s * d / pinch.d / RV.s, cx, cy, false); } };
+  stg.onpointerup = stg.onpointercancel = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  stg.addEventListener('wheel', e => { e.preventDefault(); const [cx, cy] = rel(e.clientX, e.clientY); zoomAt(e.deltaY < 0 ? 1.18 : 1 / 1.18, cx, cy, false); }, {passive: false});
+  stg.ondblclick = e => { const [cx, cy] = rel(e.clientX, e.clientY); if (RV.s > 1.2) to({s: 1, x: 0, y: 0}); else zoomAt(2.4, cx, cy); };
+  $('#z-in').onclick = () => { if (mode === 'r') zoomAt(1.4); else sv()?.zoom(.72); };
+  $('#z-out').onclick = () => { if (mode === 'r') zoomAt(1 / 1.4); else sv()?.zoom(1.38); };
+  $('#v-reset').onclick = () => { select(-1); if (mode === 'r') to({s: 1, x: 0, y: 0}); else { const S = sv(); if (S) { S.focus(null); S.setAuto(true); syncAuto(); } } };
+  $('#m-r').onclick = () => setMode('r');
+  $('#m-3').onclick = () => { forcedR = false; setMode('3'); };
+  $('#v-auto').onclick = () => { const S = sv(); if (S) { S.setAuto(!S.getAuto()); syncAuto(); } };
+}
+function syncAuto() { const S = sv(); if (S && $('#v-auto')) $('#v-auto').setAttribute('aria-pressed', S.getAuto()); }
+function setMode(m, auto) {
+  if (!$('#wheel')) return;
+  mode = m; forcedR = !!auto && m === 'r';
+  $('#wheel').classList.toggle('m3d', m === '3');
+  $('#m-r').setAttribute('aria-pressed', m === 'r'); $('#m-3').setAttribute('aria-pressed', m === '3'); $('#v-auto').hidden = m !== '3';
+  $('#m-3').disabled = !glOK;
+  const S = sv();
+  if (m === '3') { if (!S) $('#glmsg').hidden = false; else load3d(); } else if (S) S.setActive(false);
+  if (sel >= 0) select(sel);
+}
+function load3d() {
+  const S = sv(); if (!S || !cur || mode !== '3' || !$('#wheel')) return;
+  const wheel = $('#wheel');
+  if (!glInit || !wheel.querySelector('canvas.gl')) {
+    if (!glInit) { glInit = true; glOK = S.init(wheel); if (!glOK) { setMode('r', true); return; } }
+    else S.attach(wheel);
+  }
+  const k = cur, g = $('#glmsg'); g.hidden = false; g.textContent = `Loading ${k.ship.name} model…`;
+  S.load({id: k.ship.id, n: slots.filter(o => typeof o.mount === 'number').length}, {
+    onProgress: (l, t) => { if (cur === k && $('#glmsg')) g.textContent = `Loading ${k.ship.name} model… ${(l / 1048576).toFixed(1)}${t ? ' of ' + (t / 1048576).toFixed(1) : ''} MB`; },
+    onDone: () => { if (cur !== k) return; g.hidden = true; if (sel >= 0) select(sel); },
+    onError: () => { if (cur !== k) return; g.hidden = true; setMode('r', true); $('#m-3').disabled = true; $('#m-3').title = 'No 3D model for this hull yet'; },
+  });
+  S.setActive(true); syncAuto();
+}
+window.addEventListener('sv-ready', () => { if (cur && $('#wheel') && mode === '3') load3d(); });
+/* the 3D viewer (and three.js, about 300 KB) is fetched once a kill page has been drawn, so it never holds the page up */
+const VIEWER = new URL(document.currentScript?.dataset.viewer || 'assets/viewer.js', document.baseURI).href;
+let viewerP = null;
+function loadViewer() {
+  if (!viewerP) viewerP = import(VIEWER).catch(() => { viewerP = null; });
+  return viewerP;
+}
+/* pointing at a kill link starts fetching that killmail, so the page opens straight away when clicked. Kept a minute; any change you make clears it */
+const killPre = new Map();
+let preT = 0;
+function killFetch(id) {
+  const c = killPre.get(id);
+  if (c && c.at > Date.now() - 60000) return c.p;
+  const p = api('kill', {id}); killPre.set(id, {p, at: Date.now()}); p.catch(() => killPre.delete(id));
+  if (killPre.size > 30) killPre.delete(killPre.keys().next().value);
+  return p;
+}
+['pointerover', 'touchstart', 'focusin'].forEach(t => addEventListener(t, e => {
+  const a = e.target.closest?.('a[href^="#/kill/"]'); if (!a) return;
+  const id = +a.getAttribute('href').slice(7); clearTimeout(preT);
+  if (id) preT = setTimeout(() => killFetch(id), t === 'pointerover' ? 90 : 0);
+}, {passive: true}));
+
+/* ---------- this fit against what other pilots fly on the same hull ---------- */
+async function drawFitCompare(k) {
+  const box = $('#fitcmp'), mods = k.fit.filter(m => !m.charge && ['hi', 'mid', 'lo', 'rig', 'sub'].includes(m.slot));
+  if (!box || mods.length < 3) return;
+  let f; try { f = await api('fits', {id: k.ship.id}); } catch (e) { return; }
+  if (cur !== k || !document.contains(box) || f.n < 8) return;
+  const share = new Map(); f.slots.forEach(s => s.mods.forEach(m => share.set(s.slot + ':' + m.id, m.share)));
+  const floor = new Map(f.slots.map(s => [s.slot, Math.min(...s.mods.map(m => m.share))]));
+  const mine = new Map(); mods.forEach(m => { const key = m.slot + ':' + m.id, o = mine.get(key) || {m, n: 0}; o.n++; mine.set(key, o); });
+  const shareOf = key => share.has(key) ? share.get(key) : null;
+  // how standard: the average share of the modules fitted here (a module outside the top list counts as rare)
+  const vals = [...mine.keys()].map(key => shareOf(key) ?? Math.min(5, floor.get(key.split(':')[0]) ?? 5));
+  const score = Math.round(vals.reduce((a, b) => a + b, 0) / (vals.length || 1));
+  const parts = [...mine.entries()].map(([key, o]) => key + 'x' + o.n).sort().join(',');
+  const match = f.fits.findIndex(x => x.slots.flatMap(s => s.mods.map(m => `${s.slot}:${m.id}x${m.q}`)).sort().join(',') === parts);
+  const odd = [...mine.entries()].map(([key, o]) => ({m: o.m, s: shareOf(key)})).filter(x => x.s === null || x.s < 15).sort((a, b) => (a.s ?? -1) - (b.s ?? -1)).slice(0, 6);
+  const miss = f.slots.flatMap(s => s.mods.filter(m => m.share >= 50 && !mine.has(s.slot + ':' + m.id)).map(m => ({m, slot: s.slot}))).sort((a, b) => b.m.share - a.m.share).slice(0, 6);
+  const word = score >= 60 ? (odd.length > 1 ? 'Mostly standard' : 'Standard fit') : score >= 35 ? 'Its own twist' : 'Unusual fit';
+  const row = (id, name, note) => `<div class="fcr">${im(pic.icon(id, 32), 24)}<a class="nm" href="#/item/${id}">${esc(name)}</a><span class="sub num">${note}</span></div>`;
+  box.innerHTML = `<div class="ph">Compared with other ${esc(k.ship.name)} fits<span class="sp"></span><a class="sub" href="#/ship/${k.ship.id}">Common fits ›</a></div>
+   <div class="fcmp"><div class="fcs"><div><b>${word}</b><span class="sub">${match >= 0 ? `This is common fit ${match + 1}, flown on ${f.fits[match].share}% of losses.` : score >= 60 ? (odd.length > 1 ? 'Mostly common picks, with a few modules most pilots leave out.' : 'Most of these modules are what other pilots fit.') : 'Several modules here are ones most pilots leave out.'} From ${n0(f.n)} ${esc(k.ship.name)} losses stored here.</span></div>
+     <div class="fcm" role="img" aria-label="${score}% standard"><i style="width:${score}%"></i></div></div>
+    ${odd.length ? `<div class="fcl"><h4>Unusual on this hull</h4>${odd.map(x => row(x.m.id, x.m.name, x.s === null ? 'rare' : x.s + '% of fits')).join('')}</div>` : ''}
+    ${miss.length ? `<div class="fcl"><h4>Most pilots also fit</h4>${miss.map(x => row(x.m.id, x.m.name, x.m.share + '% of fits')).join('')}</div>` : ''}
+    ${!odd.length && !miss.length ? '<p class="sub" style="margin:0">Nothing out of the ordinary: every module here is a common pick.</p>' : ''}</div>`;
+  box.hidden = false;
+}
+/* ---------- system and ship pages ---------- */
+async function viewWhere(what, id) {
+  main().innerHTML = '<div class="skel" role="status">Loading…</div>';
+  const d = await api('where', {what, id}), h = d.head;
+  const tile = (v, l, c) => `<div><b class="num"${c ? ` style="color:${c}"` : ''}>${v}</b><span>${l}</span></div>`;
+  const tops = (title, rows, kind) => rows.length ? `<div class="pn"><div class="ph">${title}</div>${rows.map((r, i) => `<a class="trow" href="#/${kind}/${r.id}"><span class="r">${i + 1}</span>${im(kind === 'ship' ? pic.icon(r.id, 64) : pic[kind](r.id, 64), 32)}<span class="nm">${esc(r.name)}</span><span class="c num">${n0(r.n)}</span></a>`).join('')}</div>` : '';
+  const mx = Math.max(1, ...h.hours);
+  const sub = what === 'system' ? `Solar system · ${h.rid ? `<a href="#/region/${h.rid}">${esc(h.region)}</a>` : esc(h.region)}` : what === 'region' ? `Region · ${n0(h.systems)} systems` : esc(h.group);
+  const title = what === 'system' ? `<span class="sec" style="color:${secC(h.sec)}">${secT(h.sec)}</span> ${esc(h.name)}` : esc(h.name);
+  const links = what === 'system' ? `<a class="btn" href="https://zkillboard.com/system/${id}/" rel="noopener">zKillboard ›</a><a class="btn" href="https://evemaps.dotlan.net/system/${encodeURIComponent(h.name)}" rel="noopener">DOTLAN ›</a>`
+    : what === 'region' ? `<a class="btn" href="https://zkillboard.com/region/${id}/" rel="noopener">zKillboard ›</a><a class="btn" href="https://evemaps.dotlan.net/map/${encodeURIComponent(h.name.replace(/ /g, '_'))}" rel="noopener">DOTLAN ›</a>`
+    : `<a class="btn" href="https://zkillboard.com/ship/${id}/" rel="noopener">zKillboard ›</a><a class="btn" href="https://everef.net/types/${id}" rel="noopener">EVE Ref ›</a>`;
+  const filt = `${what === 'system' ? 'Kills in this system' : what === 'region' ? 'Kills in this region' : 'Losses of this hull'}`;
+  main().innerHTML = `<div class="wrap"><div class="khead"><div style="display:flex;gap:14px;align-items:center">${what === 'ship' ? im(pic.render(id, 128), 96) : ''}<div><div class="sub">${sub}</div><h1>${title}</h1></div></div>
+   <div class="extl"><a class="btn" href="#/kills?d=&w=${what}:${id}:${encodeURIComponent(encodeURIComponent(h.name))}">Search kills ›</a><a class="btn" href="rss.php?kind=${what}&id=${id}">RSS</a>${links}</div></div>
+   <div class="skv">${what === 'ship'
+     ? tile(n0(h.all.l || 0), 'Lost, all time', 'var(--loss)') + tile(isk(h.all.li || 0), 'ISK lost, all time') + tile(n0(h.all.k || 0), 'Kills it took part in, all time', 'var(--kill)') + tile(n0(h.n30.n), 'Lost, last 30 days') + tile(isk(h.n30.isk), 'ISK lost, 30 days', 'var(--gold)') + tile(n0(h.n7.n), 'Lost, last 7 days')
+     : tile(n0(h.n7.n), 'Kills, last 7 days') + tile(isk(h.n7.isk), 'ISK, 7 days', 'var(--gold)') + tile(n0(h.n30.n), 'Kills, last 30 days') + tile(isk(h.n30.isk), 'ISK, 30 days', 'var(--gold)') + tile(n0(h.all.k || 0), 'Kills, all time') + tile(isk(h.all.ki || 0), 'ISK, all time')}</div>
+   <div class="placeg">
+    <div class="pn"><div class="ph">${what === 'ship' ? 'Lost by hour' : 'Busy hours'} · EVE time, last 90 days</div><div class="hours">${h.hours.map((n, hr) => `<i title="${String(hr).padStart(2, '0')}:00 · ${n} kills" style="height:${n / mx * 100}%"></i>`).join('')}</div><div class="hlab"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div></div>
+    ${what === 'ship' && h.months ? `<div class="pn"><div class="ph">Last 12 months · kills it took part in, and losses</div>${monthsChart(h.months)}</div>` : ''}
+    ${what === 'region' && h.systemsTop.length ? `<div class="pn"><div class="ph">Busiest systems · 30 days</div>${h.systemsTop.map((s, i) => `<a class="trow" href="#/system/${s.id}"><span class="r">${i + 1}</span><span class="sec" style="color:${secC(s.sec)};width:32px;text-align:center">${secT(s.sec)}</span><span class="nm">${esc(s.name)}</span><span class="c num">${n0(s.n)}</span></a>`).join('')}</div>` : ''}
+   </div>
+   ${h.sample ? `<p class="sub" style="margin:14px 0 8px">${what === 'ship' ? 'Who kills this hull most' : 'Who fights here most'}, from the newest ${n0(h.sample)} kills of the last 90 days:</p>
+   <div class="tgrid tg5">${tops('Pilots', h.tops.pilots, 'character')}${tops('Corporations', h.tops.corps, 'corporation')}${tops('Alliances', h.tops.allys, 'alliance')}${tops('Ships they fly', h.tops.ships, 'ship')}${tops('What dies here', h.tops.victims, 'ship')}</div>` : ''}
+   <div id="wl" style="margin-top:14px"></div></div>`;
+  if (what === 'ship') $('#wl').insertAdjacentHTML('beforebegin', '<div id="fits" style="margin-top:14px"></div>');
+  killList($('#wl'), (before, f) => api('where', {what, id, before, f}).then(r => r.kills), {title: filt, empty: `None stored on ${SITE}.`});
+  if (what === 'ship') api('fits', {id}).then(f => drawFits(f, id, h.name)).catch(() => {});
+}
+const FSLOT = {hi: 'High slots', mid: 'Mid slots', lo: 'Low slots', rig: 'Rig slots', sub: 'Subsystems'};
+function drawFits(f, ship, shipName) {
+  const h = $('#fits'); if (!h || f.n < 3) return;
+  const fitEft = (x, i) => { const by = s => (x.slots.find(z => z.slot === s)?.mods || []).flatMap(m => Array(m.q).fill(m.name)); return [`[${shipName}, Common fit ${i + 1}]`, ...by('lo'), '', ...by('mid'), '', ...by('hi'), '', ...by('rig'), '', ...by('sub')].join('\n').replace(/\n{3,}/g, '\n\n').trim(); };
+  h.innerHTML = `<div class="fitsgrid">
+   <div class="pn"><div class="ph">Most used modules<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">from ${n0(f.n)} losses</span></div><div class="fmods">${f.slots.map(s => `<div><div class="fs">${FSLOT[s.slot]}</div>${s.mods.map(m => `<div class="fm">${im(pic.icon(m.id, 32), 24)}<span class="nm">${esc(m.name)}</span><span class="bar"><i style="width:${m.share}%"></i></span><b class="num">${m.share}%</b></div>`).join('')}</div>`).join('')}</div></div>
+   <div class="pn"><div class="ph">Common fits</div>${f.fits.map((x, i) => `<div class="cfit"><div class="cfh"><b>Fit ${i + 1}</b><span class="sub">${x.n} loss${x.n > 1 ? 'es' : ''} · ${x.share}% · about ${isk(x.value)} ISK</span><span class="sp"></span><a class="btn" href="#/kill/${x.kill}">Example</a><button class="btn" type="button" data-eft="${i}">Copy EFT</button></div>
+     <div class="cfm">${x.slots.map(s => `<div><span class="fs">${FSLOT[s.slot]}</span>${s.mods.map(m => `<span class="cm" title="${esc(m.name)}">${im(pic.icon(m.id, 32), 26, m.name)}${m.q > 1 ? `<i>${m.q}</i>` : ''}</span>`).join('')}</div>`).join('')}</div></div>`).join('') || '<p class="empty">Not enough losses yet.</p>'}</div></div>`;
+  $$('[data-eft]', h).forEach(b => b.onclick = async () => { const t = fitEft(f.fits[+b.dataset.eft], +b.dataset.eft); try { await navigator.clipboard.writeText(t); b.textContent = 'Copied'; } catch (e) { prompt('Copy the fit:', t); } setTimeout(() => b.textContent = 'Copy EFT', 1600); });
+}
+
+/* ---------- add a killmail ---------- */
+function viewAdd(q) {
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Add a killmail</h1><div class="sub">Paste an ESI killmail link (copied in game: right-click the mail › Copy External Kill Link), a zKillboard or EVE-KILL kill link, or a kill ID.</div></div></div>
+   <div class="pn">${ME ? `<form class="form" id="addf"><label>Link or ID<input type="text" name="link" required value="${esc(q.get('link') || '')}" placeholder="https://esi.evetech.net/killmails/12345/abcdef…/"></label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" type="submit">Load killmail</button><span class="sub" id="amsg" role="status"></span></div></form>` : `<div class="form"><p style="margin:0">Log in to add killmails.</p>${ssoBtn()}</div>`}</div></div>`;
+  const f = $('#addf'); if (!f) return;
+  f.onsubmit = async e => { e.preventDefault(); $('#amsg').textContent = 'Fetching from ESI…'; try { const r = await post('add_kill', {link: f.link.value}); location.hash = '#/kill/' + r.id; } catch (x) { $('#amsg').textContent = x.message; } };
+}
+function viewLogin(what) {
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>${what === 'corp' ? 'Your corp board' : 'Your board'}</h1><div class="sub">Log in with EVE Online to open ${what === 'corp' ? "your corporation's" : 'your personal'} killboard. ${esc(SITE)} only sees your character name and corporation, plus your killmails if you allow it. It never sees your password.</div></div></div><div class="pn cta">${ssoBtn()}</div></div>`;
+}
+
+/* ---------- site admin ---------- */
+function updPanel(u) {
+  const inst = u.installed || {};
+  const short = s => s ? s.slice(0, 7) : '';
+  if (!u.configured) return `<div class="ph">Updates</div><div class="st"><p style="margin:0">Not set up. Once Wrecklog is on GitHub, set <code>update_repo</code> to <code>owner/name</code> in src/config.php (Docker: <code>UPDATE_REPO</code> in .env). The site then checks every 6 hours and lists what changed since your last update.</p><p class="sub" style="margin:8px 0 0">Version ${esc(u.version)}${inst.sha ? ' · commit ' + short(inst.sha) : ''}</p></div>`;
+  const busy = u.requested || u.running;
+  const last = u.last;
+  let state;
+  if (busy) state = 'Installing…';
+  else if (u.error) state = 'Could not check';
+  else if (u.available) state = u.ahead ? `${u.ahead} change${u.ahead > 1 ? 's' : ''} available` : 'Update available';
+  else state = 'Up to date';
+  const notes = [];
+  if (last && last.ok && last.rebuild && u.docker) notes.push('The last update changed the Docker setup. On the server, in the wrecklog folder, run <code>docker compose up -d --build</code> to finish it.');
+  if (last && last.ok && last.setup) notes.push('The last update changed <code>windows\\setup.ps1</code>. Run it again on the server to finish it.');
+  return `<div class="ph">Updates<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="st">
+    <div class="grid2 g4"><div><b class="num">${inst.sha ? short(inst.sha) : 'zip'}</b><span>Installed${inst.at ? ' · ' + ago(inst.at) : ''}</span></div><div><b class="num">${u.head ? short(u.head.sha) : '—'}</b><span>Newest on GitHub${u.head ? ' · ' + tEVE(u.head.date).slice(0, 10) : ''}</span></div><div><b class="num">${esc(u.branch || '')}</b><span>${esc(u.repo || '')}</span></div><div><b class="num">${u.checked ? ago(u.checked) : 'never'}</b><span>Last checked</span></div></div>
+    ${u.error ? `<div class="flash err">${esc(u.error)}</div>` : ''}
+    ${last && !last.ok ? `<div class="flash err">The last update failed: ${esc(last.error)}</div>` : ''}
+    ${last && last.ok && !u.available ? `<p class="sub" style="margin:10px 0 0">Updated ${ago(last.at)}: ${last.changed} file${last.changed === 1 ? '' : 's'} changed${last.removed ? ', ' + last.removed + ' removed' : ''}.</p>` : ''}
+    ${notes.map(n => `<div class="flash">${n}</div>`).join('')}
+    ${u.available && !inst.sha ? `<p style="margin:10px 0 0">This copy was installed from a zip, so the changes since then can't be listed. Updating installs <b>${esc(u.head.msg || short(u.head.sha))}</b> and from then on every update shows its changes here.</p>` : ''}
+    ${u.commits && u.commits.length ? `<div class="ig" style="padding-left:0">Changes since your last update</div>${u.commits.map(c => `<div class="hrow" style="grid-template-columns:60px minmax(0,1fr) auto;padding-left:0"><code>${esc(c.sha)}</code><span>${esc(c.msg)}${c.by ? ` <span class="sub">· ${esc(c.by)}</span>` : ''}</span><span class="sub">${ago(c.date)}</span></div>`).join('')}${u.rebuild && u.docker ? '<p class="sub">These changes include the Docker setup: after updating, run <code>docker compose up -d --build</code> on the server.</p>' : ''}` : ''}
+    <div class="extl" style="margin-top:12px"><button class="btn" type="button" data-upd="check"${busy ? ' disabled' : ''}>Check now</button>${u.available ? `<button class="btn pri" type="button" data-upd="apply"${busy ? ' disabled' : ''}>${busy ? 'Installing…' : 'Update now'}</button>` : ''}<span class="sub" id="updm" role="status">${busy ? 'The background jobs pick this up within a minute.' : ''}</span></div>
+    <p class="sub" style="margin:10px 0 0">Updates never touch your settings or data: <code>src/config.php</code>, <code>.env</code> and <code>data/</code> are left alone.</p></div>`;
+}
+function wireUpd() {
+  $$('[data-upd]').forEach(b => b.onclick = async () => {
+    b.disabled = true; $('#updm').textContent = b.dataset.upd === 'check' ? 'Asking GitHub…' : 'Queued…';
+    try { await post('admin_update', {do: b.dataset.upd}); } catch (x) { $('#updm').textContent = x.message; b.disabled = false; return; }
+    const d = await api('admin'); $('#updp').innerHTML = updPanel(d.update); wireUpd(); await loadMe();
+    if (d.update.requested || d.update.running) pollUpd();
+  });
+}
+let updTimer = null;
+function pollUpd() {
+  clearTimeout(updTimer);
+  updTimer = setTimeout(async () => {
+    if (!$('#updp')) return;
+    try { const d = await api('admin'); $('#updp').innerHTML = updPanel(d.update); wireUpd(); if (d.update.requested || d.update.running) pollUpd(); else { await loadMe(); if (d.update.last && d.update.last.ok) $('#updm').textContent = 'Installed. Reload the page to use the new version.'; } } catch (x) { pollUpd(); }
+  }, 5000);
+}
+
+function histPanel(h) {
+  if (!h || !h.enabled) return `<div class="ph">Full history import</div><p class="sub" style="padding:12px 14px;margin:0">Off. Set <code>history_import</code> to <code>true</code> in src/config.php to import every killmail since ${'2007'}.</p>`;
+  const pct = Math.min(100, h.days / h.totalDays * 100);
+  const state = h.complete ? 'Complete' : h.paused ? 'Paused' : h.error ? 'Waiting to retry' : h.day ? 'Importing ' + h.day : 'Starting';
+  return `<div class="ph">Full history import<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div>
+   <div class="st"><div class="pbar" style="height:10px;margin-bottom:12px"><i style="width:${pct}%"></i></div>
+    <div class="grid2 g4"><div><b class="num">${n0(h.kills)}</b><span>Killmails imported${h.expected ? ' of about ' + n0(h.expected) : ''}</span></div><div><b class="num">${n0(h.days)} / ${n0(h.totalDays)}</b><span>Days done</span></div><div><b class="num">${h.oldest ? esc(h.oldest) : '—'}</b><span>Covered back to</span></div><div><b class="num">${esc(h.from)}</b><span>Importing back to</span></div></div>
+    ${h.error ? `<div class="flash err">${esc(h.error)}</div>` : ''}
+    <p class="sub" style="margin:12px 0">Every killmail from EVE Ref's daily archives, newest days first, at roughly one day per minute from the history cron job. Live kills keep arriving from zKillboard meanwhile. Imported kills are valued at today's market prices.</p>
+    <form class="extl" id="histf"><button class="btn" type="button" data-hist="${h.paused ? 'resume' : 'pause'}">${h.paused ? 'Resume' : 'Pause'}</button>
+     <label class="sub" style="display:flex;gap:6px;align-items:center">Import back to <input type="date" name="from" min="2007-12-05" value="${esc(h.from)}" class="msel"></label><button class="btn" type="submit">Set</button><span class="sub" id="histm" role="status"></span></form></div>`;
+}
+
+async function viewAdmin() {
+  main().innerHTML = '<div class="skel" role="status">Loading…</div>';
+  let d;
+  try { d = await api('admin'); } catch (e) {
+    if (e.status !== 401) throw e;
+    main().innerHTML = `<div class="wrap"><section class="gate pn"><h1>Site admin</h1><p>${esc(e.message)}</p><p class="sub">Log in with ${esc(ME ? ME.name : 'the site owner')} itself, not an alt.</p><p><a class="btn pri" href="login.php?next=${encodeURIComponent('#/admin')}">Log in again</a></p></section></div>`;
+    return;
+  }
+  const c = d.counts, a = d.access;
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Site admin${ME && ME.waiting ? `<a class="admwait" href="#admsites">${ME.waiting} board${ME.waiting > 1 ? 's' : ''} waiting</a>` : ''}</h1><div class="sub">Setup checks, who can log in, and every board and pilot on ${esc(SITE)}.</div></div></div>
+   <div class="skv"><div><b class="num">${n0(c.killmails)}</b><span>Killmails · ${n0(c.private)} private</span></div><div><b class="num">${n0(c.queue)}</b><span>Waiting to load</span></div><div><b class="num">${n0(c.boards)}</b><span>Boards</span></div><div><b class="num">${n0(c.users)}</b><span>Pilots logged in</span></div><div><b class="num">${c.dbMB ?? '—'} MB</b><span>Database</span></div><div><b class="num">${c.models} · ${c.modelMB} MB</b><span>3D models cached</span></div></div>
+   <div class="pn" id="admsites"></div>
+   <div id="admlook" class="admlook"></div>
+   <div class="sgrid">
+    <div class="pn"><div class="ph">Setup checks</div>${d.checks.map(x => `<div class="prow"><span class="chk ${x.ok ? 'y' : 'n'}" aria-hidden="true">${x.ok ? '✓' : '!'}</span><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.info || '')}</span></div>`).join('')}
+     ${d.checks.some(x => !x.ok) ? '<p class="sub" style="padding:8px 12px;margin:0">README.md explains each step. The cron checks turn green a minute after the jobs are set up.</p>' : ''}</div>
+    <div class="pn"><div class="ph">Who can log in</div><form class="form" id="accf" style="max-width:none">
+     <div class="radio"><label><input type="radio" name="mode" value="any" ${a.mode !== 'list' ? 'checked' : ''}><span><b>Anyone with an EVE account</b><br><span class="hint">Any pilot can log in and start a board.</span></span></label>
+      <label><input type="radio" name="mode" value="list" ${a.mode === 'list' ? 'checked' : ''}><span><b>Only these corporations and alliances</b><br><span class="hint">Pilots outside them can still browse public boards. Linked alts of members are let in.</span></span></label></div>
+     <label>Corporations and alliances<span class="hint">One per line. Exact names or IDs.</span><textarea name="list" rows="4">${esc(a.list.map(x => x.name).join('\n'))}</textarea></label>
+     <div class="extl"><button class="btn pri" type="submit">Save</button><span class="sub" id="accm" role="status"></span></div></form></div>
+   </div>
+   <div class="pn" style="margin-top:14px" id="updp">${updPanel(d.update)}</div>
+   <div class="pn" style="margin-top:14px" id="histp">${histPanel(d.history)}</div>
+   <div class="pn" style="margin-top:14px"><div class="ph">Boards · ${d.boards.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Board</th><th>Type</th><th>Visibility</th><th>Started by</th><th>History</th><th></th></tr></thead><tbody>
+    ${d.boards.map(b => `<tr><td><a href="#/${b.kind}/${b.entity}">${esc(b.name)}</a>${b.discord ? ' <span class="chip">Discord</span>' : ''}</td><td>${b.kind === 'character' ? 'Pilot' : 'Corp'}</td><td>${b.visibility === 'public' ? 'Public' : 'Members only'}</td><td>${esc(b.by)}</td><td>${esc(b.backfill)}</td><td><div class="extl"><button class="btn" data-bf="${b.id}" type="button">Reload history</button><button class="btn dng" data-bd="${b.id}" type="button">Remove</button></div></td></tr>`).join('')}</tbody></table></div></div>
+   <div class="pn" style="margin-top:14px"><div class="ph">Pilots · ${d.users.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Pilot</th><th>Corporation</th><th>Alt of</th><th>Sync</th><th>Last login</th><th></th></tr></thead><tbody>
+    ${d.users.map(u => `<tr><td><a href="#/character/${u.id}">${esc(u.name)}</a>${u.admin ? ` <span class="chip">${d.ownerLocked ? 'Site owner' : 'Admin'}</span>` : ''}</td><td>${esc(u.corp)}</td><td>${esc(u.main || '')}</td><td>${u.sync ? 'On' : '—'}</td><td>${u.last ? ago(u.last) : ''}</td><td>${d.ownerLocked || (ME && u.id === ME.id) ? '' : `<button class="btn" type="button" data-ua="${u.id}" data-do="${u.admin ? 'unadmin' : 'admin'}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}</td></tr>`).join('')}</tbody></table></div></div>
+   <div class="pn" style="margin-top:14px"><div class="ph">Recent log</div><pre style="border:0;max-height:360px">${esc(d.log.join('\n') || 'Nothing logged yet.')}</pre></div></div>`;
+  $('#accf').onsubmit = async ev => {
+    ev.preventDefault(); const f = ev.target; $('#accm').textContent = 'Saving…';
+    try { const r = await post('admin_access', {mode: f.mode.value, list: f.list.value}); $('#accm').textContent = r.missed.length ? 'Saved. Not found: ' + r.missed.join(', ') : 'Saved.'; } catch (x) { $('#accm').textContent = x.message; }
+  };
+  wireUpd();
+  if (d.update.requested || d.update.running) pollUpd();
+  const hf = $('#histf');
+  if (hf) {
+    $$('[data-hist]', hf).forEach(b => b.onclick = async () => { await post('admin_history', {do: b.dataset.hist}); viewAdmin(); });
+    hf.onsubmit = async ev => { ev.preventDefault(); try { await post('admin_history', {do: 'from', from: hf.from.value}); viewAdmin(); } catch (x) { $('#histm').textContent = x.message; } };
+  }
+  $$('[data-bf]').forEach(b => b.onclick = async () => { await post('admin_board', {board: +b.dataset.bf, do: 'backfill'}); b.textContent = 'Queued'; b.disabled = true; });
+  $$('[data-bd]').forEach(b => b.onclick = async () => { if (!confirm('Remove this board and its notes? Killmails stay stored.')) return; await post('admin_board', {board: +b.dataset.bd, do: 'delete'}); viewAdmin(); });
+  $$('[data-ua]').forEach(b => b.onclick = async () => { try { await post('admin_user', {user: +b.dataset.ua, do: b.dataset.do}); viewAdmin(); } catch (x) { alert(x.message); } });
+  drawAdminSites().catch(() => {});
+  api('admin_look').then(ld => { const h = $('#admlook'); if (!h) return; h.innerHTML = '<div class="khead2"><h2>Look of the main site</h2><span class="sub">Hosted boards choose their own in their admin panels.</span></div><div id="admlookx"></div>';
+    lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look); }).catch(() => {});
+}
+
+/* ---------- watchlist ---------- */
+async function viewWatch() {
+  if (!ME) { main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Watchlist</h1><div class="sub">Log in to keep an eye on pilots, corporations and alliances. Everything they lose or kill is kept, and shows up here as it happens.</div></div></div><div class="pn cta">${ssoBtn()}</div></div>`; return; }
+  main().innerHTML = '<div class="skel" role="status">Loading…</div>';
+  const {list} = await api('watchlist');
+  const card = w => `<div class="wcard"><a href="#/${w.kind}/${w.id}" class="wl">${im(pic[w.kind](w.id, 64), 48)}<div><div class="n">${esc(w.name)}</div><div class="s">${w.kind === 'character' ? esc(w.corp || 'Pilot') : KLBL[w.kind]}</div></div></a>
+    <div class="s">${w.last ? `Seen ${ago(w.last.t)}${w.last.sys ? ` in <span style="color:${secC(w.last.sys.sec)}">${secT(w.last.sys.sec)}</span> ${esc(w.last.sys.name)}` : ''}` : 'No kills stored yet'}</div>
+    <div class="wk"><span><b class="num" style="color:var(--kill)">${w.k7}</b> kills</span><span><b class="num" style="color:var(--loss)">${w.l7}</b> losses</span><span class="sub">7 days</span><button class="btn" type="button" data-unw="${w.kind}:${w.id}" aria-label="Stop watching ${esc(w.name)}">Remove</button></div></div>`;
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Watchlist</h1><div class="sub">Pilots, corporations and alliances you're keeping an eye on. Their kills are kept for good, and their recent history is pulled from zKillboard when you add them. Only you see this list.</div></div></div>
+   ${list.length ? `<div class="wgrid">${list.map(card).join('')}</div><div id="wfeed" style="margin-top:14px"></div>` : `<div class="pn cta"><p>Nothing here yet. Open any pilot, corp or alliance (search at the top) and press <b>Watch</b>.</p></div>`}</div>`;
+  $$('[data-unw]').forEach(b => b.onclick = async () => { const [kind, id] = b.dataset.unw.split(':'); await post('watch', {kind, id: +id, on: false}); viewWatch(); });
+  if (list.length) $('.wgrid').insertAdjacentHTML('afterend', '<div id="walerts" style="margin-top:14px"></div>');
+  if (list.length) $('#walerts').insertAdjacentHTML('beforebegin', '<div id="wpush" style="margin-top:14px"></div>'); else $('.wrap', main()).insertAdjacentHTML('beforeend', '<div id="wpush" style="margin-top:14px"></div>');
+  drawPush().catch(() => {});
+  if (list.length) api('alerts').then(drawAlerts).catch(() => {});
+  if (list.length) killList($('#wfeed'), (before, f) => api('watch_feed', {before, f}).then(r => r.kills), {title: 'Activity', empty: 'No kills stored for your watchlist yet. History arrives within a few minutes of adding someone.'});
+}
+
+/* ---------- notifications on this phone or computer (web push, sent by Wrecklog itself) ---------- */
+const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function drawPush() {
+  const h = $('#wpush'); if (!h) return;
+  const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  let reg = null, sub = null, dev = null;
+  if (ok) { reg = await navigator.serviceWorker.getRegistration(); sub = reg ? await reg.pushManager.getSubscription() : null; if (sub) { try { dev = (await api('push_get', {endpoint: sub.endpoint})).device; } catch (x) {} } }
+  const on = !!(sub && dev), p = dev ? dev.prefs : {mine: true, corp: false, watch: true, kills: true, losses: true, min: 0};
+  const note = !ok ? (ios && !app ? 'On iPhone and iPad, add Wrecklog to your Home Screen first (Share › Add to Home Screen), then open it from there and turn notifications on.' : 'This browser can\'t show notifications from websites.')
+    : !reg ? 'Notifications need the site\'s secure (https) address.' : Notification.permission === 'denied' ? 'Notifications are blocked for this site. Allow them in your browser\'s site settings, then come back to this page.' : '';
+  h.innerHTML = `<details class="pn alrt"${on ? '' : ' open'}><summary class="ph">Notifications on this device<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">${on ? `On${dev.sent ? ` · ${n0(dev.sent)} sent${dev.lastSent ? ', last ' + ago(dev.lastSent) : ''}` : ''}` : 'Off'}</span></summary>
+   <form class="form" id="pf" style="max-width:760px"><p class="sub" style="margin:0">A notification on this phone or computer when a kill or loss comes in, the way a chat app tells you about a message. Set up each device on its own.</p>
+    ${note ? `<p class="flash" style="margin:0">${note}</p>` : `<fieldset class="pchk"><legend>Tell me about</legend><label class="ck"><input type="checkbox" name="mine"${p.mine ? ' checked' : ''}> ${esc(ME.name)}</label>${ME.corp ? `<label class="ck"><input type="checkbox" name="corp"${p.corp ? ' checked' : ''}> <span>${esc(ME.corp.name || 'My corporation')} <span class="sub">(the whole corp, can be busy)</span></span></label>` : ''}<label class="ck"><input type="checkbox" name="watch"${p.watch ? ' checked' : ''}> My watchlist</label></fieldset>
+    <div class="alrow"><label>Only kills worth at least (ISK)<input type="number" name="min" min="0" step="1000000" value="${p.min || 0}"></label><label class="ck"><input type="checkbox" name="kills"${p.kills ? ' checked' : ''}> Kills</label><label class="ck"><input type="checkbox" name="losses"${p.losses ? ' checked' : ''}> Losses</label></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" type="submit">${on ? 'Save' : 'Turn on for this device'}</button>${on ? '<button class="btn" type="button" id="ptest">Send a test</button><button class="btn" type="button" id="poff">Turn off</button>' : ''}<span class="sub" id="pmsg" role="status"></span></div>`}</form></details>`;
+  const f = $('#pf'), msg = t => { if ($('#pmsg')) $('#pmsg').textContent = t; };
+  if (note) return;
+  f.onsubmit = async e => {
+    e.preventDefault(); msg('Turning on…');
+    try {
+      if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') { msg('Notifications weren\'t allowed, so nothing changed.'); return; }
+      const s = sub || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64uBytes((await api('push_key')).key)});
+      await post('push_set', {sub: s.toJSON(), prefs: {mine: f.mine.checked, corp: !!(f.corp && f.corp.checked), watch: f.watch.checked, kills: f.kills.checked, losses: f.losses.checked, min: +f.min.value || 0}});
+      const was = on; await drawPush(); $('#wpush details').open = true; msg(was ? 'Saved.' : 'On. New kills and losses will show up on this device.');
+    } catch (x) { msg(x.message || 'Notifications could not be turned on.'); }
+  };
+  if ($('#ptest')) $('#ptest').onclick = async () => { msg('Sending…'); try { const r = await post('push_test', {endpoint: sub.endpoint}); msg(r.ok ? 'Sent. It should appear in a few seconds.' : 'The push service didn\'t accept it. Try turning off and on again.'); } catch (x) { msg(x.message); } };
+  if ($('#poff')) $('#poff').onclick = async () => { try { await post('push_off', {endpoint: sub.endpoint}); await sub.unsubscribe(); } catch (x) {} await drawPush(); };
+}
+function drawAlerts(a) {
+  const h = $('#walerts'); if (!h) return;
+  h.innerHTML = `<details class="pn alrt"><summary class="ph">Discord alerts<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">${a.webhook ? `On${a.sent ? ` · ${n0(a.sent)} sent${a.lastSent ? ', last ' + ago(a.lastSent) : ''}` : ''}` : 'Off'}</span></summary>
+   <form class="form" id="alf" style="max-width:760px"><p class="sub" style="margin:0">Post every kill and loss of the people on your watchlist to a Discord channel, within a minute or two. In Discord: Server settings › Integrations › Webhooks › New webhook › Copy webhook URL.</p>
+    <label>Webhook link<input type="url" name="webhook" value="${esc(a.webhook)}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></label>
+    <div class="alrow"><label>Only kills worth at least (ISK)<input type="number" name="min" min="0" step="1000000" value="${a.min || 0}"></label>
+     <label class="ck"><input type="checkbox" name="kills"${a.kills ? ' checked' : ''}> Their kills</label><label class="ck"><input type="checkbox" name="losses"${a.losses ? ' checked' : ''}> Their losses</label></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" type="submit">Save</button>${a.webhook ? '<button class="btn" type="button" id="altest">Send a test</button><button class="btn" type="button" id="aloff">Turn off</button>' : ''}<span class="sub" id="almsg" role="status"></span></div></form></details>`;
+  const f = $('#alf'), msg = t => $('#almsg').textContent = t;
+  f.onsubmit = async e => { e.preventDefault(); try { const r = await post('alerts_set', {webhook: f.webhook.value.trim(), min: +f.min.value || 0, kills: f.kills.checked, losses: f.losses.checked}); drawAlerts(r); $('#walerts details').open = true; $('#almsg').textContent = r.webhook ? 'Saved. New kills post from now on.' : 'Alerts are off.'; } catch (x) { msg(x.message); } };
+  if ($('#altest')) $('#altest').onclick = async () => { msg('Sending…'); try { const r = await post('alerts_test', {}); msg(r.ok ? 'Sent. Check your channel.' : 'Discord did not accept it. Check the link.'); } catch (x) { msg(x.message); } };
+  if ($('#aloff')) $('#aloff').onclick = async () => { try { drawAlerts(await post('alerts_set', {webhook: ''})); } catch (x) { msg(x.message); } };
+}
+
+/* ---------- search page ---------- */
+async function viewSearch(q) {
+  const term = (q.get('q') || '').trim();
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Search</h1><div class="sub">Pilots, corporations, alliances, ships, items and systems. Partial names work; anyone not seen here yet is found through zKillboard.</div></div></div>
+   <form class="pn form" id="sform" style="max-width:none" role="search"><label>Name<input type="text" name="q" value="${esc(term)}" placeholder="At least 3 letters" autocomplete="off" required minlength="2"></label><div><button class="btn pri" type="submit">Search</button></div></form><div id="sout" style="margin-top:14px"></div></div>`;
+  $('#sform').onsubmit = ev => { ev.preventDefault(); location.hash = '#/search?q=' + encodeURIComponent(ev.target.q.value.trim()); };
+  if (!term) return;
+  $('#sout').innerHTML = '<p class="empty">Searching…</p>';
+  const {results} = await api('search', {q: term, full: 1});
+  const groups = [['character', 'Pilots'], ['corporation', 'Corporations'], ['alliance', 'Alliances'], ['ship', 'Ships'], ['item', 'Items'], ['system', 'Systems']];
+  const row = r => `<a class="trow" href="#/${r.cat}/${r.id}"><span></span>${r.cat === 'system' ? '<span></span>' : im(r.cat === 'ship' || r.cat === 'item' ? pic.icon(r.id, 64) : pic[r.cat](r.id, 64), 32)}<span class="nm">${esc(r.name)}</span><span class="r">${r.cat === 'character' || r.cat === 'corporation' || r.cat === 'alliance' ? 'Intel ›' : ''}</span></a>`;
+  $('#sout').innerHTML = results.length ? `<div class="tgrid">${groups.map(([c, l]) => { const rs = results.filter(r => r.cat === c); return rs.length ? `<div class="pn"><div class="ph">${l} · ${rs.length}</div>${rs.map(row).join('')}</div>` : ''; }).join('')}</div>` : '<div class="pn"><p class="empty">No matches. Check the spelling, or paste the exact in-game name.</p></div>';
+}
+
+/* ---------- account area ---------- */
+function drawAcct() {
+  const a = $('#acct');
+  const ub = $('#updbar');
+  if (ub) {
+    const u = ME && ME.update;
+    ub.hidden = !(u && u.available);
+    if (u && u.available) ub.innerHTML = `<div class="wrap"><span><b>Wrecklog update available</b>${u.ahead ? ` · ${u.ahead} change${u.ahead > 1 ? 's' : ''} since your last update` : ''}${u.requested ? ' · installing' : ''}</span><a class="btn" href="#/admin">Review</a></div>`;
+  }
+  const fv = $('#ver'); if (fv) fv.textContent = `Wrecklog ${VERSION}${COMMIT ? ' · ' + COMMIT : ''}`;
+  $('#nav-me').hidden = !ME; $('#nav-watch').hidden = !ME; $('#nav-corp').hidden = true;
+  const gk = $('#nav-getkb'); if (gk) gk.hidden = !HOSTED_ON || !!HOSTED || !!ME;
+  if (HOSTED) { drawBoardAcct(a); return; }
+  if (!ME) { a.innerHTML = ssoBtn(); return; }
+  a.innerHTML = `<div class="menu"><button class="who btn" type="button" aria-expanded="false" style="padding:0 8px 0 0;min-height:40px">${im(pic.character(ME.id, 64), 34)}<span style="text-align:left"><span class="n" style="display:block">${esc(ME.name)}</span><span class="m">${esc(ME.corp?.name || '')}</span></span></button>
+   <div hidden><a href="#/me">My board${ME.alts ? ` · ${ME.alts + 1} characters` : ''}</a><a href="#/character/${ME.id}">${esc(ME.name)}'s page</a>${ME.corp && ME.corp.id >= 98000000 ? `<a href="#/corporation/${ME.corp.id}">Corp board</a>` : ''}${(ME.corps || []).filter(c => c.id !== ME.corp?.id).map(c => `<a href="#/corporation/${c.id}">${esc(c.name)}</a>`).join('')}${HOSTED_ON ? '<a href="#/getkb">Get a killboard</a>' : ''}<a href="#/watch">Watchlist</a><a href="#/campaigns">Campaigns</a><a href="#/me/characters">Characters</a><a href="#/add">Add a killmail</a>${ME.admin ? `<a href="#/admin">Site admin${ME.waiting ? ` <span class="admwait">${ME.waiting} waiting</span>` : ''}</a>` : ''}<div class="sep"></div>
+   <a href="login.php?as=pilot">${ME.sync ? 'Killmail sync is on' : 'Allow killmail sync'}</a><a href="login.php?as=director">Director: sync corp killmails</a><a href="login.php?alt=1">Add a character</a><div class="sep"></div>
+   <form method="post" action="logout.php"><input type="hidden" name="csrf" value="${esc(CSRF)}"><button type="submit">Log out</button></form></div></div>`;
+  const btn = $('.menu > button', a), box = $('.menu > div', a);
+  btn.onclick = e => { e.stopPropagation(); box.hidden = !box.hidden; btn.setAttribute('aria-expanded', !box.hidden); };
+  document.addEventListener('click', e => { if (!a.contains(e.target)) { box.hidden = true; btn.setAttribute('aria-expanded', false); } });
+  box.addEventListener('click', e => { if (e.target.closest('a')) box.hidden = true; });
+}
+async function loadMe() {
+  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = HOSTED ? HOSTED.name : m.site; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; } catch (e) { ME = null; }
+  drawAcct();
+}
+
+/* ---------- search ---------- */
+{
+  const inp = $('#sq'), box = $('#sres'); let t = null, rows = [], on = -1, seq = 0;
+  const go = r => { box.hidden = true; inp.value = ''; inp.blur(); location.hash = `#/${r.cat}/${r.id}`; };
+  const draw = () => { box.innerHTML = rows.length ? rows.map((r, i) => `<a href="#/${r.cat}/${r.id}" class="${i === on ? 'on' : ''}">${r.cat === 'ship' || r.cat === 'item' ? im(pic.icon(r.id, 64), 32) : r.cat === 'system' ? '<span></span>' : im(pic[r.cat](r.id, 64), 32)}<span>${esc(r.name)}</span><span class="c">${r.cat}</span></a>`).join('') : '<p class="empty" style="margin:0">No matches yet. Press Enter to search zKillboard too.</p>'; box.hidden = false; };
+  inp.addEventListener('input', () => { clearTimeout(t); const q = inp.value.trim(); if (q.length < 2) { box.hidden = true; return; } t = setTimeout(async () => { const my = ++seq; try { const r = await api('search', {q}); if (my !== seq) return; rows = r.results; on = -1; draw(); } catch (e) {} }, 220); });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (box.hidden || on < 0) && inp.value.trim().length >= 2) { const q = inp.value.trim(); box.hidden = true; inp.value = ''; inp.blur(); location.hash = '#/search?q=' + encodeURIComponent(q); e.preventDefault(); return; }
+    if (box.hidden) return; if (e.key === 'ArrowDown') { on = Math.min(rows.length - 1, on + 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { on = Math.max(0, on - 1); draw(); e.preventDefault(); } else if (e.key === 'Enter' && on >= 0 && rows[on]) { go(rows[on]); e.preventDefault(); } else if (e.key === 'Escape') box.hidden = true; });
+  box.addEventListener('click', e => { if (e.target.closest('a')) { box.hidden = true; inp.value = ''; } });
+  document.addEventListener('click', e => { if (!e.target.closest('.srch')) box.hidden = true; });
+}
+
+/* ---------- router ---------- */
+async function route() {
+  const raw = location.hash.replace(/^#\/?/, ''), [path, qs] = raw.split('?'), q = new URLSearchParams(qs || ''), p = path.split('/').filter(Boolean);
+  const S = sv(); if (S) S.setActive(false);
+  if (p[0] !== 'kill') cur = null;
+  const v = p[0] || 'front';
+  $$('.nav a').forEach(a => a.toggleAttribute('aria-current', false));
+  const navOn = v === 'campaign' ? 'campaigns' : v === 'battle' || v === 'wars' || v === 'war' ? 'battles' : v === 'kill' || v === 'front' ? 'front' : (v === 'corporation' && ME && ME.corp && +p[1] === ME.corp.id) ? 'corp' : v;
+  $$(`.nav a[data-v="${navOn}"]`).forEach(a => a.setAttribute('aria-current', 'page'));
+  if (v !== 'front') clearInterval(livePoll);
+  try {
+    if (v === 'front') await viewFront();
+    else if (v === 'kill') await viewKill(p[1]);
+    else if (['character', 'corporation', 'alliance'].includes(v)) await viewEntity(v, +p[1], p[2]);
+    else if (v === 'kills') viewExplore(q);
+    else if (v === 'ranks') await viewRanks(q);
+    else if (v === 'compare') await viewCompare(q);
+    else if (v === 'wars') await viewWars(q);
+    else if (v === 'war') await viewWar(+p[1]);
+    else if (v === 'campaigns') await viewCampaigns();
+    else if (v === 'campaign') { if (p[1] === 'new') await viewCampaignForm(0); else if (p[2] === 'edit') await viewCampaignForm(+p[1]); else await viewCampaign(+p[1]); }
+    else if (v === 'battles') await viewBattles(q);
+    else if (v === 'scan') await viewScan(p[1]);
+    else if (v === 'item') await viewItem(p[1]);
+    else if (v === 'battle') await viewBattle(p[1], q);
+    else if (v === 'system' || v === 'ship' || v === 'region') await viewWhere(v, +p[1]);
+    else if (v === 'add') viewAdd(q);
+    else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin());
+    else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { location.replace('#/'); return; } }
+    else if (v === 'getkb') { if (HOSTED) { location.href = HOSTED.main + '/#/getkb'; return; } await viewGetKb(); }
+    else if (v === 'watch') await viewWatch();
+    else if (v === 'search') await viewSearch(q);
+    else if (v === 'me') { if (ME) await viewEntity('account', ME.id, p[1]); else viewLogin('me'); }
+    else if (v === 'corp') { if (ME && ME.corp) location.replace(`#/corporation/${ME.corp.id}`); else viewLogin('corp'); return; }
+    else { location.replace('#/'); return; }
+  } catch (e) { main().innerHTML = HOSTED && e.status === 403 && /members only/i.test(e.message) ? membersGate() : errBox(e); }
+  restoreScroll();
+  document.title = (document.querySelector('h1')?.textContent || '').trim() + ' · ' + SITE;
+  if (canShare()) for (const id of ['clink', 'elink', 'b-brlink', 'b-link', 'rshare']) { const b = $('#' + id); if (b && /copy/i.test(b.textContent)) b.textContent = 'Share'; }
+}
+/* ---------- item pages: how often something is lost, and where ---------- */
+async function viewItem(id) {
+  main().innerHTML = '<div class="skel" role="status">Loading the item…</div>';
+  let d; try { d = await api('item', {id}); } catch (e) { main().innerHTML = errBox(e); return; }
+  if (d.cat === 6) { location.replace('#/ship/' + d.id); return; }
+  const a = d.all, both = a.destroyed + a.dropped, max = Math.max(1, ...d.months.map(m => m.destroyed + m.dropped));
+  const mon = m => new Date(m.month + '-01T00:00:00Z').toLocaleDateString(LOC, {month: 'short', timeZone: 'UTC'});
+  main().innerHTML = `<div class="wrap"><div class="khead ihead"><div class="ihi">${im(pic.icon(d.id, 64), 64, d.name)}</div><div><h1>${esc(d.name)}</h1><div class="sub">${esc(d.group)}${d.price ? ` · about ${isk(d.price)} ISK each in Jita` : ''}</div></div></div>
+   <div class="istat">
+    <div><b class="num">${n0(a.kills)}</b><span>kills it was lost on</span></div>
+    <div><b class="num" style="color:var(--losst)">${n0(a.destroyed)}</b><span>destroyed · ${isk(a.iskDestroyed)} ISK</span></div>
+    <div><b class="num" style="color:var(--killt)">${n0(a.dropped)}</b><span>dropped · ${isk(a.iskDropped)} ISK</span></div>
+    <div><b class="num">${both ? Math.round(a.dropped / both * 100) + '%' : '–'}</b><span>drop rate</span></div></div>
+   ${d.ready.ready ? '' : `<p class="flash" style="margin:0 0 14px">Still counting this item on kills stored before item pages existed (${d.ready.pct}% done), so these numbers are growing.</p>`}
+   <div class="igrid"><div class="pn"><div class="ph">Last 12 months<span class="sp"></span><span class="sub ilg"><i class="x"></i>Destroyed <i class="o"></i>Dropped</span></div>
+     <div class="ibars" role="img" aria-label="Destroyed and dropped, month by month">${d.months.map(m => `<div class="ib" title="${mon(m)}: ${n0(m.destroyed)} destroyed, ${n0(m.dropped)} dropped"><div class="ibs"><i class="o" style="height:${m.dropped / max * 100}%"></i><i class="x" style="height:${m.destroyed / max * 100}%"></i></div><span>${mon(m)}</span></div>`).join('')}</div></div>
+    <div class="pn"><div class="ph">Fitted on</div>${d.hulls.length ? d.hulls.map(h => `<a class="fcr" href="#/ship/${h.id}">${im(pic.icon(h.id, 32), 24)}<span class="nm">${esc(h.name)}</span><span class="sub num">${h.n}</span></a>`).join('') + `<p class="sub" style="margin:0;padding:8px 14px">From the newest ${n0(d.sample)} kills stored here.</p>` : '<p class="empty">Not fitted on any of the newest kills.</p>'}</div></div>
+   <div class="pn" style="margin-top:14px"><div class="ph">Recent kills with ${esc(d.name)}</div><div class="kl">${d.kills.length ? d.kills.map(krow).join('') : '<p class="empty">None among the newest kills stored here.</p>'}</div></div></div>`;
+}
+/* ---------- scan: paste local chat or D-Scan ---------- */
+async function viewScan(id) {
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Scan</h1><div class="sub">Paste local chat to see who's there and what they've been doing, or a directional scan to count what's coming. Each scan gets a link you can share with your fleet.</div></div></div>
+   <form class="pn scanf" id="scf"${id ? ' hidden' : ''}><label class="vh" for="sct">Local chat or directional scan</label>
+    <textarea id="sct" rows="9" spellcheck="false" placeholder="Local: in the chat window, click a name in the member list, select all (Ctrl+A), copy (Ctrl+C) and paste here.&#10;D-Scan: in the scanner window, click a result, select all, copy and paste here."></textarea>
+    <div class="scb"><button class="btn pri" type="submit">Scan</button><span class="sub" id="scmsg" role="status"></span></div></form>
+   <div id="scout"></div></div>`;
+  const f = $('#scf'), out = $('#scout'), msg = t => $('#scmsg').textContent = t;
+  f.onsubmit = async e => {
+    e.preventDefault(); const text = $('#sct').value; if (!text.trim()) { msg('Paste local chat or a directional scan first.'); return; }
+    msg('Scanning…'); f.querySelector('button').disabled = true;
+    try { const r = await post('scan', {text}); history.pushState(null, '', '#/scan/' + r.id); f.hidden = true; msg(''); drawScan(r); }
+    catch (x) { msg(x.message); } finally { f.querySelector('button').disabled = false; }
+  };
+  if (!id) { $('#sct').focus(); return; }
+  out.innerHTML = '<div class="skel" role="status">Loading the scan…</div>';
+  try { drawScan(await api('scan_get', {id})); } catch (x) { out.innerHTML = `<div class="flash err">${esc(x.message)}</div>`; f.hidden = false; }
+}
+function drawScan(r) {
+  const out = $('#scout'), head = (title, extra = '') => `<div class="ph">${title}<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">scanned ${ago(r.at)}</span>${extra}</div>`;
+  const tools = `<div class="scb"><button class="btn" type="button" id="sclink">Copy link</button><button class="btn" type="button" id="scnew">New scan</button></div>`;
+  if (r.kind === 'dscan') {
+    const typeRow = t => `<span class="scc" title="${esc(t.name)}">${im(pic.icon(t.id, 32), 24, t.name)}<span>${esc(t.name)}</span><b class="num">${t.n}</b></span>`;
+    out.innerHTML = `<div class="pn">${head('Directional scan')}
+     <div class="scsum"><div><b class="num">${n0(r.ships)}</b><span>ships</span></div>${r.grid !== null ? `<div><b class="num">${n0(r.grid)}</b><span>on grid, within ${n0(r.gridKm)} km</span></div>` : ''}<div><b class="num">${r.classes.length}</b><span>ship classes</span></div></div>
+     ${r.flags.length ? `<div class="scflags">${r.flags.map(x => `<div class="scflag"><b>${esc(x.label)} · ${x.n}</b>${x.types.map(typeRow).join('')}</div>`).join('')}</div>` : ''}
+     <div class="sccl">${r.classes.map(c => `<div class="sccg"><div class="scch"><b>${esc(c.group)}</b><span class="num">${c.n}${r.grid !== null && c.grid ? ` <span class="sub">· ${c.grid} on grid</span>` : ''}</span></div>${c.types.map(typeRow).join('')}</div>`).join('') || '<p class="empty">No ships on this scan.</p>'}</div>
+     ${r.other.length ? `<div class="sco">${r.other.map(o => `<div class="sccg"><div class="scch"><b>${esc(o.label)}</b><span class="num">${o.n}</span></div>${o.types.slice(0, 8).map(typeRow).join('')}</div>`).join('')}</div>` : ''}
+     ${tools}</div>`;
+  } else {
+    const hourAgo = Date.now() / 1000 - 3600, act = r.pilots.filter(p => p.k || p.l).length, now = r.pilots.filter(p => p.last && p.last.t > hourAgo).length;
+    let only = null;
+    const rows = () => r.pilots.filter(p => !only || (p.ally ? 'alliance:' + p.ally.id : 'corporation:' + (p.corp && p.corp.id)) === only).map(p => `<tr class="${p.k || p.l ? '' : 'quiet'}">
+      <td data-l="Pilot"><a class="scp" href="#/character/${p.id}">${im(pic.character(p.id, 64), 32)}<span><span class="n">${esc(p.name)}</span>${p.last && p.last.t > hourAgo ? '<span class="chip hot">Active this hour</span>' : ''}</span></a></td>
+      <td data-l="Corp, alliance">${p.corp ? `<a href="#/corporation/${p.corp.id}">${esc(p.corp.ticker ? '[' + p.corp.ticker + ']' : p.corp.name)}</a>` : ''}${p.ally ? ` <a class="sub" href="#/alliance/${p.ally.id}">${esc(p.ally.name)}</a>` : ''}</td>
+      <td data-l="Kills" class="num"><b style="color:${p.k ? 'var(--killt)' : 'var(--dim)'}">${n0(p.k)}</b>${p.solo ? `<span class="sub"> · ${p.solo} solo</span>` : ''}</td>
+      <td data-l="Losses" class="num" style="color:${p.l ? 'var(--losst)' : 'var(--dim)'}">${n0(p.l)}</td>
+      <td data-l="Last seen">${p.last ? `<a href="#/kill/${p.last.kill}">${ago(p.last.t)}</a>${p.last.sys ? ` <span class="sub"><span class="sec" style="color:${secC(p.last.sys.sec)}">${secT(p.last.sys.sec)}</span> ${esc(p.last.sys.name)}</span>` : ''}` : '<span class="sub">Not seen here</span>'}</td>
+      <td data-l="Last ship">${p.last && p.last.ship ? `<span class="scs">${im(pic.icon(p.last.ship.id, 32), 24, p.last.ship.name)}${esc(p.last.ship.name)}</span>` : ''}</td></tr>`).join('');
+    const draw = () => {
+      out.innerHTML = `<div class="pn">${head(`Local · ${n0(r.pilots.length)} pilot${r.pilots.length === 1 ? '' : 's'}`)}
+       <div class="scsum"><div><b class="num">${n0(r.pilots.length)}</b><span>pilots</span></div><div><b class="num">${n0(act)}</b><span>with kills or losses, last ${r.days} days</span></div><div><b class="num" style="color:#ffb35a">${n0(now)}</b><span>active in the last hour</span></div><div><b class="num">${n0(r.groups.length)}</b><span>alliances and corps</span></div></div>
+       <div class="scg" role="group" aria-label="Show one group">${r.groups.map(g => { const key = g.kind + ':' + g.id; return `<button class="scgb" type="button" data-g="${key}" aria-pressed="${only === key}">${im(pic[g.kind](g.id, 64), 28)}<span>${esc(g.name || '')}${g.ticker ? ` <span class="sub">[${esc(g.ticker)}]</span>` : ''}</span><b class="num">${g.n}</b><i style="width:${Math.round(g.n / r.pilots.length * 100)}%"></i></button>`; }).join('')}</div>
+       <div class="scroll"><table class="stack sct"><thead><tr><th>Pilot</th><th>Corp, alliance</th><th class="num">Kills, ${r.days} days</th><th class="num">Losses</th><th>Last seen</th><th>Last ship</th></tr></thead><tbody>${rows()}</tbody></table></div>
+       ${r.unknown.length ? `<p class="sub" style="padding:8px 14px;margin:0">Not found in EVE: ${r.unknown.slice(0, 20).map(esc).join(', ')}${r.unknown.length > 20 ? ` and ${r.unknown.length - 20} more` : ''}.</p>` : ''}
+       ${tools}</div>`;
+      $$('.scgb', out).forEach(b => b.onclick = () => { only = only === b.dataset.g ? null : b.dataset.g; draw(); });
+      wire();
+    };
+    draw(); return;
+  }
+  wire();
+  function wire() {
+    $('#sclink').onclick = e => passLink(location.href.split('#')[0] + '#/scan/' + r.id, e.target);
+    $('#scnew').onclick = () => { history.pushState(null, '', '#/scan'); $('#scf').hidden = false; $('#sct').value = ''; $('#sct').focus(); out.innerHTML = ''; };
+  }
+}
+/* ---------- languages: the page is written in English. For a visitor who reads another language, each piece of text is swapped
+   for its translation as it is drawn, from assets/i18n/<lang>.json (English text in, translation out; {0} stands for a number or
+   name). Names that come from EVE and anything people wrote themselves are left as they are: see L10_SKIP and translate="no" ---------- */
+const LANGS = [['', 'Same as my browser'], ['en', 'English'], ['de', 'Deutsch'], ['fr', 'Français'], ['ru', 'Русский'], ['es', 'Español'], ['ja', '日本語'], ['zh', '简体中文'], ['ko', '한국어']];
+const L10_SKIP = '[translate=no], script, style, textarea, code, pre, #clk, a[href^="#/character/"], a[href^="#/corporation/"], a[href^="#/alliance/"]';
+const L10_ATTR = ['placeholder', 'title', 'aria-label'];
+let L10N = null, L10P = [];
+const L10_DONE = new WeakMap();   // node → the text this put there, so moved nodes are not translated twice
+function l10Set(d) {
+  L10N = new Map(Object.entries(d)); L10P = [];
+  for (const [k, v] of L10N) {
+    if (!/\{\d\}/.test(k)) continue;
+    const parts = k.split(/(\{\d\})/), idx = [];
+    // a {0} never reaches across a " · " unless the text itself has one, so "12 kills · 3 losses" splits where it should
+    const cap = k.includes('·') ? '(.+?)' : '((?:(?! · ).)+?)';
+    const re = parts.map(x => { const m = /^\{(\d)\}$/.exec(x); if (m) { idx.push(+m[1]); return cap; } return x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('');
+    const lit = parts.filter((x, i) => i % 2 === 0).sort((a, b) => b.length - a.length)[0] || '';
+    L10P.push({re: new RegExp('^' + re + '$'), idx, v, lit});
+  }
+  L10P.sort((a, b) => b.lit.length - a.lit.length);   // the most specific pattern first; "{0} · {1}" last
+}
+/* one string: its translation, or null when there is none. Tries the whole text, then the {0} patterns, then the words with numbers
+   and punctuation at either end set aside ("12 kills") */
+function tr(s, deep = 0) {
+  const t = s.trim();
+  if (!t || !/[A-Za-z]/.test(t)) return null;
+  const pat = x => {
+    for (const p of L10P) {
+      if (p.lit && !x.includes(p.lit)) continue;
+      const m = p.re.exec(x);
+      // what fills a {0} gets translated too when it is ours ("Kills" in "Kills · 30 days"), and stays as it is when it is a name or a number
+      if (!m) continue;
+      const out = p.v.replace(/\{(\d)\}/g, (_, n) => { const g = m[p.idx.indexOf(+n) + 1] ?? ''; return (deep < 2 && tr(g, deep + 1)) || g; });
+      if (out !== x) return out;   // "{0} · {1}" between two names changes nothing: keep looking
+    }
+    return null;
+  };
+  let r = L10N.get(t) ?? pat(t);
+  if (r == null) {
+    const m = /^([\s\d.,:;%+\-–—·()×/]*)(.*?)([\s\d.,:;%+\-–—·()×/]*)$/.exec(t);
+    if (m && m[2] && (m[1] || m[3])) {
+      const lead = m[1].replace(/^[\s\d.,]*/, '');   // "50% solo": try "% solo" too
+      const x = L10N.get(m[2]) ?? (lead ? L10N.get(lead + m[2]) : null) ?? pat(m[2]);
+      if (x != null) r = (lead && L10N.has(lead + m[2]) ? m[1].slice(0, m[1].length - lead.length) : m[1]) + x + m[3];
+      else if (m[3]) { const y = L10N.get(m[2] + m[3]) ?? pat(m[2] + m[3]); if (y != null) r = m[1] + y; }   // a sentence's own full stop
+    }
+  }
+  return r == null ? null : s.replace(t, () => r);
+}
+const L10T = s => (L10N && tr(String(s))) || s;
+function l10Text(n, checked) {
+  if (L10_DONE.get(n) === n.data) return;
+  const p = n.parentElement; if (!p || (!checked && p.closest(L10_SKIP))) return;
+  const r = tr(n.data); if (r != null && r !== n.data) { n.data = r; L10_DONE.set(n, r); }
+}
+function l10Attrs(el) {
+  for (const a of L10_ATTR) {
+    const v = el.getAttribute(a); if (!v) continue;
+    const done = L10_DONE.get(el); if (done && done[a] === v) continue;
+    const r = tr(v); if (r != null && r !== v) { el.setAttribute(a, r); L10_DONE.set(el, Object.assign(done || {}, {[a]: r})); }
+  }
+}
+function l10Node(root) {
+  if (!L10N || !root) return;
+  if (root.nodeType === 3) { l10Text(root); return; }
+  if (root.nodeType !== 1 || root.closest(L10_SKIP)) return;
+  l10Attrs(root);
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {acceptNode: n => n.nodeType === 1 && n.matches(L10_SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT});
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.nodeType === 3) l10Text(n, true); else l10Attrs(n);
+}
+// made before any other watcher of the page, so table headers are already translated when phones copy them into each cell
+new MutationObserver(ms => {
+  if (!L10N) return;
+  for (const m of ms) if (m.type === 'childList') m.addedNodes.forEach(l10Node); else if (!m.target.closest(L10_SKIP)) l10Attrs(m.target);
+}).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: L10_ATTR});
+const l10Ready = Promise.resolve(window.WL_L10N || null).then(d => { if (d && typeof d === 'object') { l10Set(d); l10Node(document.body); } }).catch(() => {});
+
+/* ---------- display settings: each visitor's own text size, colours, contrast, times, density and motion ---------- */
+const DSP_OPTS = [
+  ['fz', 'Text size', [['', 'Standard'], ['1', 'Large'], ['2', 'Larger']]],
+  ['cb', 'Kill and loss colours', [['', 'Green and red'], ['1', 'Colour-blind friendly']], 'Blue for kills and orange for losses, and losses are labelled in words.'],
+  ['hc', 'Contrast', [['', 'Standard'], ['1', 'High contrast']], 'Brighter text and lines, and solid panels over any background picture.'],
+  ['tz', 'Times', [['', 'EVE time'], ['local', 'My local time']], 'Kill times and dates. Charts of busy hours stay in EVE time.'],
+  ['dense', 'Kill lists', [['', 'Comfortable'], ['1', 'Compact']]],
+  ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]]];
+const dspGet = () => { try { return JSON.parse(localStorage.getItem('wl-display') || '{}') || {}; } catch (x) { return {}; } };
+function dspApply(d) {
+  const h = document.documentElement;
+  h.classList.remove('fz1', 'fz2'); if (d.fz) h.classList.add('fz' + d.fz);
+  for (const k of ['cb', 'hc', 'dense', 'rm']) h.classList.toggle(k, !!d[k]);
+  if (d.tz === 'local') h.dataset.tz = 'local'; else delete h.dataset.tz;
+}
+function openDisplay() {
+  let dlg = $('#dspd');
+  if (!dlg) {
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="dspd" class="dspd" aria-labelledby="dspt"><form method="dialog" class="pn">
+      <div class="ph" id="dspt">Display settings<span class="sp"></span><button class="btn" value="close" style="min-height:30px">Done</button></div>
+      <div class="dspbody">
+       <p class="sub">For you only, saved in this browser. ${esc(SITE)}'s colours and background stay as its admins chose them.</p>
+       <fieldset><legend>Language</legend><select name="lang" id="dspl" aria-label="Language">${LANGS.map(([v, l]) => `<option value="${v}"${v ? ' translate="no"' : ''}>${l}</option>`).join('')}</select><p class="hint">Ship, item and place names stay in English, as EVE gives them.</p></fieldset>
+       ${DSP_OPTS.map(([k, label, opts, hint]) => `<fieldset><legend>${label}</legend><div class="dseg">${opts.map(([v, l]) => `<label><input type="radio" name="${k}" value="${v}"><span>${l}</span></label>`).join('')}</div>${hint ? `<p class="hint">${hint}</p>` : ''}</fieldset>`).join('')}
+       <div class="dsps" aria-hidden="true"><span class="chip k">Kill</span><span class="chip l">Loss</span><span class="sub" id="dspx"></span></div>
+       <div class="row"><button class="btn" type="button" id="dspr">Back to standard</button></div>
+      </div></form></dialog>`);
+    dlg = $('#dspd');
+    const sync = () => { const d = dspGet(); for (const [k] of DSP_OPTS) for (const r of $$(`input[name=${k}]`, dlg)) r.checked = (d[k] || '') === r.value; $('#dspl').value = d.lang || ''; $('#dspx').innerHTML = `<span>Example time:</span> <span translate="no">${tEVE(Date.now() / 1000)} ${TZ()}</span>`; };
+    dlg.addEventListener('change', e => {
+      if (!e.target.name) return;
+      const d = dspGet(), was = d.tz; if (e.target.value) d[e.target.name] = e.target.value; else delete d[e.target.name];
+      try { localStorage.setItem('wl-display', JSON.stringify(d)); } catch (x) {}
+      if (e.target.name === 'lang') { location.reload(); return; }   // the page head picks the words up again
+      dspApply(d); sync(); if ((d.tz || '') !== (was || '')) route();
+    });
+    $('#dspr').onclick = () => { const lang = dspGet().lang; try { localStorage.removeItem('wl-display'); if (lang) localStorage.setItem('wl-display', JSON.stringify({lang})); } catch (x) {} const was = document.documentElement.dataset.tz; dspApply({}); sync(); if (was) route(); };
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+    dlg.sync = sync;
+  }
+  dlg.sync(); dlg.showModal();
+}
+$$('[data-dsp]').forEach(b => b.onclick = e => { e.preventDefault(); openDisplay(); });
+/* phones: the menu scrolls sideways; fade its edge while there is more, and bring the current page's link into view */
+const navEl = $('.nav'), navEnd = () => navEl.classList.toggle('end', navEl.scrollLeft + navEl.clientWidth >= navEl.scrollWidth - 4);
+navEl.addEventListener('scroll', navEnd, {passive: true}); addEventListener('resize', navEnd);
+addEventListener('hashchange', () => setTimeout(() => { const a = $('.nav a[aria-current=page]'); if (a && navEl.scrollWidth > navEl.clientWidth) a.scrollIntoView({block: 'nearest', inline: 'nearest'}); navEnd(); }, 50));
+/* going back puts you where you were on the page: the scroll position is kept with each history entry */
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+let scrollSave = 0, scrollWant = null;
+addEventListener('scroll', () => { clearTimeout(scrollSave); const h = location.hash, y = Math.round(scrollY); scrollSave = setTimeout(() => { if (location.hash === h) try { history.replaceState(Object.assign({}, history.state, {y}), ''); } catch (x) {} }, 150); }, {passive: true});
+['wheel', 'touchstart', 'keydown'].forEach(t => addEventListener(t, () => { scrollWant = null; }, {passive: true}));
+function restoreScroll() {
+  const y = history.state && history.state.y;
+  if (!y) { scrollTo(0, 0); return; }
+  // lists below the fold can still be loading: keep trying for a moment until the page is tall enough
+  const want = scrollWant = {y, until: Date.now() + 2000};
+  const go = () => { if (scrollWant !== want) return; scrollTo(0, y); if (Math.abs(scrollY - y) > 4 && Date.now() < want.until) setTimeout(go, 100); };
+  go();
+}
+addEventListener('hashchange', route);
+/* keyboard shortcuts: / search, j/k move through kills, ←/→ older and newer kill, ? help */
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const rows = () => $$('.kl .krow'), at = () => rows().indexOf(document.activeElement);
+  if (e.key === '/') { e.preventDefault(); $('#sq').focus(); }
+  else if (e.key === 'j' || e.key === 'k') { const r = rows(); if (!r.length) return; const i = Math.max(0, Math.min(r.length - 1, at() + (e.key === 'j' ? 1 : -1))); r[i].focus(); r[i].scrollIntoView({block: 'nearest'}); }
+  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && cur) { const a = $(e.key === 'ArrowLeft' ? '#k-prev' : '#k-next'); if (a) location.hash = a.getAttribute('href'); }
+  else if (e.key === '?') {
+    let d = $('#keys'); if (d) { d.remove(); return; }
+    document.body.insertAdjacentHTML('beforeend', `<div id="keys" class="keys" role="dialog" aria-label="Keyboard shortcuts"><div class="pn"><div class="ph">Keyboard shortcuts<span class="sp"></span><button class="btn" type="button" id="keysx" style="min-height:28px">Close</button></div><dl><dt>/</dt><dd>Search</dd><dt>j / k</dt><dd>Next / previous kill in a list (Enter opens it)</dd><dt>← / →</dt><dd>Older / newer kill on a kill page</dd><dt>?</dt><dd>Show or hide this</dd></dl></div></div>`);
+    $('#keysx').onclick = () => $('#keys').remove(); $('#keys').onclick = ev => { if (ev.target.id === 'keys') $('#keys').remove(); };
+  } else if (e.key === 'Escape') $('#keys')?.remove();
+});
+// small screens stack table cells; give each cell its column name
+new MutationObserver(() => { for (const c of $$('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document.body, {childList: true, subtree: true});
+const tick = () => { $('#clk').textContent = new Date().toISOString().slice(11, 16); }; tick(); setInterval(tick, 15000);
+Promise.all([loadMe(), l10Ready]).then(route).then(navEnd);
+window.WL = {route};
+})();

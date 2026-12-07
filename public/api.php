@@ -1,0 +1,452 @@
+<?php
+/* JSON API used by the front end. GET for reads, POST (with the CSRF header) for changes. */
+require __DIR__ . '/boot.php';
+session_boot();
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+
+function out($data, int $code = 200): never { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
+function fail(string $msg, int $code = 400): never { out(['error' => $msg], $code); }
+function kind_arg(): string {
+    $k = $_GET['kind'] ?? '';
+    if ($k === 'account') {   // the combined view of one login's characters, for its owner only
+        global $u;
+        if (!$u || (int)($_GET['id'] ?? 0) !== (int)$u['character_id']) fail('That view is only for the pilot who owns it.', 403);
+        return $k;
+    }
+    if (!isset(ENT_COL[$k])) fail('Unknown kind.');
+    return $k;
+}
+function need_admin(?array $u): void {
+    if (!$u || empty($u['is_admin'])) fail('Site admins only.', 403);
+    if (!admin_fresh()) fail('For safety, Site admin needs a fresh EVE login every 12 hours. Log in again to carry on.', 401);
+}
+function int_arg(string $k): int { return max(0, (int)($_GET[$k] ?? 0)); }
+
+$a = $_GET['a'] ?? '';
+$u = current_user();
+$body = [];
+// a hosted board (stemp.gurista.co.uk): its own logins, only for its admin panel and members-only viewing.
+// Everything else on a board reads public data, as a logged-out visitor would on the main site.
+$SITE = site_current();
+$V = null; $BADMIN = false;
+if ($SITE) {
+    if (isset($SITE['missing'])) fail('There is no killboard at this address.', 404);
+    $V = board_viewer($SITE);
+    $BADMIN = site_can_admin($SITE, $V);
+    $u = null;
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && !str_starts_with($a, 'b_') && $a !== 'scan') fail('Log in on the main site to do that.', 403);
+    if ($a !== 'me' && site_settings($SITE)['visibility'] === 'members' && !board_member($SITE, $V)) fail('This board is for members only. Log in with a character in it.', 403);
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!hash_equals((string)($_SESSION['csrf'] ?? ''), (string)($_SERVER['HTTP_X_CSRF'] ?? ''))) fail('Your session expired. Reload the page and try again.', 403);
+    $body = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
+    session_write_close();
+} else session_write_close();
+
+/** Can the viewer see an entity's private mails (a board they may open)? */
+function private_ok(string $kind, int $id, ?array $u): bool {
+    if ($kind === 'account') return true;
+    if ($kind === 'alliance') return false;
+    if (!isset(KIND_OF[$kind])) return false;
+    $b = board_get(KIND_OF[$kind], $id);
+    return $b && board_can_view($b, $u);
+}
+
+try {
+    switch ($a) {
+        case 'me':
+            $vb = viewer_boards($u);
+            out(['user' => $u ? ['id' => (int)$u['character_id'], 'name' => $u['name'], 'corp' => ent_ref(names_map([$u['corp_id']]), $u['corp_id']), 'ally' => $u['ally_id'] ? ent_ref(names_map([$u['ally_id']]), $u['ally_id']) : null,
+                'scopes' => array_values(array_filter(explode(' ', (string)$u['scopes']))), 'synced' => (int)$u['last_sync'], 'director' => user_is_director($u), 'sync' => !empty($u['refresh']), 'admin' => !empty($u['is_admin']), 'alts' => count(account_ids($u)) - 1, 'waiting' => !empty($u['is_admin']) ? (int)db_val("SELECT COUNT(*) FROM sites WHERE status = 'pending'") : 0,
+                'update' => !empty($u['is_admin']) && ($us = kv_get('update')) ? ['available' => !empty($us['available']), 'ahead' => $us['ahead'] ?? null, 'requested' => !empty($us['requested'])] : null,
+                'corps' => array_map(fn($c) => ent_ref(names_map([$c]), $c), array_values(array_filter(account_corps($u), fn($c) => $c >= 98000000 && board_get('corp', $c))))] : null,
+                'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => WL_VERSION, 'commit' => substr((string)(upd_installed()['sha'] ?? ''), 0, 7), 'csrf' => $_SESSION['csrf'] ?? '', 'site' => cfg('site_name', 'Wrecklog'), 'sso' => (bool)cfg('eve_client_id'),
+                'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(),
+                'viewer' => $V ? ['id' => (int)$V['character_id'], 'name' => $V['name'], 'admin' => $BADMIN, 'member' => board_member($SITE, $V)] : null]);
+
+        case 'front':
+            out($SITE ? site_front($SITE) : front($u));
+
+        case 'feed':
+            if ($SITE) out(['kills' => entity_kills($SITE['kind'], (int)$SITE['eid'], 'all', (string)($_GET['f'] ?? ''), int_arg('before'), false)]);
+            out(['kills' => feed(int_arg('before'), (string)($_GET['f'] ?? ''))]);
+
+        case 'entity':
+            $k = kind_arg(); $id = int_arg('id');
+            $p = entity_page($k, $id, $u);
+            if (!$p) fail('Nobody by that id.', 404);
+            out($p);
+
+        case 'intel':
+            $k = kind_arg(); $id = int_arg('id');
+            out(intel($k, $id, private_ok($k, $id, $u)));
+
+        case 'pull':
+            // the viewer's browser drives the first load of someone's history, a few seconds at a time
+            $k = kind_arg(); $id = int_arg('id');
+            if ($k === 'account') fail('Not for that view.');
+            $tag = "$k:$id";
+            $lock = fopen(WL_ROOT . '/data/pull.lock', 'c');
+            if (!db_val('SELECT 1 FROM pulls WHERE tag = ?', [$tag])) pull_request($k, $id);
+            out(flock($lock, LOCK_EX | LOCK_NB) ? pull_step($tag, microtime(true) + 6) : pull_state($tag));
+
+        case 'entity_kills':
+            $k = kind_arg(); $id = int_arg('id');
+            out(['kills' => entity_kills($k, $id, (string)($_GET['side'] ?? 'all'), (string)($_GET['f'] ?? ''), int_arg('before'), private_ok($k, $id, $u))]);
+
+        case 'account':
+            if (!$u) fail('Log in first.', 401);
+            out(account_page($u));
+
+        case 'months':
+            $k = kind_arg(); $id = int_arg('id');
+            out(['months' => months($k, $id, private_ok($k, $id, $u))]);
+
+        case 'leaderboard':
+            $k = kind_arg(); $id = int_arg('id');
+            if (!in_array($k, ['corporation', 'alliance'], true)) fail('Leaderboards are for corporations and alliances.');
+            if ($k === 'corporation' && ($b = board_get('corp', $id)) && !board_can_view($b, $u)) fail('This corp board is for members only.', 403);
+            out(leaderboard($k, $id, (string)($_GET['month'] ?? ''), private_ok($k, $id, $u)));
+
+        case 'entity_tops':
+            $k = kind_arg(); $id = int_arg('id');
+            out(tops($k, $id, int_arg('days'), private_ok($k, $id, $u)));
+
+        case 'summary':
+            $k = kind_arg(); $id = int_arg('id');
+            $z = ($_GET['src'] ?? '') === 'local' ? null : ($k === 'account' ? account_page($u)['zkb'] : zkb_stats($k, $id));
+            out($z ? ['src' => 'zkb', 'groups' => $z['groups']] : ['src' => 'local', 'groups' => local_summary($k, $id, private_ok($k, $id, $u))]);
+
+        case 'facts':
+            $k = kind_arg(); $id = int_arg('id');
+            out(entity_facts($k, $id, private_ok($k, $id, $u)));
+        case 'calendar':
+            $k = kind_arg(); $id = int_arg('id');
+            out(['days' => activity_days($k, $id, private_ok($k, $id, $u)), 'today' => intdiv(time(), 86400)]);
+        case 'statbox':
+            $k = kind_arg(); $id = int_arg('id');
+            if ($k === 'account') fail('Not for the combined view.');
+            out(stat_box($k, $id));
+        case 'comment':
+            if (!$u) fail('Log in to comment.', 401);
+            try { out(['comments' => comment_add($u, (int)($body['kill'] ?? 0), (string)($body['body'] ?? ''))]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'comment_delete':
+            if (!$u) fail('Log in first.', 401);
+            try { $kid = comment_delete($u, (int)($body['id'] ?? 0)); out(['comments' => comments_for($kid)]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'campaigns':
+            out(['list' => camp_list($u)]);
+        case 'campaign':
+            $c = camp_get(int_arg('id'));
+            if (!$c || !camp_can_view($c, $u)) fail('No such campaign, or it is private.', 404);
+            out(camp_report($c) + ['canEdit' => camp_can_edit($c, $u)]);
+        case 'camp_kills':
+            $c = camp_get(int_arg('id'));
+            if (!$c || !camp_can_view($c, $u)) fail('No such campaign.', 404);
+            out(['kills' => camp_kills($c, (string)($_GET['side'] ?? ''), int_arg('before'))]);
+        case 'camp_save':
+            if (!$u) fail('Log in first.', 401);
+            $c = !empty($body['id']) ? camp_get((int)$body['id']) : null;
+            if (!empty($body['id']) && (!$c || !camp_can_edit($c, $u))) fail('Only the pilot who made this campaign can change it.', 403);
+            try { out(['id' => camp_save($c, $body, $u)]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'camp_delete':
+            $c = camp_get((int)($body['id'] ?? 0));
+            if (!$c || !camp_can_edit($c, $u)) fail('Only the pilot who made this campaign can delete it.', 403);
+            db_q('DELETE FROM campaigns WHERE id = ?', [$c['id']]); db_q('DELETE FROM kv WHERE k = ?', ['camp:' . $c['id']]);
+            out(['ok' => true]);
+        case 'wars':
+            out(['list' => wars_list((string)($_GET['which'] ?? 'active'), int_arg('page')), 'total' => (int)db_val('SELECT COUNT(*) FROM wars WHERE updated > 0')]);
+        case 'war':
+            $w = war_page(int_arg('id'));
+            if (!$w) fail('No war by that number.', 404);
+            out($w);
+        case 'war_kills':
+            out(['kills' => war_kills(int_arg('id'), int_arg('before'))]);
+        case 'entity_wars':
+            $k = kind_arg();
+            if (!in_array($k, ['corporation', 'alliance'], true)) fail('Only corporations and alliances go to war.');
+            out(['list' => wars_of($k, int_arg('id'))]);
+        case 'compare':
+            $out = [];
+            foreach (array_slice(array_filter(explode(',', (string)($_GET['e'] ?? ''))), 0, 4) as $tok) {
+                [$k, $i] = array_pad(explode(':', $tok), 2, 0); $i = (int)$i;
+                if (!isset(ENT_COL[$k]) || $i <= 0 || !($info = entity_info($k, $i))) continue;
+                $row = ['kind' => $k, 'id' => $i, 'name' => $info['name'], 'ticker' => $info['ticker'] ?? null, 'stats' => stat_box($k, $i), 'months' => stat_months($k, $i, 12)];
+                if ($k === 'character') { $t = trophies($i); $row['trophies'] = ['points' => $t['points'], 'earned' => $t['earned'], 'total' => $t['total']]; }
+                $out[] = $row;
+            }
+            out(['list' => $out]);
+        case 'trophies':
+            $id = int_arg('id');
+            if (!$id) fail('Unknown pilot.');
+            out(trophies($id));
+        case 'ranks':
+            out(rankings((string)($_GET['per'] ?? 'week'), (string)($_GET['kind'] ?? 'character'), (string)($_GET['m'] ?? 'k')) + ['ready' => stat_ready(), 'periods' => RANK_PERIODS, 'metrics' => RANK_METRICS]);
+        case 'kill':
+            $p = kill_page(int_arg('id'), $u);
+            if (!$p) fail('That killmail is not on this board yet.', 404);
+            if (!empty($p['denied'])) fail('This killmail belongs to a members-only board.', 403);
+            out($p);
+
+        case 'battles':
+            $k = !empty($_GET['kind']) ? kind_arg() : null; $id = int_arg('id');
+            if (!$k && $SITE) { $k = $SITE['kind']; $id = (int)$SITE['eid']; }
+            out(['battles' => battles($k ?: null, $k ? $id : null, $k ? private_ok($k, $id, $u) : false, $k ? 90 : 14)]);
+
+        case 'battle':
+            $pk = $_GET['pov'] ?? null; $pid = int_arg('povid');
+            $okPov = isset(ENT_COL[$pk]) || ($pk === 'account' && $u && $pid === (int)$u['character_id']);
+            $swap = array_slice(array_filter(array_map('intval', explode(',', (string)($_GET['swap'] ?? '')))), 0, 100);
+            if (($_GET['key'] ?? '') === 'custom') $r = battle_custom(explode(',', (string)($_GET['sys'] ?? '')), int_arg('from'), int_arg('to'), $u, $okPov ? $pk : null, $pid ?: null, $swap);
+            elseif (preg_match('/^(\d+)-(\d+)$/', (string)($_GET['key'] ?? ''), $m)) $r = battle_report((int)$m[1], (int)$m[2], $u, $okPov ? $pk : null, $pid ?: null, $swap);
+            else fail('Bad battle id.');
+            if (!$r) fail('No fight found there.', 404);
+            out($r);
+
+        case 'where':
+            $w = in_array($_GET['what'] ?? '', ['system', 'region', 'ship'], true) ? $_GET['what'] : 'ship';
+            $id = int_arg('id');
+            if (int_arg('before') || isset($_GET['f'])) out(['kills' => where_rows($w, $id, int_arg('before'), (string)($_GET['f'] ?? ''))]);
+            $page = place_page($w, $id);
+            if (!$page) fail('Not found.', 404);
+            out(['head' => $page, 'kills' => where_rows($w, $id, 0)]);
+
+        case 'report':
+            $k = $SITE && empty($_GET['kind']) ? $SITE['kind'] : kind_arg();
+            $id = $SITE && empty($_GET['kind']) ? (int)$SITE['eid'] : int_arg('id');
+            if ($k === 'account') fail('Reports are for pilots, corps and alliances.');
+            $per = (string)($_GET['p'] ?? '');
+            out(report_build($k, $id, $per === '' ? gmdate('Y-m') : $per));
+
+        case 'search':
+            out(['results' => search((string)($_GET['q'] ?? ''), !empty($_GET['full']))]);
+
+        /* ---------- changes ---------- */
+        case 'item':
+            $it = item_page(int_arg('id'));
+            if (!$it) fail('Not found.', 404);
+            out($it);
+        case 'fits':
+            $id = int_arg('id');
+            if (!(types_map([$id])[$id] ?? null)) fail('Not found.', 404);
+            out(hull_fits($id));
+        case 'alerts':
+            if (!$u) fail('Log in first.', 401);
+            out(alerts_get($u));
+        case 'alerts_set':
+            if (!$u) fail('Log in first.', 401);
+            try { out(alerts_set($u, $body)); } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'alerts_test':
+            if (!$u) fail('Log in first.', 401);
+            try { out(['ok' => alerts_test($u)]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'fit_save':
+            if (!$u) fail('Log in first.', 401);
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
+            try { out(fit_save($u, (int)($body['id'] ?? 0))); } catch (RuntimeException $e) { fail($e->getMessage()); }
+
+        case 'scan':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
+            // a scan can ask ESI about hundreds of names: a few a minute from one address is plenty
+            $rk = 'scanrl:' . hash('sha256', (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '')) . ':' . intdiv(time(), 60);
+            $rn = (int)kv_get($rk, 0); if ($rn >= 12) fail('That is a lot of scans. Wait a minute and try again.', 429); kv_set($rk, $rn + 1);
+            $txt = (string)($body['text'] ?? '');
+            if (strlen($txt) > 120000) fail('That is too much to scan at once.');
+            try { out(scan_save($txt)); } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'scan_get':
+            try { out(scan_get((string)($_GET['id'] ?? ''))); } catch (RuntimeException $e) { fail($e->getMessage(), 404); }
+
+        case 'push_key':
+            try { out(['key' => push_keys()['pub']]); } catch (RuntimeException $e) { fail($e->getMessage(), 503); }
+        case 'push_get':
+            if (!$u) fail('Log in first.', 401);
+            out(['device' => push_public(push_get($u, (string)($_GET['endpoint'] ?? '')))]);
+        case 'push_set':
+        case 'push_off':
+        case 'push_test':
+            if (!$u) fail('Log in first.', 401);
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
+            try {
+                if ($a === 'push_set') out(['device' => push_subscribe($u, (array)($body['sub'] ?? []), (array)($body['prefs'] ?? []))]);
+                if ($a === 'push_off') { push_unsubscribe($u, (string)($body['endpoint'] ?? '')); out(['ok' => true]); }
+                out(['ok' => push_test($u, (string)($body['endpoint'] ?? ''))]);
+            } catch (RuntimeException $e) { fail($e->getMessage()); }
+        case 'board_create':
+            if (!$u) fail('Sign in first.', 401);
+            $b = board_create($u, ($body['kind'] ?? '') === 'corp' ? 'corp' : 'char');
+            out(['ok' => true, 'kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'id' => (int)$b['entity_id']]);
+
+        case 'board_update':
+            $b = board_by_id((int)($body['board'] ?? 0));
+            if (!$b || !board_can_admin($b, $u)) fail('Only the board owner, its creator or a director can change it.', 403);
+            board_update($b, $body);
+            out(['ok' => true]);
+
+        case 'board_delete':
+            $b = board_by_id((int)($body['board'] ?? 0));
+            if (!$b || !board_can_admin($b, $u)) fail('Only the board owner, its creator or a director can remove it.', 403);
+            db_q('DELETE FROM notes WHERE board_id = ?', [$b['id']]);
+            db_q('DELETE FROM boards WHERE id = ?', [$b['id']]);
+            out(['ok' => true]);
+
+        case 'note':
+            if (!$u) fail('Sign in first.', 401);
+            note_save($u, (int)($body['kill'] ?? 0), (int)($body['board'] ?? 0), (string)($body['body'] ?? ''), (array)($body['tags'] ?? []));
+            out(['ok' => true, 'at' => time()]);
+
+        case 'add_kill':
+            if (!$u) fail('Sign in first.', 401);
+            $last = (int)kv_get("addkill:{$u['character_id']}", 0);
+            if ($last > time() - 5) fail('One at a time, please. Try again in a few seconds.', 429);
+            kv_set("addkill:{$u['character_id']}", time());
+            $id = add_from_link((string)($body['link'] ?? ''));
+            if (!$id) fail('Could not load that killmail. Paste an ESI link (with the hash) or a zKillboard kill link.');
+            out(['ok' => true, 'id' => $id]);
+
+        case 'watch':
+            if (!$u) fail('Log in to keep a watchlist.', 401);
+            $k = (string)($body['kind'] ?? '');
+            watch_set($u, $k, (int)($body['id'] ?? 0), !empty($body['on']));
+            out(['ok' => true, 'watching' => watching($u, $k, (int)($body['id'] ?? 0))]);
+
+        case 'watchlist':
+            if (!$u) fail('Log in to keep a watchlist.', 401);
+            out(['list' => watch_list($u)]);
+
+        case 'watch_feed':
+            if (!$u) fail('Log in to keep a watchlist.', 401);
+            out(['kills' => watch_feed($u, int_arg('before'), (string)($_GET['f'] ?? ''))]);
+
+        case 'alt_unlink':
+            if (!$u) fail('Log in first.', 401);
+            unlink_alt($u, (int)($body['char'] ?? 0));
+            out(['ok' => true]);
+
+        /* ---------- site admin ---------- */
+        case 'admin':
+            need_admin($u);
+            out(admin_status());
+
+        case 'admin_access':
+            need_admin($u);
+            $missed = admin_set_access((string)($body['mode'] ?? 'any'), (string)($body['list'] ?? ''));
+            out(['ok' => true, 'missed' => $missed]);
+
+        case 'admin_history':
+            need_admin($u);
+            $s = hist_state();
+            $do = (string)($body['do'] ?? '');
+            if ($do === 'pause' || $do === 'resume') $s['paused'] = $do === 'pause';
+            elseif ($do === 'from') {
+                $f = (string)($body['from'] ?? '');
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $f) || $f < '2007-12-05' || $f > gmdate('Y-m-d')) fail('Pick a date between 2007-12-05 and today.');
+                $s['from'] = $f;
+            } else fail('Unknown action.');
+            hist_save($s);
+            out(['ok' => true]);
+
+        case 'admin_update':
+            need_admin($u);
+            $do = (string)($body['do'] ?? '');
+            if ($do === 'check') out(upd_check(true));
+            if ($do === 'apply') { upd_request(); out(['ok' => true]); }
+            fail('Unknown action.');
+
+        case 'admin_board':
+            need_admin($u);
+            $b = board_by_id((int)($body['board'] ?? 0));
+            if (!$b) fail('No such board.', 404);
+            if (($body['do'] ?? '') === 'delete') { db_q('DELETE FROM notes WHERE board_id = ?', [$b['id']]); db_q('DELETE FROM boards WHERE id = ?', [$b['id']]); }
+            elseif (($body['do'] ?? '') === 'backfill') db_q('UPDATE boards SET backfill_page = 0, backfill_done = 0 WHERE id = ?', [$b['id']]);
+            out(['ok' => true]);
+
+        /* ---------- hosted boards ---------- */
+        case 'get_kb':
+            out(['domain' => site_domain(), 'repo' => (string)cfg('public_repo', ''), 'main' => site_main_host(), 'auto' => (bool)cfg('hosted_auto_approve', false),
+                'options' => site_options($u, true), 'boards' => array_map(fn($s) => site_public($s) + ['since' => (int)$s['approved']], db_all("SELECT * FROM sites WHERE status = 'active' ORDER BY approved DESC LIMIT 60"))]);
+
+        case 'site_slug':
+            $sl = strtolower(trim((string)($_GET['slug'] ?? '')));
+            out(['slug' => $sl, 'problem' => site_slug_problem($sl)]);
+
+        case 'site_request':
+            if (!$u) fail('Log in first.', 401);
+            $by = (int)($_SESSION['login_char'] ?? 0) ? db_one('SELECT * FROM users WHERE character_id = ?', [(int)$_SESSION['login_char']]) : null;
+            if (!$by) fail('Log in again first.', 401);
+            // the character that logged in becomes the board's owner, not its main or another alt
+            out(['site' => site_request($by + ['is_admin' => $u['is_admin']], (string)($body['kind'] ?? ''), (int)($body['id'] ?? 0), (string)($body['slug'] ?? ''))]);
+
+        case 'admin_sites':
+            need_admin($u);
+            out(['sites' => sites_all(), 'domain' => site_domain(), 'token' => cf_token() !== '', 'cf' => kv_get('cfsetup'), 'auto' => hosted_auto_approve(), 'themes' => THEMES]);
+
+        case 'admin_cfsetup':
+            need_admin($u);
+            out(['cf' => cf_setup()]);
+
+        case 'admin_site':
+            need_admin($u);
+            if (($body['do'] ?? '') === 'owner') {
+                $s = db_one('SELECT * FROM sites WHERE id = ?', [(int)($body['site'] ?? 0)]);
+                if (!$s) fail('No such board.', 404);
+                site_owner_set_by_name($s, (string)($body['name'] ?? ''));
+                out(['ok' => true]);
+            }
+            site_admin_set((int)($body['site'] ?? 0), (string)($body['do'] ?? ''), (string)($body['note'] ?? ''), (string)($body['slug'] ?? ''));
+            out(['ok' => true]);
+
+        /* ---------- a board's own admin panel (on its own address) ---------- */
+        case 'b_admin':
+            if (!$SITE) fail('Open this on the board.', 404);
+            if (!$BADMIN) fail($V ? "Only this board's owner and the admins they added can open its admin panel." : 'Log in first.', $V ? 403 : 401);
+            if (!board_fresh()) fail('For safety, the admin panel needs a fresh EVE login every 12 hours. Log in again to carry on.', 401);
+            out(site_admin_page($SITE, $V));
+
+        case 'b_save': case 'b_logo': case 'b_bg': case 'b_admin_add': case 'b_admin_remove': case 'b_owner': case 'b_discord_test':
+            if (!$SITE || !$BADMIN) fail("Only this board's owner and admins can change it.", 403);
+            if (!board_fresh()) fail('For safety, the admin panel needs a fresh EVE login every 12 hours. Log in again to carry on.', 401);
+            if ($a === 'b_owner') { site_owner_set($SITE, $V, (int)($body['id'] ?? 0)); out(['ok' => true]); }
+            if ($a === 'b_bg') { site_bg_set($SITE, $V, (string)($body['data'] ?? '')); out(['site' => site_public(db_one('SELECT * FROM sites WHERE id = ?', [$SITE['id']]))]); }
+            if ($a === 'b_save') out(site_save($SITE, $V, $body));
+            if ($a === 'b_logo') { site_logo_set($SITE, $V, !empty($body['reset']) ? null : (string)($body['data'] ?? '')); out(['site' => site_public(db_one('SELECT * FROM sites WHERE id = ?', [$SITE['id']]))]); }
+            if ($a === 'b_admin_add') out(['added' => site_admin_add($SITE, $V, (string)($body['name'] ?? ''))]);
+            if ($a === 'b_admin_remove') { site_admin_remove($SITE, $V, (int)($body['id'] ?? 0)); out(['ok' => true]); }
+            if (!$SITE['webhook']) fail('Save a webhook first.');
+            $k = db_one('SELECT * FROM killmails k WHERE k.public = 1 AND ' . site_scope($SITE) . ' ORDER BY k.id DESC LIMIT 1');
+            if (!$k) fail('There are no kills on this board yet to test with.');
+            $r = discord_post($SITE['webhook'], discord_embed($k, 'Test post: ', (int)$k[$SITE['kind'] === 'alliance' ? 'v_ally' : 'v_corp'] === (int)$SITE['eid']));
+            if ($r['status'] >= 300) fail('Discord refused the post (' . $r['status'] . '). Check the webhook still exists.');
+            site_log_add($SITE, $V, 'Sent a test post to Discord.');
+            out(['ok' => true]);
+
+        case 'admin_hosted':
+            need_admin($u);
+            if (array_key_exists('auto', $body)) kv_set('hosted_auto', (bool)$body['auto']);
+            out(['ok' => true]);
+
+        /* ---------- the main site's look ---------- */
+        case 'admin_look':
+            need_admin($u);
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                if (!empty($body['upload'])) out(['look' => main_bg_upload((string)$body['upload'])]);
+                out(main_look_save($body));
+            }
+            out(['look' => main_look()] + look_options());
+
+        case 'admin_user':
+            need_admin($u);
+            $id = (int)($body['user'] ?? 0);
+            if (site_owner_id()) fail('Site admin is locked to one character in the config file (OWNER_ID), so nobody else can be made admin here.');
+            if ($id === (int)$u['character_id']) fail('You cannot change your own admin rights.');
+            db_q('UPDATE users SET is_admin = ? WHERE character_id = ?', [($body['do'] ?? '') === 'admin' ? 1 : 0, $id]);
+            out(['ok' => true]);
+
+        default:
+            fail('Unknown request.', 404);
+    }
+} catch (RuntimeException $e) {
+    fail($e->getMessage());
+} catch (Throwable $e) {
+    wl_log('API error: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    fail('Something went wrong on the server.', 500);
+}
