@@ -43,7 +43,7 @@ if ($SITE) {
 // Reads may be GET; anything that changes something must be a POST with the page's token, so a link or a picture
 // on another site can never make a logged-in visitor do it.
 const API_READS = ['me', 'front', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
-    'summary', 'facts', 'calendar', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
+    'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
@@ -145,6 +145,9 @@ try {
         case 'calendar':
             $k = kind_arg(); $id = int_arg('id');
             out(['days' => activity_days($k, $id, private_ok($k, $id, $u)), 'today' => intdiv(time(), 86400)]);
+        case 'entity_day':
+            $k = kind_arg(); $id = int_arg('id');
+            out(entity_day($k, $id, int_arg('d'), private_ok($k, $id, $u)));
         case 'statbox':
             $k = kind_arg(); $id = int_arg('id');
             if ($k === 'account') fail('Not for the combined view.');

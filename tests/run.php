@@ -995,6 +995,18 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Activity calendar and Summary, clickable\n";
+$dayT = (int)db_val('SELECT MAX(t) FROM killmails WHERE npc = 0 AND public = 1'); $dayD = intdiv($dayT, 86400);
+$dayCid = (int)db_val('SELECT v_char FROM killmails WHERE t = ? AND v_char IS NOT NULL', [$dayT]);
+$ed = entity_day('character', $dayCid, $dayD, false);
+ok($ed['day'] === $dayD && $ed['sum']['l'] >= 1 && count($ed['sum']['hours']) === 24 && $ed['kills'] && $ed['systems'], 'a day on the calendar gives its kills and losses, ISK, hours, systems and the mails (' . ($ed['sum']['k'] + $ed['sum']['l']) . ' that day)');
+$gid = (int)db_val('SELECT t2.group_id FROM killmails k JOIN types t2 ON t2.id = k.ship_type_id WHERE t2.group_id IS NOT NULL LIMIT 1');
+$gk = $gid ? entity_kills('character', $dayCid, 'all', "sc:$gid", 0, false) : [];
+$gAll = entity_kills('character', $dayCid, 'all', '', 0, false);
+ok(!$gid || ($gk && count(array_filter($gk, fn($k) => (int)db_val('SELECT group_id FROM types WHERE id = ?', [$k['ship']['id']]) !== $gid)) === 0), 'a ship class from the Summary filters the kill lists to that class');
+ok(list_filter_sql('sc:12;DROP') === '' && list_filter_sql('sc:963') === ' AND k.ship_type_id IN (SELECT id FROM types WHERE group_id = 963)' && str_contains(list_filter_sql('g5'), 'n_att BETWEEN 5 AND 9'), 'only a number is accepted for a class, and gang-size filters still work');
+ok(str_contains($js, "g.onkeydown = e => {") && str_contains($js, 'data-sg="${r.gid}" data-side="kills"') && str_contains($js, '<div id="calday"></div>') && str_contains($js, 'if (c - lastCol >= 3 && c <= 50)'), 'calendar days open with a click or the keyboard; month names never overlap; Summary rows, killed and lost numbers are buttons');
+
 echo "Site admin tabs\n";
 ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 

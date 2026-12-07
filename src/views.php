@@ -113,6 +113,7 @@ function list_filter_sql(string $f): string {
             $t === 'ls' => ' AND k.system_id IN (SELECT id FROM systems WHERE sec > 0 AND sec < 0.45 AND id < 31000000)',
             $t === 'ns' => ' AND k.system_id IN (SELECT id FROM systems WHERE sec <= 0 AND id < 31000000 AND region_id <> 10000070)',
             $t === 'wh' => ' AND k.system_id BETWEEN 31000000 AND 31999999',
+            (bool)preg_match('/^sc:(\d{1,9})$/', $t, $gm) => ' AND k.ship_type_id IN (SELECT id FROM types WHERE group_id = ' . (int)$gm[1] . ')',   // one ship class, from the Summary box (g<n> is gang size)
             $t === 'pv' => ' AND k.system_id IN (SELECT id FROM systems WHERE region_id = 10000070)',
             $t === 'abyss' => ' AND k.system_id BETWEEN 32000000 AND 32999999',
             str_starts_with($t, 'c:') && isset(HULL_CLASSES[substr($t, 2)]) => (function () use ($t) {

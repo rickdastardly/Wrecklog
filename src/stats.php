@@ -332,6 +332,29 @@ function activity_days(string $kind, int $id, bool $private): array {
     return $rows;
 }
 
+/** One day on the activity calendar: what happened, when, where, and the mails themselves. */
+function entity_day(string $kind, int $id, int $day, bool $private): array {
+    $c = ent_spec($kind, $id);
+    $pub = $private ? '' : ' AND k.public = 1';
+    $a = $day * 86400; $b = $a + 86400;
+    $rows = db_all("SELECT k.* FROM killmails k WHERE k.t >= ? AND k.t < ? AND k.npc = 0$pub AND " . inv_where($c, 'all') . ' ORDER BY k.t DESC LIMIT 300', [$a, $b]);
+    $lost = array_flip(array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE k.t >= ? AND k.t < ? AND " . inv_where($c, 'losses'), [$a, $b]), 'id')));
+    $sum = ['k' => 0, 'l' => 0, 'ik' => 0.0, 'il' => 0.0, 'solo' => 0, 'hours' => array_fill(0, 24, 0), 'first' => null, 'last' => null];
+    $sys = [];
+    foreach ($rows as $r) {
+        $isLoss = isset($lost[(int)$r['id']]);
+        if ($isLoss) { $sum['l']++; $sum['il'] += (float)$r['value']; } else { $sum['k']++; $sum['ik'] += (float)$r['value']; if (!empty($r['solo'])) $sum['solo']++; }
+        $sum['hours'][intdiv((int)$r['t'] % 86400, 3600)]++;
+        $sum['first'] = $sum['first'] === null ? (int)$r['t'] : min($sum['first'], (int)$r['t']);
+        $sum['last'] = max((int)$sum['last'], (int)$r['t']);
+        $sys[(int)$r['system_id']] = ($sys[(int)$r['system_id']] ?? 0) + 1;
+    }
+    arsort($sys);
+    $places = [];
+    foreach (array_slice($sys, 0, 4, true) as $sid => $n) { $si = system_info($sid); $places[] = ['id' => $sid, 'name' => $si['name'] ?? (string)$sid, 'sec' => (float)($si['sec'] ?? 0), 'n' => $n]; }
+    return ['day' => $day, 'sum' => $sum, 'systems' => $places, 'kills' => kill_rows($rows, [$kind, $id]), 'more' => count($rows) >= 300];
+}
+
 /* ---------- system, region and ship pages ---------- */
 /** Header numbers, busy hours and top lists for a system, a region or a ship type. Cached for 10 minutes. */
 function place_page(string $what, int $id): ?array {

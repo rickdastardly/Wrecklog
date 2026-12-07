@@ -148,29 +148,65 @@ function drawFacts(f) {
   h.innerHTML = bits.join('') + `<span class="sub fctn">from their last ${n0(f.n)} kills stored here</span>`;
 }
 
-/* ---------- activity calendar: a year of days, Monday at the top ---------- */
-function drawCalendar(r) {
+/* ---------- activity calendar: a year of days, Monday at the top. Click a day (or use the arrow keys) for that day ---------- */
+function drawCalendar(r, kind, id) {
   const h = $('#cal'); if (!h) return;
   const by = new Map(r.days.map(x => [x.d, x]));
   const today = r.today, dow = d => (new Date(d * 864e5).getUTCDay() + 6) % 7;
   const start = today - 52 * 7 - dow(today);
   const mx = Math.max(1, ...r.days.map(x => x.k + x.l));
   const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  let cells = '', months = '', kills = 0, losses = 0, active = 0, lastM = -1;
-  for (let d = start, col = 0; d <= today; d++) {
+  let cells = '', months = '', kills = 0, losses = 0, active = 0, lastM = -1, lastCol = -9;
+  for (let d = start; d <= today; d++) {
     const x = by.get(d), n = x ? x.k + x.l : 0, c = Math.floor((d - start) / 7), row = dow(d);
     if (x) { kills += x.k; losses += x.l; active++; }
     const lv = n ? Math.min(4, Math.ceil(Math.sqrt(n / mx) * 4)) : 0;
     const tone = !x ? '' : x.k >= x.l ? 'k' : 'l';
     const dt = new Date(d * 864e5).toISOString().slice(0, 10);
-    cells += `<i class="c${lv} ${tone}" style="grid-column:${c + 1};grid-row:${row + 1}" title="${dt}: ${x ? `${x.k} kill${x.k === 1 ? '' : 's'}, ${x.l} loss${x.l === 1 ? '' : 'es'}` : 'nothing'}"></i>`;
+    cells += `<i class="c${lv} ${tone}" data-d="${d}" style="grid-column:${c + 1};grid-row:${row + 1}" title="${dt}: ${x ? `${x.k} kill${x.k === 1 ? '' : 's'}, ${x.l} loss${x.l === 1 ? '' : 'es'}` : 'nothing'}"></i>`;
+    // a month's name where its first full week starts, and never squeezed against the one before
     const m = new Date(d * 864e5).getUTCMonth();
-    if (row === 0 && m !== lastM) { months += `<span style="grid-column:${c + 1} / span 4">${MN[m]}</span>`; lastM = m; }
+    if (row === 0 && m !== lastM) { if (c - lastCol >= 3 && c <= 50) { months += `<span style="grid-column:${c + 1} / span 4">${MN[m]}</span>`; lastCol = c; } lastM = m; }
   }
-  h.innerHTML = `<div class="ig" style="padding:12px 14px 0">Activity, last 12 months</div><div class="calw"><div class="calm">${months}</div><div class="calg">${cells}</div></div>
-   <div class="calk sub"><span>${n0(kills)} kills, ${n0(losses)} losses on ${n0(active)} days</span><span class="sp"></span><span>Less</span>${[0, 1, 2, 3, 4].map(l => `<i class="c${l} ${l ? 'k' : ''}"></i>`).join('')}<span>More</span><span style="margin-left:10px"><i class="c3 l"></i> more losses than kills</span></div>`;
-  // on narrow screens show the most recent months first
-  const w = $('.calw', h); if (w) w.scrollLeft = w.scrollWidth;
+  h.innerHTML = `<div class="ig" style="padding:12px 14px 0">Activity, last 12 months</div>
+   <div class="calw"><div class="calm" aria-hidden="true">${months}</div><div class="calg" tabindex="0" role="application" aria-label="Activity calendar. Pick a day to see its kills; arrow keys move between days, Enter opens one." aria-describedby="calsel">${cells}</div></div>
+   <div class="calk sub"><span>${n0(kills)} kills, ${n0(losses)} losses on ${n0(active)} days</span><span class="sp"></span><span>Less</span>${[0, 1, 2, 3, 4].map(l => `<i class="c${l} ${l ? 'k' : ''}"></i>`).join('')}<span>More</span><span style="margin-left:10px"><i class="c3 l"></i> more losses than kills</span></div>
+   <p class="sub calhint" id="calsel">${active ? 'Click a day to see what happened.' : ''}</p>`;
+  const g = $('.calg', h), w = $('.calw', h);
+  if (w) w.scrollLeft = w.scrollWidth;   // on narrow screens, the most recent months first
+  let sel = null;
+  const pick = (d, open) => {
+    $$('.calg i.sel', h).forEach(x => x.classList.remove('sel'));
+    const el = $(`.calg i[data-d="${d}"]`, h); if (!el) return;
+    el.classList.add('sel'); sel = d; $('#calsel').textContent = el.title;
+    if (open) calDay(d, kind, id);
+  };
+  g.onclick = e => { const el = e.target.closest('i[data-d]'); if (el) pick(+el.dataset.d, true); };
+  g.onkeydown = e => {
+    const step = {ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1}[e.key];
+    if (step) { e.preventDefault(); pick(Math.min(today, Math.max(start, (sel ?? today) + step)), false); }
+    else if ((e.key === 'Enter' || e.key === ' ') && sel != null) { e.preventDefault(); calDay(sel, kind, id); }
+  };
+}
+/** One day from the calendar: kills and losses, ISK, when in the day, where, and the mails themselves. */
+async function calDay(d, kind, id) {
+  const h = $('#calday'); if (!h) return;
+  h.innerHTML = '<p class="sub" style="padding:8px 0">Loading…</p>';
+  let r; try { r = await api('entity_day', {kind, id, d}); } catch (e) { h.innerHTML = `<p class="sub">${esc(e.message)}</p>`; return; }
+  if (!$('#calday')) return;
+  const s = r.sum, date = new Date(d * 864e5).toLocaleDateString(LOC, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'});
+  const hx = Math.max(1, ...s.hours), busy = s.hours.indexOf(Math.max(...s.hours));
+  h.innerHTML = `<div class="cday"><div class="cdh"><b>${esc(date)}</b><button class="btn" type="button" style="margin-left:auto" data-cdx aria-label="Close this day">Close</button></div>
+   ${s.k + s.l ? `<div class="cdst"><div><b class="num" style="color:var(--killt)">${n0(s.k)}</b><span>kill${s.k === 1 ? '' : 's'}${s.solo ? ` · ${n0(s.solo)} solo` : ''}</span></div><div><b class="num" style="color:var(--losst)">${n0(s.l)}</b><span>loss${s.l === 1 ? '' : 'es'}</span></div>
+     <div><b class="num" style="color:var(--gold)">${isk(s.ik)}</b><span>ISK destroyed</span></div><div><b class="num">${isk(s.il)}</b><span>ISK lost</span></div>
+     <div><b class="num">${hmU(s.first)}–${hmU(s.last)}</b><span>Active, EVE time${s.k + s.l > 2 ? ` · busiest ${p2(busy)}:00` : ''}</span></div></div>
+    <div class="cdhr" role="img" aria-label="Kills and losses by hour, busiest at ${p2(busy)}:00 EVE">${s.hours.map((n, i) => `<i style="height:${n ? Math.max(8, n / hx * 100) : 0}%" title="${p2(i)}:00 EVE: ${n}"></i>`).join('')}</div>
+    <div class="cdhx sub" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+    ${r.systems.length ? `<p class="sub" style="margin:8px 0 0">Where: ${r.systems.map(x => `<a href="#/system/${x.id}"><span style="color:${secC(x.sec)}">${secT(x.sec)}</span> ${esc(x.name)}</a> (${x.n})`).join(' · ')}</p>` : ''}
+    <div class="cdk">${r.kills.map(krow).join('')}</div>${r.more ? '<p class="sub">Showing the first 300 of the day.</p>' : ''}`
+    : '<p class="sub" style="margin:6px 0 0">Nothing stored for this day.</p>'}</div>`;
+  $('[data-cdx]', h).onclick = () => { h.innerHTML = ''; $('.calg')?.focus(); };
+  h.scrollIntoView({block: 'nearest', behavior: RM ? 'auto' : 'smooth'});
 }
 
 /* ---------- stats box (zKillboard style) and rankings ---------- */
@@ -975,6 +1011,7 @@ async function viewEntity(kind, id, tab) {
      <p class="sub">${st.src}${z ? ` · ${n0(e.local.kills + e.local.losses)} stored here` : ''}${z && z.dangerRatio != null ? ` · ${z.dangerRatio}% dangerous, ${z.gangRatio}% in gangs` : ''}</p></div></section>`}
    ${e.canCreate ? `<div class="pn cta"><p><b style="color:var(--hi)">${kind === 'character' ? 'This is you. Start your personal board?' : 'Start a board for your corporation?'}</b> ${esc(SITE)} will pull ${kind === 'character' ? 'your' : 'the corp\'s'} history from zKillboard and keep it current from the live feed. You choose whether it's public or ${kind === 'character' ? 'just for you' : 'for corp members only'}.</p><button class="btn pri" id="mkboard" type="button">Start ${kind === 'character' ? 'my' : 'corp'} board</button></div>` : ''}
    ${b && !b.canView ? `<div class="flash">This is a members-only board. You can see the kills that are public on zKillboard; notes, battle write-ups and privately synced mails are for ${kind === 'character' ? 'the pilot' : 'corp members'} only.</div>` : ''}
+   <div id="calday"></div>
    <div id="pullf"></div>
    ${e.history && !e.history.complete ? `<p class="sub" style="margin:10px 0 0">History on ${esc(SITE)} currently goes back to ${tEVE(e.history.oldest).slice(0, 10)} and is still being imported; older kills will appear as it reaches them.</p>` : ''}
    ${b && b.backfilling && b.canView ? `<div class="flash">Pulling history from zKillboard. New pages arrive every minute; ${n0(b.queued)} mails waiting to load.</div>` : ''}
@@ -988,11 +1025,14 @@ async function viewEntity(kind, id, tab) {
    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div>
    <div id="tabc"></div></div>`;
   // summary box
-  let sumRows = [], sumF = 'all', sumS = 'name';
+  let sumRows = [], sumF = 'all', sumS = 'name', sumG = null;   // sumG: a ship class picked in the Summary, which the kill lists below then show alone
   const drawSum = () => {
     const rows = sumRows.filter(r => sumF === 'all' || sumCat(r.cat) === sumF).sort((a, b) => sumS === 'name' ? a.name.localeCompare(b.name) : sumS === 'k' ? b.k - a.k || b.l - a.l : b.l - a.l || b.k - a.k);
     const mk = Math.max(1, ...rows.map(r => r.k));
-    $('#sumg').innerHTML = `<div class="srow hd"><span>Ship class</span><span style="text-align:right">Killed</span><span style="text-align:right">Lost</span></div>` + rows.map(r => `<div class="srow" title="${esc(r.name)}: ${r.k} killed, ${r.l} lost"><span class="nm">${esc(r.name)}</span><span class="num k${r.k ? '' : ' z'}">${n0(r.k)}</span><span class="num l${r.l ? '' : ' z'}">${n0(r.l)}</span><i class="bar" style="width:${r.k / mk * 100}%"></i></div>`).join('') || '<p class="empty">Nothing in this group.</p>';
+    const host = $('#sumg');
+    host.onclick = ev => { const bt = ev.target.closest('[data-sg]'); if (!bt) return; const r = sumRows.find(x => x.gid === +bt.dataset.sg); if (!r) return;
+      sumG = {id: r.gid, name: r.name}; drawSum(); showTab(bt.dataset.side); $('#tabc').scrollIntoView({block: 'start', behavior: RM ? 'auto' : 'smooth'}); };
+    $('#sumg').innerHTML = `<div class="srow hd"><span>Ship class</span><span style="text-align:right">Killed</span><span style="text-align:right">Lost</span></div>` + rows.map(r => `<div class="srow sclk${sumG && sumG.id === r.gid ? ' on' : ''}" title="${esc(r.name)}: ${r.k} killed, ${r.l} lost"><button type="button" class="nm" data-sg="${r.gid}" data-side="recent" aria-label="${esc(r.name)}: show kills and losses">${esc(r.name)}</button><button type="button" class="num k${r.k ? '' : ' z'}" data-sg="${r.gid}" data-side="kills" aria-label="${esc(r.name)} killed: ${r.k}, show them"${r.k ? '' : ' disabled'}>${n0(r.k)}</button><button type="button" class="num l${r.l ? '' : ' z'}" data-sg="${r.gid}" data-side="losses" aria-label="${esc(r.name)} lost: ${r.l}, show them"${r.l ? '' : ' disabled'}>${n0(r.l)}</button><i class="bar" style="width:${r.k / mk * 100}%"></i></div>`).join('') || '<p class="empty">Nothing in this group.</p>';
   };
   $$('[data-sf]').forEach(x => x.onclick = () => { sumF = x.dataset.sf; $$('[data-sf]').forEach(y => y.setAttribute('aria-pressed', y === x)); drawSum(); });
   $$('[data-ss]').forEach(x => x.onclick = () => { sumS = x.dataset.ss; $$('[data-ss]').forEach(y => y.setAttribute('aria-pressed', y === x)); drawSum(); });
@@ -1000,7 +1040,7 @@ async function viewEntity(kind, id, tab) {
   $('#sumt').onclick = () => sumSet($('#sumb').hidden);
   { let o = true; try { o = localStorage.getItem('wl-sum-open') !== '0' } catch (x) {} sumSet(o); }
   if (!acct) api('statbox', {kind, id}).then(drawStatBox).catch(() => {});
-  api('calendar', {kind, id}).then(drawCalendar).catch(() => {});
+  api('calendar', {kind, id}).then(r => drawCalendar(r, kind, id)).catch(() => {});
   if (!acct) api('facts', {kind, id}).then(drawFacts).catch(() => {});
   api('summary', {kind, id}).then(s => { if (!$('#sumg')) return; sumRows = s.groups; $('#sumh').textContent = s.src === 'zkb' ? 'Summary · all time · zKillboard' : `Summary · from mails stored on ${SITE}`; drawSum(); }).catch(x => { if ($('#sumg')) $('#sumg').innerHTML = `<p class="empty">${esc(x.message)}</p>`; });
 
@@ -1011,7 +1051,10 @@ async function viewEntity(kind, id, tab) {
     const host = $('#tabc');
     if (['recent', 'kills', 'losses'].includes(t)) {
       const side = t === 'recent' ? 'all' : t;
-      killList(host, (before, f) => api('entity_kills', {kind, id, side, before, f}).then(r => r.kills), {title: t === 'recent' ? 'Kills and losses' : t === 'kills' ? 'Kills' : 'Losses', empty: b ? 'Nothing here yet. If the board is new, history is still loading.' : 'No kills stored for them yet.'});
+      const gf = f => [f, sumG ? 'sc:' + sumG.id : ''].filter(Boolean).join(',');
+      killList(host, (before, f) => api('entity_kills', {kind, id, side, before, f: gf(f)}).then(r => r.kills), {title: (t === 'recent' ? 'Kills and losses' : t === 'kills' ? 'Kills' : 'Losses') + (sumG ? ` · ${esc(sumG.name)}` : ''),
+        extra: sumG ? `<button class="btn" type="button" data-sgclr style="min-height:28px">Show every ship class</button>` : '', empty: sumG ? `None of their ${esc(sumG.name)} kills or losses are stored on ${esc(SITE)} yet. The Summary counts are zKillboard's, for all time.` : b ? 'Nothing here yet. If the board is new, history is still loading.' : 'No kills stored for them yet.'});
+      const clr = $('[data-sgclr]', host); if (clr) clr.onclick = () => { sumG = null; drawSum(); showTab(t); };
     } else if (t === 'top') entityTops(host, kind, id);
     else if (t === 'intel') intelTab(host, kind, id, e);
     else if (t === 'battles') battleList(host, {kind, id}, `${kind}:${id}`);
