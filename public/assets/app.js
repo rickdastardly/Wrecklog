@@ -870,8 +870,8 @@ async function viewFront() {
    ${!ME && !HOSTED ? `<div class="pn cta"><p><b style="color:var(--hi)">Your own killboard, and your corp's.</b> Log in with EVE Online, start a board, and ${esc(SITE)} pulls your history from zKillboard and keeps it current. Boards can be public or members-only, with private notes on every kill.</p>${ssoBtn()}</div>` : ''}
    ${(d.big.length || d.bigStruct.length) && secOn('biggest') ? `<section class="pn mv" aria-label="Most valuable kills"><div class="ph">${HOSTED ? 'Biggest kills' : 'Most valuable'}<span class="sub mvp">${d.days ? 'last ' + per : 'all stored'}</span><span class="sp"></span>
      <span class="seg" role="group" aria-label="Ships or structures">${d.big.length ? '<button class="btn" data-bk="big" aria-pressed="true">Ships</button>' : ''}${d.bigStruct.length ? `<button class="btn" data-bk="bigStruct" aria-pressed="${!d.big.length}">Structures</button>` : ''}</span>
-     <button class="btn mvb" type="button" data-mv="-1" aria-label="Scroll left">‹</button><button class="btn mvb" type="button" data-mv="1" aria-label="Scroll right">›</button></div>
-    <div class="mvs" id="bigk" tabindex="0" aria-label="Most valuable kills, scroll sideways"></div></section>` : ''}
+</div>
+    <div class="mvwrap"><button class="mvarr l" type="button" data-mv="-1" aria-label="Scroll left" aria-controls="bigk"><span aria-hidden="true">‹</span></button><div class="mvs" id="bigk" tabindex="0" aria-label="Most valuable kills, scroll sideways"></div><button class="mvarr r" type="button" data-mv="1" aria-label="Scroll right" aria-controls="bigk"><span aria-hidden="true">›</span></button></div></section>` : ''}
    ${d.now && secOn('now') ? nowHTML(d.now) : ''}
    ${HOSTED && secOn('record') ? '<div class="pn hrec"><div class="ph">Record</div><div id="statbox"></div></div>' : ''}
    <div class="fgrid"><div id="feed"></div>
@@ -880,6 +880,7 @@ async function viewFront() {
      ${d.drops.length ? `<div class="pn"><div class="ph">Biggest drops<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div>${d.drops.map((k, i) => `<a class="trow" href="#/kill/${k.id}"><span class="r">${i + 1}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || k.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--killt)">${isk(k.dropped)}</span></a>`).join('')}</div>` : ''}
      ${d.boards.length ? `<div class="pn"><div class="ph">Boards on ${esc(SITE)}</div>${d.boards.map(b => `<a class="trow" href="#/${b.kind}/${b.id}"><span></span>${im(pic[b.kind](b.id, 64), 32)}<span class="nm">${esc(b.name)}</span><span class="r">${b.kind === 'character' ? 'Pilot' : 'Corp'}</span></a>`).join('')}</div>` : ''}`}
     </div></div></div>`;
+  let mvEnds = () => {};
   const bigk = which => {
     const h = $('#bigk'); if (!h) return;
     h.innerHTML = d[which].map((k, i) => `<a class="mvc t${tierOf(k.value)}" href="#/kill/${k.id}"><span class="mvi">${im(pic.render(k.ship.id, 256), 256, k.ship.name)}</span><span class="mvr num">${i + 1}</span>
@@ -887,8 +888,13 @@ async function viewFront() {
       <span class="mvx"><span class="sec" style="color:${k.sys ? secC(k.sys.sec) : ''}">${k.sys ? secT(k.sys.sec) : ''}</span> ${esc(k.sys?.name || '')} · ${ago(k.t)}</span></a>`).join('');
     h.scrollLeft = 0;
     $$('[data-bk]').forEach(b => b.setAttribute('aria-pressed', b.dataset.bk === which));
+    requestAnimationFrame(() => mvEnds());
   };
   $$('[data-mv]').forEach(b => b.onclick = () => { const h = $('#bigk'); h.scrollBy({left: +b.dataset.mv * h.clientWidth * 0.8, behavior: RM ? 'auto' : 'smooth'}); });
+  // the arrows sit at either end of the row; each one hides once there's nothing further that way
+  mvEnds = () => { const h = $('#bigk'); if (!h) return; const max = h.scrollWidth - h.clientWidth - 2;
+    $$('.mvarr').forEach(b => { const off = b.dataset.mv === '-1' ? h.scrollLeft <= 2 : h.scrollLeft >= max; b.disabled = off; }); };
+  if ($('#bigk')) { $('#bigk').addEventListener('scroll', () => requestAnimationFrame(mvEnds), {passive: true}); addEventListener('resize', mvEnds, {passive: true}); }
   if ($('#bigk')) $('#bigk').addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); $('#bigk').scrollBy({left: (e.key === 'ArrowRight' ? 1 : -1) * 220, behavior: RM ? 'auto' : 'smooth'}); } });
   $$('[data-bk]').forEach(b => b.onclick = () => bigk(b.dataset.bk));
   bigk(d.big.length ? 'big' : 'bigStruct');
@@ -1842,7 +1848,7 @@ function drawAcct() {
     ub.hidden = !(u && u.available);
     if (u && u.available) ub.innerHTML = `<div class="wrap"><span><b>Wrecklog update available</b>${u.ahead ? ` · ${u.ahead} change${u.ahead > 1 ? 's' : ''} since your last update` : ''}${u.requested ? ' · installing' : ''}</span><a class="btn" href="#/admin">Review</a></div>`;
   }
-  const fv = $('#ver'); if (fv) fv.textContent = `Wrecklog ${VERSION}${COMMIT ? ' · ' + COMMIT : ''}`;
+  const fv = $('#ver'); if (fv) fv.textContent = VERSION ? `Wrecklog ${VERSION}${COMMIT ? ' · ' + COMMIT : ''}` : '';
   $('#nav-me').hidden = !ME; $('#nav-watch').hidden = !ME; $('#nav-corp').hidden = true;
   const gk = $('#nav-getkb'); if (gk) gk.hidden = !HOSTED_ON || !!HOSTED || !!ME;
   if (HOSTED) { drawBoardAcct(a); return; }
