@@ -398,6 +398,8 @@ ok(empty(kv_get('update')['requested']) && upd_installed($target)['from'] === $s
 $pg = kv_get('update_prog');
 ok(($pg['step'] ?? '') === 'finish' && ($pg['pct'] ?? 0) == 100 && str_starts_with($pg['detail'] ?? '', 'Installed:'), 'the progress bar ends at 100%, saying what changed');
 $ujs = file_get_contents("$root/public/assets/app.js");
+ok(str_contains($ujs, 'async function updWatch()') && str_contains($ujs, '<b>Installing Wrecklog${u.to ?') && str_contains($ujs, 'is installed.</b>') && str_contains($ujs, 'Updates <span class="chip">${pct}%'), 'an install shows on every page (bar along the top), in the Updates menu entry, and ends with Reload now');
+ok(str_contains(file_get_contents("$root/src/jobs/update.php"), "\$GLOBALS['WL_UPD_ECHO'] = true;") && str_contains(file_get_contents("$root/src/update.php"), "fwrite(STDOUT, sprintf(\"\\r[%s%s] %3d%%"), 'run by hand, the installer draws the same progress bar in the console');
 ok(str_contains($ujs, "api('admin_update_status')") && str_contains($ujs, "const UPD_STEP_L = [['queued', 'Waiting for the background job']") && str_contains(file_get_contents("$root/src/http.php"), 'CURLOPT_XFERINFOFUNCTION'), 'while it installs the panel asks every second and shows each step with its own percentage; the download reports as it goes');
 // Update now pressed on an old check (it still says sha1 is newest): the jobs runner asks GitHub again and installs sha2
 $s = kv_get('update'); $s['head']['sha'] = $sha1; $s['requested'] = time(); kv_set('update', $s);
