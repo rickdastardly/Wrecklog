@@ -855,3 +855,11 @@ a.fcr{color:var(--ink);padding:6px 14px}a.fcr:hover{background:var(--hv);text-de
 /* the language menu in Display settings */
 .dspd select{min-height:40px;width:100%;max-width:320px;background:var(--in);border:1px solid var(--ln2);color:var(--hi);padding:0 10px;font:1rem Barlow,sans-serif;color-scheme:dark}
 .dspd select:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+/* the icon next to the site's name */
+.brand .bico{flex:none;display:block}
+img.bico{object-fit:contain}
+.icof{margin-bottom:14px}.icorow{display:flex;gap:16px;align-items:center}
+.icoprev{flex:none;display:grid;place-items:center;width:84px;height:84px;border:1px solid var(--ln2);background:var(--in);color:var(--hi)}
+.icoprev img{width:64px;height:64px;object-fit:contain}
+.icorow .hint{margin:0 0 8px}
+@media (max-width:560px){.icorow{flex-direction:column;align-items:flex-start}}

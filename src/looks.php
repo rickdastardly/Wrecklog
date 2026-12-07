@@ -166,6 +166,34 @@ function main_bg_upload(string $data): array {
     kv_set('main_look', $cur);
     return $cur;
 }
+/* ---------- the main site's icon: next to its name, in browser tabs and on phones' home screens ---------- */
+/** The uploaded icon, or null for Wrecklog's own. */
+function main_icon(): ?array {
+    $i = kv_get('main_icon');
+    return is_array($i) && !empty($i['file']) && is_file(WL_ROOT . '/data/logos/' . basename($i['file'])) ? $i : null;
+}
+function main_icon_url(): ?string {
+    $i = main_icon();
+    return $i ? rtrim((string)cfg('site_url', ''), '/') . '/logo.php?main=1&v=' . substr(md5($i['file']), 0, 8) : null;
+}
+/** Upload a new icon (a data: URL), or null to go back to Wrecklog's own. */
+function main_icon_set(?string $data): ?string {
+    $dir = WL_ROOT . '/data/logos';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $old = kv_get('main_icon');
+    $new = null;
+    if ($data !== null) {
+        $img = logo_check($data, 'icon');
+        $file = 'main-' . bin2hex(random_bytes(6)) . '.' . $img['ext'];
+        file_put_contents("$dir/$file.tmp", $img['bin']);
+        rename("$dir/$file.tmp", "$dir/$file");
+        $new = ['file' => $file, 'w' => $img['w'], 'h' => $img['h'], 'mime' => $img['mime']];
+    }
+    kv_set('main_icon', $new);
+    if (is_array($old) && !empty($old['file'])) @unlink("$dir/" . basename($old['file']));
+    return main_icon_url();
+}
+
 /** The choices an editor offers. */
 function look_options(): array {
     return ['themes' => THEMES, 'scenes' => BG_SCENES, 'ships' => array_map(fn($id, $n) => ['id' => $id, 'name' => $n], array_keys(BG_SHIPS), BG_SHIPS)];

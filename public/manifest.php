@@ -16,11 +16,13 @@ echo json_encode([
     'display' => 'standalone',
     'background_color' => '#05070a',
     'theme_color' => '#05070a',
-    'icons' => [
-        ['src' => 'assets/icons/icon-192.png', 'sizes' => '192x192', 'type' => 'image/png'],
-        ['src' => 'assets/icons/icon-512.png', 'sizes' => '512x512', 'type' => 'image/png'],
-        ['src' => 'assets/icons/maskable-512.png', 'sizes' => '512x512', 'type' => 'image/png', 'purpose' => 'maskable'],
-    ],
+    'icons' => ($mi = (!$hs || isset($hs['missing'])) ? main_icon() : null)
+        ? [['src' => main_icon_url(), 'sizes' => "{$mi['w']}x{$mi['h']}", 'type' => $mi['mime'] ?? 'image/png']]   // the icon uploaded in Site admin
+        : [
+            ['src' => 'assets/icons/icon-192.png', 'sizes' => '192x192', 'type' => 'image/png'],
+            ['src' => 'assets/icons/icon-512.png', 'sizes' => '512x512', 'type' => 'image/png'],
+            ['src' => 'assets/icons/maskable-512.png', 'sizes' => '512x512', 'type' => 'image/png', 'purpose' => 'maskable'],
+        ],
     'shortcuts' => [
         ['name' => 'Latest kills', 'url' => './#/'],
         ['name' => 'Watchlist', 'url' => './#/watch'],

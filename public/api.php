@@ -429,9 +429,10 @@ try {
             need_admin($u);
             if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($body['upload'])) out(['look' => main_bg_upload((string)$body['upload'])]);
+                if (array_key_exists('icon', $body)) out(['icon' => main_icon_set($body['icon'] === null ? null : (string)$body['icon'])]);
                 out(main_look_save($body));
             }
-            out(['look' => main_look()] + look_options());
+            out(['look' => main_look(), 'icon' => main_icon_url()] + look_options());
 
         case 'admin_user':
             need_admin($u);
