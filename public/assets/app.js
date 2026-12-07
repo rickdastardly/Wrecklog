@@ -579,7 +579,7 @@ async function viewBoardAdmin(tab = '') {
        <label>Banner text<span class="hint">One line under the name: a motto, or a recruitment note.</span><input type="text" name="banner" value="${esc(S.banner)}" maxlength="240"></label>
        <div class="row"><button class="btn pri" type="submit">Save</button><span class="msg" role="status"></span></div></div></form>
       <div class="pn"><div class="ph">Logo</div><div class="bpad blogo"><img src="${esc(S.logo || logoOf(S, 128))}" width="96" height="96" alt="Current logo" id="lgimg">
-       <div><p>${S.logo ? 'Your own logo.' : 'The in-game logo. Upload your own to replace it.'}</p><p class="hint">PNG, JPEG or WebP, square, 32 to 1024 pixels, up to 1 MB.</p>
+       <div><p>${S.logo ? 'Your own logo.' : 'The in-game logo. Upload your own to replace it.'}</p><p class="hint">PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB. A transparent background looks best; small icons are kept sharp.</p>
        <div class="row"><label class="btn pri up">Upload a logo<input type="file" id="lgf" accept="image/png,image/jpeg,image/webp" hidden></label>${S.logo ? '<button class="btn" type="button" id="lgr">Use the in-game logo</button>' : ''}<span class="msg" id="lgm" role="status"></span></div></div></div></div>
       <div id="lookx"></div>`,
     front: () => `<form class="form pn" id="ff"><div class="ph">Sections</div><div class="bpad"><div class="checks">${Object.entries(d.sections).map(([k, l]) => `<label class="ck"><input type="checkbox" name="s_${k}" ${st.sections[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
@@ -1725,30 +1725,30 @@ async function viewAdmin() {
   $$('[data-ua]').forEach(b => b.onclick = async () => { try { await post('admin_user', {user: +b.dataset.ua, do: b.dataset.do}); viewAdmin(); } catch (x) { alert(x.message); } });
   drawAdminSites().catch(() => {});
   api('admin_look').then(ld => { const h = $('#admlook'); if (!h) return; h.innerHTML = '<div class="khead2"><h2>Look of the main site</h2><span class="sub">Hosted boards choose their own in their admin panels.</span></div><div id="admicon"></div><div id="admlookx"></div>';
-    iconEditor($('#admicon'), ld.icon);
+    iconEditor($('#admicon'), ld.icon, ld.iconSmall);
     lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look); }).catch(() => {});
 }
 
 /* The main site's icon (Site admin): an uploaded picture, or Wrecklog's own wreck-with-loot. Shows at once in the header and the tab. */
 const BICO_SVG = '<svg class="bico" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg>';
 const BICO_FAV = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z' fill='none' stroke='%23c8d0d7' stroke-width='2.4' stroke-linejoin='round'/%3E%3Crect x='11' y='14' width='10' height='9' fill='%235fb4d6'/%3E%3C/svg%3E";
-function iconShow(url) {
+function iconShow(url, small) {
   const b = $('.top .brand:not(.hb)'), old = b && $('.bico', b);
-  if (old) old.outerHTML = url ? `<img class="bico" src="${esc(url)}" width="26" height="26" alt="">` : BICO_SVG;
+  if (old) old.outerHTML = url ? `<img class="bico${small ? ' px' : ''}" src="${esc(url)}" width="26" height="26" alt="">` : BICO_SVG;
   const f = document.querySelector('link[rel=icon]'); if (f) f.href = url || BICO_FAV;
   const a = document.querySelector('link[rel=apple-touch-icon]'); if (a) a.href = url || 'assets/icons/apple-180.png';
 }
-function iconEditor(host, url) {
+function iconEditor(host, url, small) {
   if (!host) return;
   host.innerHTML = `<div class="pn icof"><div class="ph">Site icon</div><div class="bpad icorow">
-    <span class="icoprev">${url ? `<img src="${esc(url)}" width="64" height="64" alt="Your icon">` : BICO_SVG.replace('width="26" height="26"', 'width="64" height="64"')}</span>
-    <div><p class="hint">Shown next to the site's name, in browser tabs and on phones' home screens. ${url ? 'Your own icon.' : "Wrecklog's own: a wreck with loot in it."} PNG, JPEG or WebP, square, 32 to 1024 pixels, up to 1 MB.</p>
+    <span class="icoprev">${url ? `<img class="${small ? 'px' : ''}" src="${esc(url)}" width="64" height="64" alt="Your icon">` : BICO_SVG.replace('width="26" height="26"', 'width="64" height="64"')}</span>
+    <div><p class="hint">Shown next to the site's name, in browser tabs and on phones' home screens. ${url ? 'Your own icon.' : "Wrecklog's own: a wreck with loot in it."} PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB. A transparent background looks best; small icons are kept sharp.</p>
     <div class="row"><label class="btn pri up">${url ? 'Upload a different icon' : 'Upload an icon'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${url ? ' <button class="btn" type="button" data-icoreset>Use Wrecklog\'s icon</button>' : ''} <span class="msg" role="status"></span></div></div></div></div>`;
-  const m = $('.msg', host), done = u => { iconShow(u); iconEditor(host, u); $('.msg', host).textContent = 'Saved. Visitors see it now.'; };
+  const m = $('.msg', host), done = r => { iconShow(r.icon, r.iconSmall); iconEditor(host, r.icon, r.iconSmall); $('.msg', host).textContent = 'Saved. Visitors see it now.'; };
   $('input[type=file]', host).onchange = e => { const file = e.target.files[0]; if (!file) return;
     if (file.size > 1048576) { m.textContent = 'That file is over 1 MB.'; return; }
-    const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { done((await post('admin_look', {icon: rd.result})).icon); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
-  const r = $('[data-icoreset]', host); if (r) r.onclick = async () => { m.textContent = 'Saving…'; try { done((await post('admin_look', {icon: null})).icon); } catch (x) { m.textContent = x.message; } };
+    const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { done(await post('admin_look', {icon: rd.result})); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
+  const r = $('[data-icoreset]', host); if (r) r.onclick = async () => { m.textContent = 'Saving…'; try { done(await post('admin_look', {icon: null})); } catch (x) { m.textContent = x.message; } };
 }
 
 /* ---------- watchlist ---------- */

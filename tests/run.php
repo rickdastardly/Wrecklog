@@ -910,6 +910,14 @@ ok(substr($served, 1, 3) === 'PNG', 'logo.php serves it');
 $mf = json_decode((string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' php -r ' . escapeshellarg('include "manifest.php";') . ' 2>/dev/null'), true);
 ok(str_ends_with($mf['icons'][0]['src'] ?? '', strstr($iu, '/logo.php')) && ($mf['icons'][0]['sizes'] ?? '') === '64x64', "phones installing the site get the uploaded icon");
 $oldFile = "$root/data/logos/{$ic['file']}";
+$tiny = function (int $w, int $h) { $im = imagecreatetruecolor($w, $h); ob_start(); imagepng($im); return 'data:image/png;base64,' . base64_encode(ob_get_clean()); };
+ok(!main_icon_small(), 'a 64 px icon is drawn smoothly');
+$t8 = null; try { main_icon_set($tiny(8, 8)); } catch (Throwable $e) { $t8 = $e->getMessage(); }
+ok($t8 !== null && str_contains($t8, 'between 12 and 1024'), 'an icon smaller than 12 px is refused');
+$oldFile = "$root/data/logos/{$ic['file']}";
+main_icon_set($tiny(20, 17));
+ok(main_icon()['w'] === 20 && main_icon_small() && !is_file($oldFile), "a small game-style icon (20 × 17) is accepted, drawn pixel-sharp, and replaces the old file");
+$oldFile = "$root/data/logos/" . main_icon()['file'];
 ok(main_icon_set(null) === null && main_icon() === null && !is_file($oldFile), "going back to Wrecklog's icon deletes the uploaded file");
 ok(str_contains($ix, '<?= $icon ? htmlspecialchars($icon)') && str_contains($ix, 'M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z') && str_contains($js, 'function iconEditor('), "the header, the tab icon and Site admin use it, and Wrecklog's own is a wreck with loot");
 

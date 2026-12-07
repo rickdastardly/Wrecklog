@@ -218,14 +218,14 @@ function site_bg_set(array $s, ?array $v, string $data): void {
 }
 
 /** An uploaded logo or icon (a data: URL): PNG, JPEG or WebP, up to 1 MB and 32–1024 px, checked by reading the image itself. */
-function logo_check(string $data, string $what): array {
+function logo_check(string $data, string $what, int $min = 32): array {
     if (!preg_match('~^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$~', $data, $m)) throw new RuntimeException('Upload a PNG, JPEG or WebP image.');
     $bin = base64_decode($m[2], true);
     if ($bin === false || strlen($bin) < 64) throw new RuntimeException("That image couldn't be read.");
     if (strlen($bin) > LOGO_MAX) throw new RuntimeException("The $what must be 1 MB or smaller.");
     $info = @getimagesizefromstring($bin);
     if (!$info || !isset(LOGO_TYPES[$info['mime']])) throw new RuntimeException("That file isn't a PNG, JPEG or WebP image.");
-    if ($info[0] < 32 || $info[1] < 32 || $info[0] > 1024 || $info[1] > 1024) throw new RuntimeException("The $what must be between 32 and 1024 pixels on each side. Square works best.");
+    if ($info[0] < $min || $info[1] < $min || $info[0] > 1024 || $info[1] > 1024) throw new RuntimeException("The $what must be between $min and 1024 pixels on each side. Square works best.");
     return ['bin' => $bin, 'ext' => LOGO_TYPES[$info['mime']], 'mime' => $info['mime'], 'w' => (int)$info[0], 'h' => (int)$info[1]];
 }
 
