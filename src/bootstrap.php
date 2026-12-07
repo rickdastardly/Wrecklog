@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.29.0';
+const WL_VERSION = '1.29.1';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -47,6 +47,27 @@ function wl_log(string $msg): void {
     $line = gmdate('Y-m-d H:i:s') . ' ' . $msg . "\n";
     @file_put_contents(WL_ROOT . '/data/wrecklog.log', $line, FILE_APPEND);
     if (PHP_SAPI === 'cli') fwrite(STDERR, $line);
+}
+
+/**
+ * What a visitor may be told about an error. Wrecklog's own messages (a plain RuntimeException, written for people)
+ * are shown as they are; anything else (a database error, say) could reveal file paths, SQL or the server's setup,
+ * so it goes to the log and the visitor gets a plain sentence.
+ */
+function user_msg(Throwable $e): string {
+    if (get_class($e) === RuntimeException::class) return $e->getMessage();
+    wl_log('error: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
+    return 'Something went wrong on the server. It has been logged.';
+}
+if (PHP_SAPI !== 'cli') {
+    // never show PHP's own warnings or errors to visitors, whatever php.ini says: they name files and settings
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+    set_exception_handler(function (Throwable $e) {
+        wl_log('uncaught: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
+        if (!headers_sent()) { http_response_code(500); header('Content-Type: text/plain; charset=utf-8'); }
+        echo "Something went wrong on the server. It has been logged.\n";
+    });
 }
 
 /* ---------- sessions (web only) ---------- */

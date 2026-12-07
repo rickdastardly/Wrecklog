@@ -4,7 +4,7 @@ session_boot();
 $site = htmlspecialchars((string)cfg('site_name', 'Wrecklog'));
 // asset version: the release plus the files' own timestamps, so an update from GitHub that changes app.js
 // without a new release number still gets a fresh URL past browsers, the service worker and Cloudflare
-$v = WL_VERSION . '-' . substr(md5(implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
+$v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
 // the page shell is tiny and says whose board this is: never keep a copy anywhere
 header('Cache-Control: no-cache, private');
 header('Vary: Host');

@@ -13,7 +13,7 @@ ENV APACHE_DOCUMENT_ROOT=/var/www/wrecklog/public
 RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf \
  && printf '<Directory /var/www/wrecklog/public>\n  AllowOverride All\n  Require all granted\n</Directory>\nServerTokens Prod\nServerSignature Off\n' > /etc/apache2/conf-available/wrecklog.conf \
  && a2enconf wrecklog \
- && printf 'memory_limit=512M\nmax_execution_time=60\nexpose_php=Off\nopcache.enable=1\nopcache.validate_timestamps=1\nopcache.revalidate_freq=2\n' > /usr/local/etc/php/conf.d/wrecklog.ini
+ && printf 'memory_limit=512M\nmax_execution_time=60\nexpose_php=Off\ndisplay_errors=Off\ndisplay_startup_errors=Off\nlog_errors=On\nopcache.enable=1\nopcache.validate_timestamps=1\nopcache.revalidate_freq=2\n' > /usr/local/etc/php/conf.d/wrecklog.ini
 
 COPY . /var/www/wrecklog
 RUN rm -f /var/www/wrecklog/src/config.php && chmod +x /var/www/wrecklog/docker/*.sh

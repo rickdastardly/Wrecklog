@@ -959,6 +959,27 @@ $bf = types_meta_backfill(microtime(true) + 20);
 ok($bf > 0 && !db_val("SELECT COUNT(*) FROM types WHERE attrs NOT LIKE '%\"mg\"%'"), "the sync job fills in every stored type ($bf)");
 ok(str_contains($js, 'const metaTag = m =>') && str_contains($js, 'iconOf(o.m) + metaTag(o.m)'), 'tags are drawn on the fitting wheel and in the item list');
 
+echo "What visitors are told about errors\n";
+ok(user_msg(new RuntimeException('Pick a name first.')) === 'Pick a name first.', "Wrecklog's own messages are shown as written");
+$um = user_msg(new PDOException('SQLSTATE[HY000]: General error: 8 attempt to write a readonly database'));
+ok(!str_contains($um, 'SQLSTATE') && str_contains($um, 'Something went wrong'), 'database errors are logged, not shown: visitors get a plain sentence');
+ok(!str_contains(file_get_contents("$root/public/api.php"), 'fail($e->getMessage()'), 'every API error goes through that filter');
+$wc = file_get_contents("$root/public/web.config");
+ok(str_contains($wc, '<httpErrors errorMode="Custom" existingResponse="PassThrough">') && is_file("$root/public/404.html") && is_file("$root/public/500.html"), "IIS never shows its detailed error pages (paths, versions), not even to requests from the tunnel on this machine");
+ok(str_contains($wc, 'removeServerHeader="true"') && str_contains($wc, '<add fileExtension=".sqlite" allowed="false" />') && str_contains($wc, '<remove name="X-Powered-By" />'), "IIS doesn't name itself, and never serves .md, .sqlite, .log, .env or .git files");
+$meOut = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ["a" => "me"]; $_SERVER["REQUEST_METHOD"] = "GET"; include "api.php";') . ' 2>/dev/null');
+$meJ = json_decode($meOut, true);
+ok(is_array($meJ) && ($meJ['version'] ?? 'x') === '' && !str_contains($meOut, WL_VERSION), "visitors aren't told the exact version (only the site admin is)");
+ok(!str_contains(file_get_contents("$root/public/index.php"), "\$v = WL_VERSION . '-'"), "asset addresses don't carry the version either");
+ok(!preg_match('~Microsoft|IIS|C:\\\\|wrecklog[/\\\\]public~i', file_get_contents("$root/public/404.html") . file_get_contents("$root/public/500.html")), 'the error pages say nothing about the server');
+$ps = file_get_contents("$root/windows/setup.ps1");
+ok(str_contains($ps, '"display_errors" = "Off"') && str_contains(file_get_contents("$root/docker/Dockerfile"), 'display_errors=Off') && str_contains(file_get_contents("$root/src/bootstrap.php"), "ini_set('display_errors', '0')"), "PHP's own errors are never shown on pages (php.ini on Windows and Docker, and Wrecklog itself)");
+
+echo "Scrolling\n";
+$css = file_get_contents("$root/public/assets/app.css");
+ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
+ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
+
 echo "Setup check\n";
 $chk = (string)shell_exec('WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php ' . escapeshellarg("$root/cron/check.php") . ' --offline 2>/dev/null; echo "exit=$?"');
 ok(str_contains($chk, '[ok]   PHP version') && str_contains($chk, '[ok]   Database'), 'cron/check.php runs from the command line and checks PHP and the database');

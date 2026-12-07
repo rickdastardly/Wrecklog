@@ -62,7 +62,7 @@ try {
                 'scopes' => array_values(array_filter(explode(' ', (string)$u['scopes']))), 'synced' => (int)$u['last_sync'], 'director' => user_is_director($u), 'sync' => !empty($u['refresh']), 'admin' => !empty($u['is_admin']), 'alts' => count(account_ids($u)) - 1, 'waiting' => !empty($u['is_admin']) ? (int)db_val("SELECT COUNT(*) FROM sites WHERE status = 'pending'") : 0,
                 'update' => !empty($u['is_admin']) && ($us = kv_get('update')) ? ['available' => !empty($us['available']), 'ahead' => $us['ahead'] ?? null, 'requested' => !empty($us['requested'])] : null,
                 'corps' => array_map(fn($c) => ent_ref(names_map([$c]), $c), array_values(array_filter(account_corps($u), fn($c) => $c >= 98000000 && board_get('corp', $c))))] : null,
-                'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => WL_VERSION, 'commit' => substr((string)(upd_installed()['sha'] ?? ''), 0, 7), 'csrf' => $_SESSION['csrf'] ?? '', 'site' => cfg('site_name', 'Wrecklog'), 'sso' => (bool)cfg('eve_client_id'),
+                'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => $u && site_admin_ok($u) ? WL_VERSION : '', 'commit' => $u && site_admin_ok($u) ? substr((string)(upd_installed()['sha'] ?? ''), 0, 7) : '',   // the exact version is the site admin's business 'csrf' => $_SESSION['csrf'] ?? '', 'site' => cfg('site_name', 'Wrecklog'), 'sso' => (bool)cfg('eve_client_id'),
                 'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(),
                 'viewer' => $V ? ['id' => (int)$V['character_id'], 'name' => $V['name'], 'admin' => $BADMIN, 'member' => board_member($SITE, $V)] : null]);
 
@@ -131,10 +131,10 @@ try {
             out(stat_box($k, $id));
         case 'comment':
             if (!$u) fail('Log in to comment.', 401);
-            try { out(['comments' => comment_add($u, (int)($body['kill'] ?? 0), (string)($body['body'] ?? ''))]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { out(['comments' => comment_add($u, (int)($body['kill'] ?? 0), (string)($body['body'] ?? ''))]); } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'comment_delete':
             if (!$u) fail('Log in first.', 401);
-            try { $kid = comment_delete($u, (int)($body['id'] ?? 0)); out(['comments' => comments_for($kid)]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { $kid = comment_delete($u, (int)($body['id'] ?? 0)); out(['comments' => comments_for($kid)]); } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'campaigns':
             out(['list' => camp_list($u)]);
         case 'campaign':
@@ -149,7 +149,7 @@ try {
             if (!$u) fail('Log in first.', 401);
             $c = !empty($body['id']) ? camp_get((int)$body['id']) : null;
             if (!empty($body['id']) && (!$c || !camp_can_edit($c, $u))) fail('Only the pilot who made this campaign can change it.', 403);
-            try { out(['id' => camp_save($c, $body, $u)]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { out(['id' => camp_save($c, $body, $u)]); } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'camp_delete':
             $c = camp_get((int)($body['id'] ?? 0));
             if (!$c || !camp_can_edit($c, $u)) fail('Only the pilot who made this campaign can delete it.', 403);
@@ -236,14 +236,14 @@ try {
             out(alerts_get($u));
         case 'alerts_set':
             if (!$u) fail('Log in first.', 401);
-            try { out(alerts_set($u, $body)); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { out(alerts_set($u, $body)); } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'alerts_test':
             if (!$u) fail('Log in first.', 401);
-            try { out(['ok' => alerts_test($u)]); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { out(['ok' => alerts_test($u)]); } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'fit_save':
             if (!$u) fail('Log in first.', 401);
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
-            try { out(fit_save($u, (int)($body['id'] ?? 0))); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { out(fit_save($u, (int)($body['id'] ?? 0))); } catch (RuntimeException $e) { fail(user_msg($e)); }
 
         case 'scan':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
@@ -252,12 +252,12 @@ try {
             $rn = (int)kv_get($rk, 0); if ($rn >= 12) fail('That is a lot of scans. Wait a minute and try again.', 429); kv_set($rk, $rn + 1);
             $txt = (string)($body['text'] ?? '');
             if (strlen($txt) > 120000) fail('That is too much to scan at once.');
-            try { out(scan_save($txt)); } catch (RuntimeException $e) { fail($e->getMessage()); }
+            try { out(scan_save($txt)); } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'scan_get':
-            try { out(scan_get((string)($_GET['id'] ?? ''))); } catch (RuntimeException $e) { fail($e->getMessage(), 404); }
+            try { out(scan_get((string)($_GET['id'] ?? ''))); } catch (RuntimeException $e) { fail(user_msg($e), 404); }
 
         case 'push_key':
-            try { out(['key' => push_keys()['pub']]); } catch (RuntimeException $e) { fail($e->getMessage(), 503); }
+            try { out(['key' => push_keys()['pub']]); } catch (RuntimeException $e) { fail(user_msg($e), 503); }
         case 'push_get':
             if (!$u) fail('Log in first.', 401);
             out(['device' => push_public(push_get($u, (string)($_GET['endpoint'] ?? '')))]);
@@ -270,7 +270,7 @@ try {
                 if ($a === 'push_set') out(['device' => push_subscribe($u, (array)($body['sub'] ?? []), (array)($body['prefs'] ?? []))]);
                 if ($a === 'push_off') { push_unsubscribe($u, (string)($body['endpoint'] ?? '')); out(['ok' => true]); }
                 out(['ok' => push_test($u, (string)($body['endpoint'] ?? ''))]);
-            } catch (RuntimeException $e) { fail($e->getMessage()); }
+            } catch (RuntimeException $e) { fail(user_msg($e)); }
         case 'board_create':
             if (!$u) fail('Sign in first.', 401);
             $b = board_create($u, ($body['kind'] ?? '') === 'corp' ? 'corp' : 'char');
@@ -446,7 +446,7 @@ try {
             fail('Unknown request.', 404);
     }
 } catch (RuntimeException $e) {
-    fail($e->getMessage());
+    fail(user_msg($e));
 } catch (Throwable $e) {
     wl_log('API error: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
     fail('Something went wrong on the server.', 500);
