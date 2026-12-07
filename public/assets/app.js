@@ -38,7 +38,11 @@ const pic = {
   render: (id, s = 128) => `${IMG}/types/${id}/render?size=${s}`,
   icon: (id, s = 64) => `${IMG}/types/${id}/icon?size=${s}`,
 };
-const im = (src, s, alt = '', cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src}" width="${s}" height="${s}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`;
+const im = (src, s, alt = '', cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src}" width="${s}" height="${s}" alt="${esc(alt)}" loading="lazy" decoding="async">`;
+// a picture that fails to load hides quietly (one listener instead of inline onerror, which the page's security policy forbids);
+// the EVE login button falls back to a plain one
+addEventListener('error', e => { const t = e.target; if (!(t instanceof HTMLImageElement)) return;
+  if (t.dataset.fb) t.replaceWith(Object.assign(document.createElement('span'), {className: 'btn pri', textContent: t.dataset.fb})); else t.style.visibility = 'hidden'; }, true);
 // kill lists use CCP's in-game ship icons, as zKillboard does; renders are kept for the big cards and the kill page
 const shipImg = (id, s = 52) => id ? im(pic.icon(id, 64), s, '', 'th') : `<span class="th thg" style="width:${s}px;height:${s}px"></span>`;
 const ent = (r, kind) => r ? `<a href="#/${kind}/${r.id}">${esc(r.name)}</a>` : '';
@@ -67,7 +71,7 @@ const errBox = e => `<div class="wrap"><div class="flash err" style="margin-top:
 // links that unfurl in Discord and Slack: share.php describes the page, then forwards to it
 const shareUrl = (kind, hash = location.hash) => `${location.origin}${location.pathname.replace(/[^/]*$/, '')}share.php?p=${encodeURIComponent(hash.replace(/^#/, ''))}`;
 const loginHref = () => 'login.php?next=' + encodeURIComponent(location.hash || '#/');
-const ssoBtn = (label = 'Log in with EVE Online') => SSO ? `<a class="sso" href="${loginHref()}"><img src="https://web.ccpgamescdn.com/eveonlineassets/developers/eve-sso-login-black-small.png" alt="${esc(label)}" height="30" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'btn pri',textContent:'${esc(label)}'}))"></a>` : '<span class="sub">EVE login is not configured on this server yet.</span>';
+const ssoBtn = (label = 'Log in with EVE Online') => SSO ? `<a class="sso" href="${loginHref()}"><img src="https://web.ccpgamescdn.com/eveonlineassets/developers/eve-sso-login-black-small.png" alt="${esc(label)}" height="30" data-fb="${esc(label)}"></a>` : '<span class="sub">EVE login is not configured on this server yet.</span>';
 
 /* ---------- kill rows ---------- */
 // ISK tiers: colour of the value, and a thin bar under the row on a log scale from 1m to 10t
@@ -190,7 +194,7 @@ async function viewRanks(q) {
     const href = r => `#/${k}/${r.id}`;
     const cols = wk ? [['k', 'Kills', n0], ['ki', 'ISK destroyed', isk]] : [['k', 'Kills', n0], ['ki', 'ISK destroyed', isk], ['kp', 'Points', n0], ['ks', 'Solo', n0], ['kf', 'Final blows', n0], ['l', 'Losses', n0], ['eff', 'Eff.', v => v == null ? '–' : v + '%']];
     d.rows.forEach(r => { r.eff = r.ki + r.li > 0 ? Math.round(r.ki / (r.ki + r.li) * 1000) / 10 : null; });
-    $('#rkt').innerHTML = `<div class="pn"><div class="ph">${esc(RKIND.find(x => x[0] === k)[1])} · ${esc(d.metrics[d.metric])} · ${esc(d.periods[d.per])}</div>${d.rows.length ? `<div class="scroll"><table class="stack rkt"><thead><tr><th>#</th><th>${esc(RKIND.find(x => x[0] === k)[1].replace(/s$/, ''))}</th>${cols.map(([c, l]) => `<th class="num${c === d.metric ? ' on' : ''}">${l}</th>`).join('')}</tr></thead><tbody>
+    $('#rkt').innerHTML = `<div class="pn"><div class="ph">${esc((RKIND.find(x => x[0] === k) || RKIND[0])[1])} · ${esc(d.metrics[d.metric])} · ${esc(d.periods[d.per])}</div>${d.rows.length ? `<div class="scroll"><table class="stack rkt"><thead><tr><th>#</th><th>${esc((RKIND.find(x => x[0] === k) || RKIND[0])[1].replace(/s$/, ''))}</th>${cols.map(([c, l]) => `<th class="num${c === d.metric ? ' on' : ''}">${l}</th>`).join('')}</tr></thead><tbody>
       ${d.rows.map(r => `<tr><td class="num rkn">${r.rank}</td><td><a class="rkw" href="${href(r)}">${icon(r)}<span><span class="n">${esc(r.name)}</span>${r.group || r.region ? `<span class="s">${esc(r.group || r.region)}</span>` : ''}</span></a></td>${cols.map(([c, , f]) => `<td class="num${c === d.metric ? ' on' : ''}">${f(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="empty">Nothing counted for this period yet.</p>'}
       ${d.ready.ready ? '' : `<p class="sub" style="padding:8px 12px;margin:0">Still counting kills stored before this version (${d.ready.pct}% done). Longer periods fill in as it goes.</p>`}</div>`;
   };
@@ -1608,7 +1612,7 @@ async function viewWhere(what, id) {
    <div class="tgrid tg5">${tops('Pilots', h.tops.pilots, 'character')}${tops('Corporations', h.tops.corps, 'corporation')}${tops('Alliances', h.tops.allys, 'alliance')}${tops('Ships they fly', h.tops.ships, 'ship')}${tops('What dies here', h.tops.victims, 'ship')}</div>` : ''}
    <div id="wl" style="margin-top:14px"></div></div>`;
   if (what === 'ship') $('#wl').insertAdjacentHTML('beforebegin', '<div id="fits" style="margin-top:14px"></div>');
-  killList($('#wl'), (before, f) => api('where', {what, id, before, f}).then(r => r.kills), {title: filt, empty: `None stored on ${SITE}.`});
+  killList($('#wl'), (before, f) => api('where', {what, id, before, f}).then(r => r.kills), {title: filt, empty: `None stored on ${esc(SITE)}.`});
   if (what === 'ship') api('fits', {id}).then(f => drawFits(f, id, h.name)).catch(() => {});
 }
 const FSLOT = {hi: 'High slots', mid: 'Mid slots', lo: 'Low slots', rig: 'Rig slots', sub: 'Subsystems'};

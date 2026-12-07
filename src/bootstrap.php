@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.30.0';
+const WL_VERSION = '1.31.0';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -70,6 +70,31 @@ if (PHP_SAPI !== 'cli') {
         if (!headers_sent()) { http_response_code(500); header('Content-Type: text/plain; charset=utf-8'); }
         echo "Something went wrong on the server. It has been logged.\n";
     });
+}
+
+/**
+ * The visitor's address. Behind Cloudflare (the tunnel, or a proxy on this machine or network) that's the
+ * CF-Connecting-IP header; from anywhere else the header could be made up, so the connection's own address counts.
+ */
+function client_ip(): string {
+    $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $cf = (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? '');
+    $near = $ra === '' || filter_var($ra, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+    return $near && filter_var($cf, FILTER_VALIDATE_IP) ? $cf : $ra;
+}
+/** A simple counter per minute (or other window) in kv: true while under $max. Old counters are cleared by the sync job. */
+function rate_ok(string $what, string $who, int $max, int $window = 60): bool {
+    $k = "rl:$what:" . substr(hash('sha256', $who), 0, 24) . ':' . $window . ':' . intdiv(time(), $window);
+    $n = (int)kv_get($k, 0);
+    if ($n >= $max) return false;
+    kv_set($k, $n + 1);
+    return true;
+}
+function rate_prune(): void {
+    foreach (db_all("SELECT k FROM kv WHERE k LIKE 'rl:%'") as $r) {
+        $p = explode(':', $r['k']); $win = (int)($p[count($p) - 2] ?? 60); $slot = (int)end($p);
+        if ($win <= 0 || $slot < intdiv(time(), $win)) db_q('DELETE FROM kv WHERE k = ?', [$r['k']]);
+    }
 }
 
 /* ---------- sessions (web only) ---------- */

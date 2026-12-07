@@ -39,8 +39,20 @@ if ($SITE) {
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && !str_starts_with($a, 'b_') && $a !== 'scan') fail('Log in on the main site to do that.', 403);
     if ($a !== 'me' && site_settings($SITE)['visibility'] === 'members' && !board_member($SITE, $V)) fail('This board is for members only. Log in with a character in it.', 403);
 }
+// Reads may be GET; anything that changes something must be a POST with the page's token, so a link or a picture
+// on another site can never make a logged-in visitor do it.
+const API_READS = ['me', 'front', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
+    'summary', 'facts', 'calendar', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
+    'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
+    'watchlist', 'watch_feed', 'admin', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // a browser always says where a POST came from: refuse ones sent from another site
+    $org = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($org !== '' && strcasecmp((string)parse_url($org, PHP_URL_HOST), preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? ''))) !== 0) fail('That came from another site.', 403);
     if (!hash_equals((string)($_SESSION['csrf'] ?? ''), (string)($_SERVER['HTTP_X_CSRF'] ?? ''))) fail('Your session expired. Reload the page and try again.', 403);
+    // nobody needs more than this many changes a minute; a script hammering the site does
+    if (!rate_ok('post', $u ? 'u' . $u['character_id'] : 'ip' . client_ip(), 40)) fail('Too many changes in a minute. Wait a moment and try again.', 429);
     $body = json_decode(file_get_contents('php://input') ?: '[]', true) ?: [];
     session_write_close();
 } else session_write_close();
@@ -91,7 +103,11 @@ try {
             if ($k === 'account') fail('Not for that view.');
             $tag = "$k:$id";
             $lock = fopen(WL_ROOT . '/data/pull.lock', 'c');
-            if (!db_val('SELECT 1 FROM pulls WHERE tag = ?', [$tag])) pull_request($k, $id);
+            if (!db_val('SELECT 1 FROM pulls WHERE tag = ?', [$tag])) {
+                // starting someone's history asks zKillboard for a lot: plenty for people browsing, not for a script walking ids
+                if (!rate_ok('pull', client_ip(), 30, 3600)) fail('Lots of new histories from here this hour. Try again later.', 429);
+                pull_request($k, $id);
+            }
             out(flock($lock, LOCK_EX | LOCK_NB) ? pull_step($tag, microtime(true) + 6) : pull_state($tag));
 
         case 'entity_kills':
@@ -250,8 +266,7 @@ try {
         case 'scan':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST.', 405);
             // a scan can ask ESI about hundreds of names: a few a minute from one address is plenty
-            $rk = 'scanrl:' . hash('sha256', (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '')) . ':' . intdiv(time(), 60);
-            $rn = (int)kv_get($rk, 0); if ($rn >= 12) fail('That is a lot of scans. Wait a minute and try again.', 429); kv_set($rk, $rn + 1);
+            if (!rate_ok('scan', client_ip(), 12)) fail('That is a lot of scans. Wait a minute and try again.', 429);
             $txt = (string)($body['text'] ?? '');
             if (strlen($txt) > 120000) fail('That is too much to scan at once.');
             try { out(scan_save($txt)); } catch (RuntimeException $e) { fail(user_msg($e)); }

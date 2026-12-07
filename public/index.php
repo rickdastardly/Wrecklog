@@ -8,6 +8,20 @@ $v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime
 // the page shell is tiny and says whose board this is: never keep a copy anywhere
 header('Cache-Control: no-cache, private');
 header('Vary: Host');
+// Content Security Policy: only Wrecklog's own scripts (and three.js from jsDelivr for the 3D viewer) can run, so even
+// if some text slipped past escaping, a script hidden in it would not. Inline scripts carry this page's one-time nonce.
+$nonce = base64_encode(random_bytes(16));
+$mainO = rtrim((string)cfg('site_url', ''), '/');
+$mainO = preg_match('~^https?://[^/\s]+$~', $mainO) ? ' ' . $mainO : '';
+header("Content-Security-Policy: default-src 'self'; script-src 'self'$mainO 'nonce-$nonce' https://cdn.jsdelivr.net https://static.cloudflareinsights.com 'wasm-unsafe-eval'; "
+    . "style-src 'self'$mainO 'unsafe-inline' https://fonts.googleapis.com; font-src 'self'$mainO https://fonts.gstatic.com data:; "
+    . "img-src 'self'$mainO data: blob: https://images.evetech.net https://web.ccpgamescdn.com; "
+    . "connect-src 'self'$mainO blob: data: https://cdn.jsdelivr.net https://cloudflareinsights.com; worker-src 'self' blob:; manifest-src 'self'; "
+    . "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+if (str_starts_with((string)cfg('site_url', ''), 'https://')) header('Strict-Transport-Security: max-age=31536000');
 // hosted boards load Wrecklog's own files from the main site, so every board shares one cached copy
 // in Cloudflare and in browsers; a new subdomain never starts with an empty cache
 $A = '';
@@ -42,12 +56,14 @@ $icon = $hp ? null : main_icon_url();
 <link rel="preconnect" href="https://images.evetech.net">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <!-- fonts load without holding up the first paint; text shows in a system font for a moment if they are slow -->
-<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap"></noscript>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap" id="wlfont"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap"></noscript>
 <link rel="stylesheet" href="<?= $A ?>assets/app.css?v=<?= $v ?>">
-<script>/* the visitor's display settings, applied before the page draws so nothing jumps */try{var d=JSON.parse(localStorage.getItem('wl-display')||'{}')||{},h=document.documentElement;if(d.fz)h.classList.add('fz'+d.fz);['cb','hc','dense','rm'].forEach(function(k){if(d[k])h.classList.add(k)});if(d.tz==='local')h.dataset.tz='local';
+<script nonce="<?= $nonce ?>">/* the visitor's display settings, applied before the page draws so nothing jumps */try{var d=JSON.parse(localStorage.getItem('wl-display')||'{}')||{},h=document.documentElement;if(d.fz)h.classList.add('fz'+d.fz);['cb','hc','dense','rm'].forEach(function(k){if(d[k])h.classList.add(k)});if(d.tz==='local')h.dataset.tz='local';
 /* and their language: the one they picked, else the browser's first one Wrecklog has, else English. The words start loading now */
 var L=d.lang||'',ns=navigator.languages||[navigator.language||''];for(var i=0;i<ns.length&&!L;i++){var c=String(ns[i]).slice(0,2).toLowerCase();if(/^(en|de|fr|ru|es|ja|zh|ko)$/.test(c))L=c}
-if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetch('<?= $A ?>assets/i18n/'+L+'.json?v=<?= $v ?>').then(function(r){return r.ok?r.json():null}).catch(function(){return null})}}catch(e){}</script>
+if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetch('<?= $A ?>assets/i18n/'+L+'.json?v=<?= $v ?>').then(function(r){return r.ok?r.json():null}).catch(function(){return null})}}catch(e){}
+/* fonts: switch the preload to a stylesheet once it's in, without holding up the first paint */
+var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('link');fl.rel='stylesheet';fl.href=wf.href;document.head.appendChild(fl)}</script>
 <meta name="theme-color" content="#05070a">
 <link rel="manifest" href="manifest.php">
 <link rel="alternate" type="application/rss+xml" title="<?= $site ?>: latest kills" href="rss.php">
@@ -55,13 +71,13 @@ if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetc
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="<?= $icon ? htmlspecialchars($icon) : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z' fill='none' stroke='%23c8d0d7' stroke-width='2.4' stroke-linejoin='round'/%3E%3Crect x='11' y='14' width='10' height='9' fill='%235fb4d6'/%3E%3C/svg%3E" ?>">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
+<script type="importmap" nonce="<?= $nonce ?>">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
 <body data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
  <div class="wrap">
-  <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= $logo ?>" width="30" height="30" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><?php if ($icon): ?><img class="bico<?= main_icon_small() ? ' px' : '' ?>" src="<?= htmlspecialchars($icon) ?>" width="26" height="26" alt=""><?php else: ?><svg class="bico" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg><?php endif ?><?= $site ?></a><?php endif ?>
+  <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= htmlspecialchars((string)$logo) ?>" width="30" height="30" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><?php if ($icon): ?><img class="bico<?= main_icon_small() ? ' px' : '' ?>" src="<?= htmlspecialchars($icon) ?>" width="26" height="26" alt=""><?php else: ?><svg class="bico" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg><?php endif ?><?= $site ?></a><?php endif ?>
   <nav class="nav" aria-label="Main">
    <a href="#/" data-v="front">Kills</a>
    <a href="#/kills" data-v="kills">Explore</a>
@@ -95,6 +111,6 @@ if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetc
 </footer>
 <!-- the 3D viewer and three.js load only when a kill page needs them -->
 <script src="<?= $A ?>assets/app.js?v=<?= $v ?>" data-viewer="<?= $A ?>assets/viewer.js?v=<?= $v ?>"></script>
-<script>if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=<?= $v ?><?= $A ? '&shared=1' : '' ?>').catch(() => {}));</script>
+<script nonce="<?= $nonce ?>">if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=<?= $v ?><?= $A ? '&shared=1' : '' ?>').catch(() => {}));</script>
 </body>
 </html>
