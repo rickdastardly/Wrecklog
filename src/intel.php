@@ -239,7 +239,7 @@ function alerts_set(array $u, array $in): array {
 function alerts_test(array $u): bool {
     $a = kv_get('alerts:' . $u['character_id']);
     if (!$a) throw new RuntimeException('Save a webhook first.');
-    $r = http_req('POST', $a['webhook'], ['Content-Type: application/json'], json_encode(['username' => cfg('site_name', 'Wrecklog'),
+    $r = http_req('POST', $a['webhook'], ['Content-Type: application/json'], json_encode(['username' => site_name(),
         'content' => "Watchlist alerts for {$u['name']} are set up. Kills and losses of the pilots, corps and alliances you watch will show up here."]));
     return $r['status'] >= 200 && $r['status'] < 300;
 }

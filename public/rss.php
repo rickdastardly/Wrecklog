@@ -6,7 +6,7 @@ header('Content-Type: application/rss+xml; charset=utf-8');
 header('Cache-Control: public, max-age=120');
 header('Vary: Host');
 $kind = (string)($_GET['kind'] ?? ''); $id = max(0, (int)($_GET['id'] ?? 0)); $side = (string)($_GET['side'] ?? 'all');
-$site = (string)cfg('site_name', 'Wrecklog'); $base = rtrim((string)cfg('site_url', ''), '/');
+$site = site_name(); $base = rtrim((string)cfg('site_url', ''), '/');
 $title = "$site: latest kills"; $page = '/';
 $hs = site_current();
 if ($hs && !isset($hs['missing']) && site_settings($hs)['visibility'] === 'members') { http_response_code(403); exit; }

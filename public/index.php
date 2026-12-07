@@ -1,7 +1,7 @@
 <?php
 require __DIR__ . '/boot.php';
 session_boot();
-$site = htmlspecialchars((string)cfg('site_name', 'Wrecklog'));
+$site = htmlspecialchars(site_name());
 // asset version: the release plus the files' own timestamps, so an update from GitHub that changes app.js
 // without a new release number still gets a fresh URL past browsers, the service worker and Cloudflare
 $v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);

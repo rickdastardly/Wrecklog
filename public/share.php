@@ -6,7 +6,7 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: public, max-age=300');
 header('X-Content-Type-Options: nosniff');
 
-$site = (string)cfg('site_name', 'Wrecklog');
+$site = site_name();
 $path = '/' . ltrim((string)($_GET['p'] ?? '/'), '/#');
 if (!preg_match('~^/[\w\-/?=&,:.%|]*$~', $path) || strlen($path) > 600) $path = '/';
 [$route, $qs] = array_pad(explode('?', $path, 2), 2, '');

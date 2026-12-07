@@ -176,7 +176,7 @@ function discord_embed(array $k, string $prefix, bool $loss, ?string $note = nul
     ];
 }
 function discord_post(string $hook, array $embed, ?string $content = null): array {
-    $body = ['username' => cfg('site_name', 'Wrecklog'), 'embeds' => [$embed]];
+    $body = ['username' => site_name(), 'embeds' => [$embed]];
     if ($content) $body['content'] = $content;
     return http_req('POST', $hook, ['Content-Type: application/json'], json_encode($body));
 }
@@ -219,7 +219,7 @@ function board_digests(bool $force = false): int {
 ", array_map(fn($p, $n) => ($nm[$p] ?? $p) . " · $n", array_keys($pil), $pil)), 'inline' => false];
         $embed = ['title' => ($nm[$id] ?? 'Board') . ': week of ' . gmdate('j M', $start), 'url' => "$url/share.php?p=" . rawurlencode("/$kind/$id"), 'color' => 0x5fb4d6,
             'thumbnail' => ['url' => $kind === 'character' ? "https://images.evetech.net/characters/$id/portrait?size=128" : "https://images.evetech.net/corporations/$id/logo?size=128"],
-            'fields' => $fields, 'footer' => ['text' => cfg('site_name', 'Wrecklog') . ' weekly summary']];
+            'fields' => $fields, 'footer' => ['text' => site_name() . ' weekly summary']];
         $r = discord_post($b['webhook'], $embed);
         if ($r['status'] >= 200 && $r['status'] < 300) { $sent++; $d['week'] = $week; kv_set($row['k'], $d); }
     }

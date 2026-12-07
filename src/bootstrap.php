@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.29.2';
+const WL_VERSION = '1.29.3';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -13,6 +13,8 @@ if (!is_file($cfgFile)) {
 $GLOBALS['WL_CFG'] = require $cfgFile;
 
 function cfg(string $k, $def = null) { return $GLOBALS['WL_CFG'][$k] ?? $def; }
+/** The site's name; a blank setting means the default. */
+function site_name(): string { return trim((string)cfg('site_name', '')) ?: 'Wrecklog'; }
 
 date_default_timezone_set('UTC');
 @mkdir(WL_ROOT . '/data', 0775, true);
