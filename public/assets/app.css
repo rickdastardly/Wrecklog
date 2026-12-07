@@ -863,3 +863,4 @@ img.bico{object-fit:contain}
 .icoprev img{width:64px;height:64px;object-fit:contain}
 .icorow .hint{margin:0 0 8px}
 @media (max-width:560px){.icorow{flex-direction:column;align-items:flex-start}}
+.bico.px,.icoprev img.px{image-rendering:pixelated}

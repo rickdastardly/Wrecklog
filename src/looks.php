@@ -172,6 +172,8 @@ function main_icon(): ?array {
     $i = kv_get('main_icon');
     return is_array($i) && !empty($i['file']) && is_file(WL_ROOT . '/data/logos/' . basename($i['file'])) ? $i : null;
 }
+/** Small icons are scaled up pixel by pixel rather than smoothed, so they stay sharp. */
+function main_icon_small(): bool { $i = main_icon(); return $i && max($i['w'], $i['h']) < 64; }
 function main_icon_url(): ?string {
     $i = main_icon();
     return $i ? rtrim((string)cfg('site_url', ''), '/') . '/logo.php?main=1&v=' . substr(md5($i['file']), 0, 8) : null;
@@ -183,7 +185,7 @@ function main_icon_set(?string $data): ?string {
     $old = kv_get('main_icon');
     $new = null;
     if ($data !== null) {
-        $img = logo_check($data, 'icon');
+        $img = logo_check($data, 'icon', 12);   // small is fine: game-style icons are often under 32 px, and are drawn crisp
         $file = 'main-' . bin2hex(random_bytes(6)) . '.' . $img['ext'];
         file_put_contents("$dir/$file.tmp", $img['bin']);
         rename("$dir/$file.tmp", "$dir/$file");
