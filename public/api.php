@@ -446,6 +446,7 @@ try {
             need_admin($u);
             if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($body['upload'])) out(['look' => main_bg_upload((string)$body['upload'])]);
+                if (!empty($body['cut'])) { ship_cut_save((int)($body['cut']['id'] ?? 0), (string)($body['cut']['data'] ?? '')); out(['ships' => look_options()['ships']]); }
                 if (array_key_exists('icon', $body)) { main_icon_set($body['icon'] === null ? null : (string)$body['icon']); out(['icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null]); }
                 out(main_look_save($body));
             }
