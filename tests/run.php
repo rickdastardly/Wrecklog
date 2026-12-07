@@ -989,6 +989,30 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Backgrounds\n";
+$missingBg = array_filter(array_keys(BG_SCENES), fn($k) => !is_file("$root/public/assets/bg/$k.jpg") || !is_file("$root/public/assets/bg/$k-t.jpg") || !isset(BG_TINT[$k]));
+ok(count(BG_SCENES) >= 8 && !$missingBg, count(BG_SCENES) . ' built-in scenes, each with its picture, thumbnail and light colour' . ($missingBg ? ': missing ' . implode(', ', $missingBg) : ''));
+ok(str_contains(look_bg_urls(['bg' => ['kind' => 'scene', 'id' => 'deep-space']])['scene'], '.jpg?r=' . BG_REV), 'scene addresses carry a revision, so redrawn scenes reach browsers and Cloudflare');
+@unlink(WL_ROOT . '/data/backgrounds/ship-23773.webp');
+$raw = look_bg_urls(['bg' => ['kind' => 'ship', 'id' => '23773', 'scene' => 'crimson-rift']]);
+ok(str_contains($raw['ship'], 'images.evetech.net/types/23773/render') && empty($raw['cut']) && $raw['tint'] === BG_TINT['crimson-rift'] && str_contains($css, 'body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply'), "without a cut-out a backdrop ship is CCP's render, multiplied into the scene");
+$flat = imagecreatetruecolor(600, 600); ob_start(); imagepng($flat); $flatPng = 'data:image/png;base64,' . base64_encode(ob_get_clean());
+$e1 = ''; try { ship_cut_save(23773, $flatPng); } catch (RuntimeException $e) { $e1 = $e->getMessage(); }
+$e2 = ''; try { ship_cut_save(587, $flatPng); } catch (RuntimeException $e) { $e2 = $e->getMessage(); }
+ok($e1 === 'The picture has no transparent background.' && $e2 === 'Not one of the backdrop ships.', 'a cut-out must be a clear-background PNG of one of the listed ships');
+$clearIm = imagecreatetruecolor(600, 600); imagesavealpha($clearIm, true); imagealphablending($clearIm, false); imagefill($clearIm, 0, 0, imagecolorallocatealpha($clearIm, 0, 0, 0, 127));
+imagefilledrectangle($clearIm, 200, 250, 420, 330, imagecolorallocatealpha($clearIm, 160, 170, 180, 0)); ob_start(); imagepng($clearIm); $clearPng = 'data:image/png;base64,' . base64_encode(ob_get_clean());
+ship_cut_save(23773, $clearPng);
+$cutU = look_bg_urls(['bg' => ['kind' => 'ship', 'id' => '23773', 'scene' => 'crimson-rift']]);
+$lb = look_body(['theme' => 'wrecklog', 'accent' => '', 'custom' => [], 'bg' => ['kind' => 'ship', 'id' => '23773', 'scene' => 'crimson-rift', 'dim' => 60, 'file' => '']]);
+ok(is_file(WL_ROOT . '/data/backgrounds/ship-23773.webp') && !empty($cutU['cut']) && str_contains($cutU['ship'], 'bg.php?f=ship-23773.webp&v=') && str_contains($lb['class'], 'bg-cut') && str_contains($lb['style'], '--bgtint:' . BG_TINT['crimson-rift']), 'a cut-out is kept as WebP and used instead, lit in the scene\'s colour');
+@unlink(WL_ROOT . '/data/backgrounds/ship-23773.webp');
+ok(str_contains(file_get_contents("$root/public/assets/viewer.js"), 'async function bake(id,px=1400)') && str_contains($js, "(id, png) => post('admin_look', {cut: {id, data: png}})"), "Site admin's browser draws missing cut-outs from the 3D models and stores them");
+
+echo "Pilots on a kill\n";
+ok(str_contains($js, '<div class="atk${a.fb') && str_contains($js, 'class="atk-t" href="#/ship/${a.ship.id}"') && str_contains($js, 'class="atk-t atk-g" href="#/item/${a.weapon.id}"'), 'each pilot is one row: portrait, name, corp, ship with its icon, weapon with its icon');
+ok(str_contains($js, '<div class="atk-d"><b class="num">${n0(a.dmg)}</b>') && str_contains($js, "pill('Final blow', ' l')") && str_contains($css, '.atk.top .atk-bar i{background:var(--gold)}'), 'with their damage, share and a bar, and final blow and top damage marked');
+
 echo "Header and readability\n";
 ok(str_contains($css, '@media(min-width:601px){') && str_contains($css, ' .top .wrap{flex-wrap:nowrap}') && str_contains($css, ' .who .m{display:none}'), "the header stays one row on computers: the character chip no longer drops to a second line");
 ok(str_contains($js, '<div class="mhead"><b>${esc(ME.name)}</b>'), "the corporation moved from the header into the account menu");
@@ -1023,7 +1047,7 @@ echo "Odd addresses\n";
 ok(str_contains($ix, '<a class="skip" href="#main">Skip to content</a>') && str_contains($js, "if (sk) sk.onclick") && str_contains($css, '.skip:focus{top:8px}'), 'WCAG 2.4.1: a "Skip to content" link comes first for keyboard users');
 ok(str_contains($js, 'path !== lastPath') && str_contains($js, 'h1.focus({preventScroll: true})'), 'a new page moves focus to its heading (screen readers announce it); filters and typing in a field leave focus alone');
 ok(str_contains($css, 'body{--fld:color-mix(in srgb,var(--dim) 72%,var(--ln2))}') && str_contains($css, 'input,select,textarea{--ln2:var(--fld)}'), 'WCAG 1.4.11: field edges have 3:1 contrast in every theme');
-ok(str_contains($css, 'minmax(min(320px,100%),1fr)') && str_contains($css, '.att .n a{display:inline-block;padding:4px 0;margin:-4px 0}'), 'WCAG 1.4.10 and 2.5.8: nothing scrolls sideways at 320px, and stacked name links have 24px targets');
+ok(str_contains($css, 'minmax(min(320px,100%),1fr)') && str_contains($css, '.atk-nm a{color:inherit;display:inline-block;padding:4px 0;margin:-4px 0}'), 'WCAG 1.4.10 and 2.5.8: nothing scrolls sideways at 320px, and stacked name links have 24px targets');
 ok(str_contains($js, "if (numId && !(v === 'campaign' && p[1] === 'new') && !/^\\d{1,12}$/.test(p[1] || ''))") && str_contains($js, 'const badAddr = ()'), "#/kill/';drop table users; and other non-numbers get a plain not-found page, never echoed back");
 $_GET = ['id' => "1;DROP TABLE users"]; ok(max(0, (int)$_GET['id']) === 1 && db_val("SELECT COUNT(*) FROM sqlite_master WHERE name = 'users'") == 1, 'the API only ever reads numbers from ids, and every query takes values as parameters');
 $GLOBALS['WL_CFG']['site_name'] = ''; ok(site_name() === 'Wrecklog', 'a blank site name falls back to Wrecklog (no "a board on  are stored")'); unset($GLOBALS['WL_CFG']['site_name']); $_GET = [];

@@ -78,5 +78,30 @@ function loop(t){requestAnimationFrame(loop);if(!active||!R)return;
  ctl.update();R.render(scene,cam)}
 
 function attach(el){host=el;el.prepend(R.domElement);if(ro){ro.disconnect();ro.observe(el)}size()}
-window.SV={ok:true,init,attach,load,focus,zoom,setActive:b=>{active=b},getAuto:()=>auto,setAuto:b=>{auto=b;if(ctl)ctl.autoRotate=b}};
+/* a still of a hull on a transparent background, for page backdrops: drawn once in the site admin's browser and stored on
+   the server, so ships sit in whatever scene a board picks instead of in a square of CCP's render backdrop. Lit from the
+   upper right, where the built-in scenes are brightest */
+async function bake(id,px=1400){
+ const r=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})
+ r.setPixelRatio(1);r.setSize(px,px,false);r.setClearColor(0x000000,0)
+ r.outputColorSpace=THREE.SRGBColorSpace;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=1.18
+ const sc=new THREE.Scene(),pm=new THREE.PMREMGenerator(r)
+ sc.environment=pm.fromScene(new RoomEnvironment(),.04).texture;sc.environmentIntensity=.5
+ const key=new THREE.DirectionalLight(0xfff2e0,2.6);key.position.set(9,9,5);sc.add(key)
+ const rim=new THREE.DirectionalLight(0x9fd0ff,2.0);rim.position.set(-8,4,-9);sc.add(rim)
+ const fill=new THREE.DirectionalLight(0x8a7a9a,.45);fill.position.set(-4,-6,6);sc.add(fill)
+ sc.add(new THREE.AmbientLight(0x303a46,.5))
+ const gltf=await loader.loadAsync(`${document.body.dataset.assets||''}model.php?id=${id}`)
+ const root=gltf.scene;root.updateMatrixWorld(true)
+ const box=new THREE.Box3().setFromObject(root),sz=box.getSize(V(0,0,0)),c=box.getCenter(V(0,0,0)),k=L/Math.max(sz.x,sz.y,sz.z)
+ root.scale.multiplyScalar(k);root.position.sub(c).multiplyScalar(k);sc.add(root);root.updateMatrixWorld(true)
+ root.traverse(o=>{if(o.isMesh)o.frustumCulled=false})
+ const sph=new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere())
+ const cm=new THREE.PerspectiveCamera(28,1,.02,800),dir=V(1.12,.42,1.24).normalize()
+ cm.position.copy(dir.multiplyScalar(sph.radius/Math.sin(14*Math.PI/180)*1.02));cm.lookAt(0,0,0)
+ r.render(sc,cm)
+ const url=r.domElement.toDataURL('image/png')
+ pm.dispose();r.dispose();r.forceContextLoss?.()
+ return url}
+window.SV={ok:true,init,attach,load,focus,zoom,bake,setActive:b=>{active=b},getAuto:()=>auto,setAuto:b=>{auto=b;if(ctl)ctl.autoRotate=b}};
 window.dispatchEvent(new Event('sv-ready'));

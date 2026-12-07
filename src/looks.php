@@ -5,9 +5,14 @@
    can be backgrounds. */
 
 const BG_SCENES = ['deep-space' => 'Deep space', 'amarr-dawn' => 'Amarr dawn', 'crimson-rift' => 'Crimson rift',
-    'jove-veil' => 'Jove veil', 'emerald-drift' => 'Emerald drift', 'grey-void' => 'Grey void'];
+    'jove-veil' => 'Jove veil', 'emerald-drift' => 'Emerald drift', 'grey-void' => 'Grey void', 'caldari-frost' => 'Caldari frost', 'minmatar-rust' => 'Minmatar rust'];
+/** The colour of each scene's light, used to tint a ship so it looks lit by the nebula behind it. */
+const BG_TINT = ['deep-space' => '#5aa8ff', 'amarr-dawn' => '#ffb85a', 'crimson-rift' => '#ff6a4a', 'jove-veil' => '#a98cff',
+    'emerald-drift' => '#5fe0b0', 'grey-void' => '#b8c4d4', 'caldari-frost' => '#7fdcff', 'minmatar-rust' => '#ff9a5a'];
 /** Ships for backdrops, drawn from CCP's image server over a scene. */
 const BG_SHIPS = [11567 => 'Avatar', 671 => 'Erebus', 3764 => 'Leviathan', 23773 => 'Ragnarok', 17738 => 'Machariel', 17736 => 'Nightmare'];
+/** Bumped when the built-in scenes are redrawn, so browsers and Cloudflare fetch the new pictures. */
+const BG_REV = '3';
 const BG_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 const BG_MAX = 6291456;   // 6 MB
 /** The colours text is drawn in on every theme; a custom theme has to keep these readable. */
@@ -118,8 +123,10 @@ function look_bg_urls(array $look): array {
     $base = rtrim((string)cfg('site_url', ''), '/') . '/';
     $b = $look['bg'];
     return match ($b['kind']) {
-        'scene' => ['scene' => $base . 'assets/bg/' . $b['id'] . '.jpg'],
-        'ship' => ['scene' => $base . 'assets/bg/' . $b['scene'] . '.jpg', 'ship' => 'https://images.evetech.net/types/' . (int)$b['id'] . '/render?size=1024'],
+        'scene' => ['scene' => $base . 'assets/bg/' . $b['id'] . '.jpg?r=' . BG_REV],
+        'ship' => ['scene' => $base . 'assets/bg/' . $b['scene'] . '.jpg?r=' . BG_REV, 'tint' => BG_TINT[$b['scene']] ?? '#8fb8d8']
+            + (($cut = ship_cut((int)$b['id'])) ? ['ship' => $base . 'bg.php?f=' . $cut['file'] . '&v=' . $cut['v'], 'cut' => true]
+                : ['ship' => 'https://images.evetech.net/types/' . (int)$b['id'] . '/render?size=1024']),
         'upload' => ['scene' => $base . 'bg.php?f=' . rawurlencode($b['file'])],
         default => [],
     };
@@ -139,8 +146,8 @@ function look_body(array $look): array {
     $u = look_bg_urls($look);
     $cls = '';
     if ($u) {
-        $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' : '');
-        $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "')" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
+        $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' . (!empty($u['cut']) ? ' bg-cut' : '') : '');
+        $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "');--bgtint:{$u['tint']}" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
     }
     return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls];
 }
@@ -239,5 +246,41 @@ function main_icon_set(?string $data): ?string {
 
 /** The choices an editor offers. */
 function look_options(): array {
-    return ['themes' => THEMES, 'scenes' => BG_SCENES, 'ships' => array_map(fn($id, $n) => ['id' => $id, 'name' => $n], array_keys(BG_SHIPS), BG_SHIPS)];
+    return ['themes' => THEMES, 'scenes' => BG_SCENES, 'tints' => BG_TINT,
+        'ships' => array_map(fn($id, $n) => ['id' => $id, 'name' => $n, 'cut' => ship_cut($id)['v'] ?? null], array_keys(BG_SHIPS), BG_SHIPS)];
+}
+
+/* ---------- ship cut-outs: a backdrop ship without CCP's render background ---------- */
+/** The stored cut-out for one of the backdrop ships, if the site admin's browser has made one. */
+function ship_cut(int $id): ?array {
+    $f = "ship-$id.webp";
+    $p = WL_ROOT . '/data/backgrounds/' . $f;
+    return isset(BG_SHIPS[$id]) && is_file($p) ? ['file' => $f, 'v' => (string)filemtime($p)] : null;
+}
+/**
+ * Store a cut-out drawn in the site admin's browser from the ship's 3D model: a square PNG with a transparent
+ * background, checked here and kept as WebP. Only the listed backdrop ships, only from Site admin.
+ */
+function ship_cut_save(int $id, string $data): void {
+    if (!isset(BG_SHIPS[$id])) throw new RuntimeException('Not one of the backdrop ships.');
+    if (!function_exists('imagecreatefromstring') || !function_exists('imagewebp')) throw new RuntimeException('PHP needs the gd extension (with WebP) to keep ship cut-outs.');
+    if (!preg_match('~^data:image/png;base64,([A-Za-z0-9+/=]+)$~', $data, $m)) throw new RuntimeException('Expected a PNG picture.');
+    $bin = base64_decode($m[1], true);
+    if ($bin === false || strlen($bin) > 12 * 1048576) throw new RuntimeException('That picture is too big.');
+    $info = @getimagesizefromstring($bin);
+    if (!$info || $info['mime'] !== 'image/png' || $info[0] !== $info[1] || $info[0] < 512 || $info[0] > 2048) throw new RuntimeException('Expected a square PNG between 512 and 2048 pixels.');
+    if (ord($bin[25]) !== 6) throw new RuntimeException('The picture has no transparent background.');   // PNG colour type 6: RGBA
+    $im = @imagecreatefromstring($bin);
+    if (!$im) throw new RuntimeException("That picture couldn't be read.");
+    // a cut-out is mostly empty space: the corners must be clear, or this isn't one
+    $n = $info[0] - 1; $clear = 0;
+    foreach ([[0, 0], [$n, 0], [0, $n], [$n, $n], [intdiv($n, 2), 0], [0, intdiv($n, 2)]] as [$x, $y]) if ((imagecolorat($im, $x, $y) >> 24 & 0x7F) >= 120) $clear++;
+    if ($clear < 5) { imagedestroy($im); throw new RuntimeException("That doesn't look like a ship on a clear background."); }
+    imagesavealpha($im, true);
+    $dir = WL_ROOT . '/data/backgrounds';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $f = "$dir/ship-$id.webp";
+    if (!imagewebp($im, "$f.tmp", 86)) { imagedestroy($im); throw new RuntimeException("The cut-out couldn't be saved."); }
+    imagedestroy($im);
+    rename("$f.tmp", $f);
 }

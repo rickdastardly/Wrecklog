@@ -463,6 +463,8 @@ const THEME_SW = {wrecklog: ['#05070a', '#0e1318', '#5fb4d6'], amarr: ['#080604'
   guristas: ['#070707', '#121210', '#ecc71c'], concord: ['#060810', '#0f1320', '#cfd9ea']};
 const BTABS = [['', 'Overview'], ['branding', 'Look'], ['front', 'Front page'], ['links', 'Links'], ['access', 'Access'], ['discord', 'Discord'], ['admins', 'Admins'], ['activity', 'Activity']];
 let boardLook = null, admTab = '';
+// which backdrop ships have a cut-out (id → version) and each scene's light colour, filled in by the look editor
+const SHIP_CUT = {}, BG_TINTS = {};
 /** Show a look on this page right now (same rules as look_body in looks.php). Put back on leaving if it isn't saved. */
 function lookPreview(L) {
   const b = document.body, base = b.dataset.assets || '';
@@ -476,12 +478,15 @@ function lookPreview(L) {
   // full addresses: a relative url() inside a CSS variable is resolved against app.css (…/assets/), not the page,
   // which asked for assets/assets/bg/… and left the background black until a reload
   const abs = p => new URL(base + p, location.href).href;
-  const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg`)}')`;
-  b.classList.remove('has-bg', 'bg-ship');
+  const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg?r=3`)}')`;
+  b.classList.remove('has-bg', 'bg-ship', 'bg-cut');
   if (g.kind !== 'none') {
     b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
     if (g.kind === 'scene') set('--bgimg', scene(g.id));
-    if (g.kind === 'ship') { b.classList.add('bg-ship'); set('--bgimg', scene(g.scene)); set('--bgship', `url('${pic.render(g.id, 1024)}')`); }
+    if (g.kind === 'ship') { b.classList.add('bg-ship'); set('--bgimg', scene(g.scene)); set('--bgtint', BG_TINTS[g.scene] || '#8fb8d8');
+      const cv = SHIP_CUT[g.id];
+      if (cv) { b.classList.add('bg-cut'); set('--bgship', `url('${abs(`bg.php?f=ship-${+g.id}.webp&v=${encodeURIComponent(cv)}`)}')`); }
+      else set('--bgship', `url('${pic.render(g.id, 1024)}')`); }
     if (g.kind === 'upload') set('--bgimg', `url('${abs(`bg.php?f=${encodeURIComponent(g.file)}`)}')`);
   }
 }
@@ -508,8 +513,9 @@ function lookRestore() { if (boardLook) { const b = document.body; b.dataset.the
  * The look editor, used by Site admin (main site) and each board's admin panel.
  * d: {look, themes, scenes, ships}; save(changes) and upload(dataUrl) return promises; upload resolves to the new look.
  */
-function lookEditor(host, d, save, upload) {
+function lookEditor(host, d, save, upload, cutter) {
   let L = JSON.parse(JSON.stringify(d.look));
+  Object.assign(BG_TINTS, d.tints || {}); (d.ships || []).forEach(sh => { if (sh.cut) SHIP_CUT[sh.id] = sh.cut; });
   const base = document.body.dataset.assets || '';
   const sw = k => k === 'custom' ? [L.custom.bg, L.custom.pa, L.custom.ac] : (THEME_SW[k] || THEME_SW.wrecklog);
   const draw = () => {
@@ -521,8 +527,8 @@ function lookEditor(host, d, save, upload) {
       : `<label class="ck"><input type="checkbox" name="own" ${L.accent ? 'checked' : ''}> Use my own accent colour</label>${L.accent ? `<label class="acc">Accent colour<input type="color" name="accent" value="${L.accent}"></label>` : ''}`}</div>
       <div class="ph">Background</div><div class="bpad">
       <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
-      ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
-      ${g.kind === 'ship' ? `<p class="hint">Ship, from CCP's image server</p><div class="bgs ships">${d.ships.map(sh => `<label class="bgt"><input type="radio" name="ship" value="${sh.id}" ${+g.id === sh.id ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt=""><span>${esc(sh.name)}</span></label>`).join('')}</div>` : ''}
+      ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg?r=3" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
+      ${g.kind === 'ship' ? `<p class="hint">Ship${cutter ? '' : ", from CCP's image server"}</p><p class="hint cutm" role="status"></p><div class="bgs ships">${d.ships.map(sh => `<label class="bgt"><input type="radio" name="ship" value="${sh.id}" ${+g.id === sh.id ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt=""><span>${esc(sh.name)}</span></label>`).join('')}</div>` : ''}
       ${g.kind === 'upload' ? `<div class="bgup">${g.file ? `<img src="${base}bg.php?f=${encodeURIComponent(g.file)}" alt="Your background" width="240" height="135">` : ''}<div><p class="hint">An EVE screenshot or wallpaper: JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB.</p>
         <label class="btn pri up">${g.file ? 'Upload a different picture' : 'Upload a picture'}<input type="file" name="bgfile" accept="image/jpeg,image/png,image/webp" hidden></label> <span class="msg upm" role="status"></span></div></div>` : ''}
       ${g.kind !== 'none' ? `<label>How dark behind the panels <span class="hint">${g.dim}%</span><input type="range" name="dim" min="30" max="92" step="2" value="${g.dim}"></label>` : ''}
@@ -552,6 +558,21 @@ function lookEditor(host, d, save, upload) {
       catch (x) { m.textContent = x.message; boardLook = was; } };
   };
   draw();
+  // Site admin only: draw each backdrop ship from its 3D model on a clear background, once, so it sits in the
+  // chosen scene instead of in a square of CCP's render backdrop. Runs in the background while the editor is open.
+  if (cutter && d.ships && d.ships.some(sh => !sh.cut)) (async () => {
+    const note = t => { const m = $('.cutm', host); if (m) m.textContent = t; };
+    try { await loadViewer(); } catch (e) { return; }
+    if (!window.SV || !window.SV.bake) return;
+    const todo = d.ships.filter(sh => !sh.cut);
+    for (const [i, sh] of todo.entries()) {
+      if (!host.isConnected) return;
+      note(`Preparing ship backdrops from their 3D models: ${i + 1} of ${todo.length}…`);
+      try { const png = await window.SV.bake(sh.id, 1400); const r = await cutter(sh.id, png); (r.ships || []).forEach(x => { if (x.cut) { SHIP_CUT[x.id] = x.cut; sh.cut = x.cut; } }); if (L.bg.kind === 'ship' && +L.bg.id === sh.id) lookPreview(L); }
+      catch (e) { /* no 3D model for this hull: it keeps CCP's render */ }
+    }
+    note('');
+  })();
 }
 
 async function viewBoardAdmin(tab = '') {
@@ -1352,13 +1373,22 @@ function itemsHTML(k) {
     `<div class="tot"><div><span class="sub">Destroyed</span><b class="num" style="color:var(--losst)">${isk(k.value.destroyed)}</b></div><div><span class="sub">Dropped</span><b class="num" style="color:var(--killt)">${isk(k.value.dropped)}</b></div><div><span class="sub">Total</span><b class="num" style="color:var(--gold)">${isk(k.value.total)}</b></div></div>`;
 }
 function attHTML(k) {
+  // one row per pilot: who they are, what they flew, what they shot with, and how much of the damage was theirs
   const tot = k.attackers.reduce((a, x) => a + x.dmg, 0) || 1, top = Math.max(1, ...k.attackers.map(x => x.dmg));
+  const pill = (t, cls = '') => `<span class="atk-b${cls}">${t}</span>`;
   return k.attackers.map(a => {
     const nm = a.char ? ent(a.char, 'character') : esc(a.ship?.name || a.faction?.name || 'NPC');
-    return `<div class="att"><div class="av">${a.char ? im(pic.character(a.char.id, 64), 44) : a.ship ? im(pic.icon(a.ship.id, 64), 44) : ''}${a.char && a.ship ? `<img class="sh" src="${pic.icon(a.ship.id, 32)}" alt="" loading="lazy">` : ''}</div>
-    <div><div class="n">${nm}</div><div class="w">${org(a.corp, a.ally) || esc(a.faction?.name || '')}</div><div class="w">${a.ship ? esc(a.ship.name) : ''}${a.weapon && a.weapon.id !== a.ship?.id ? ' · ' + im(pic.icon(a.weapon.id, 32), 18) + esc(a.weapon.name) : ''}</div>
-    <div class="tags" style="margin-top:4px">${a.fb ? '<span class="chip l">Final blow</span>' : ''}${a.dmg === top ? '<span class="chip">Top damage</span>' : ''}</div></div>
-    <div class="d"><span class="num">${n0(a.dmg)}</span><div class="sub num" style="font-size:0.8438rem">${(a.dmg / tot * 100).toFixed(1)}%</div><p><i style="width:${a.dmg / top * 100}%"></i></p></div></div>`;
+    const who = org(a.corp, a.ally) || esc(a.faction?.name || '');
+    const pct = a.dmg / tot * 100;
+    const ship = a.ship ? `<a class="atk-t" href="#/ship/${a.ship.id}" title="${esc(a.ship.name)}">${im(pic.icon(a.ship.id, 32), 22)}<span>${esc(a.ship.name)}</span></a>` : '';
+    const gun = a.weapon && a.weapon.id !== a.ship?.id ? `<a class="atk-t atk-g" href="#/item/${a.weapon.id}" title="${esc(a.weapon.name)}">${im(pic.icon(a.weapon.id, 32), 22)}<span>${esc(a.weapon.name)}</span></a>` : '';
+    return `<div class="atk${a.fb ? ' fb' : ''}${a.dmg === top && a.dmg > 0 ? ' top' : ''}">
+    <div class="atk-av">${a.char ? im(pic.character(a.char.id, 64), 40, a.char.name) : a.ship ? im(pic.icon(a.ship.id, 64), 40, a.ship.name) : ''}</div>
+    <div class="atk-m"><div class="atk-n"><span class="atk-nm">${nm}</span>${a.fb ? pill('Final blow', ' l') : ''}${a.dmg === top && a.dmg > 0 ? pill('Top damage') : ''}</div>
+     ${who ? `<div class="atk-o">${who}</div>` : ''}
+     ${ship || gun ? `<div class="atk-x">${ship}${gun}</div>` : ''}</div>
+    <div class="atk-d"><b class="num">${n0(a.dmg)}</b><span class="num">${pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%</span></div>
+    <div class="atk-bar" aria-hidden="true"><i style="width:${(a.dmg / top * 100).toFixed(1)}%"></i></div></div>`;
   }).join('');
 }
 function eft(k) {
@@ -1736,7 +1766,7 @@ async function viewAdmin() {
   drawAdminSites().catch(() => {});
   api('admin_look').then(ld => { const h = $('#admlook'); if (!h) return; h.innerHTML = '<div class="khead2"><h2>Look of the main site</h2><span class="sub">Hosted boards choose their own in their admin panels.</span></div><div id="admicon"></div><div id="admlookx"></div>';
     iconEditor($('#admicon'), ld.icon, ld.iconSmall, ld.iconFrom);
-    lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look); }).catch(() => {});
+    lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look, (id, png) => post('admin_look', {cut: {id, data: png}})); }).catch(() => {});
 }
 
 /* The main site's icon (Site admin): an uploaded picture, or Wrecklog's own wreck-with-loot. Shows at once in the header and the tab. */

@@ -137,10 +137,7 @@ button.it:hover{background:var(--hv)}
 .it svg{width:22px;height:22px;color:var(--ac2)}.it .iic{width:30px;height:30px;display:block}
 .ig{padding:8px 12px 4px;font:600 0.8438rem "Saira Semi Condensed",sans-serif;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 .tot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--ln);border-top:1px solid var(--ln)}.tot div{background:var(--deep);padding:9px 12px}.tot b{display:block;font:600 1.0625rem "Saira Semi Condensed",sans-serif}
-.att{display:grid;grid-template-columns:44px minmax(0,1fr) 92px;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--row)}
 .av{width:44px;height:44px;border:1px solid var(--ln2);overflow:hidden}
-.att .n{font:600 1rem/1.2 "Saira Semi Condensed",sans-serif;color:var(--hi)}.att .w{font-size:0.875rem;color:var(--dim)}
-.att .d{text-align:right;font-size:0.875rem}.att .d p{margin:4px 0 0;height:4px;background:var(--deep)}.att .d p i{display:block;height:100%;background:var(--th)}
 .note{padding:12px}.note textarea{width:100%;min-height:96px;background:var(--bg);border:1px solid var(--ln2);color:var(--hi);font:1rem/1.45 Barlow,sans-serif;padding:10px;resize:vertical}
 .doc{margin:12px;padding:10px 12px;border:1px solid #6b5128;background:#1f170b;color:#ecd3a4;font-size:0.9062rem}
 .copyfb{margin:0 12px 12px;width:calc(100% - 24px);min-height:120px;background:var(--bg);color:#cfe3ee;border:1px solid var(--ln2);font:0.8438rem ui-monospace,monospace}
@@ -295,8 +292,6 @@ button.it:hover{background:var(--hv)}
 .resg .c i{position:absolute;left:0;top:0;bottom:0;opacity:.6}.resg .c span{position:relative}
 .resg .hd{color:var(--dim);text-align:center;font-size:0.8125rem}
 .ntabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
-.att .av{position:relative}.att .av .sh{position:absolute;right:-1px;bottom:-1px;width:20px;height:20px;border:1px solid var(--ln2);background:var(--bg)}
-.att .w img{width:18px;height:18px;vertical-align:-4px;margin-right:3px}
 .extl{display:flex;gap:6px;flex-wrap:wrap}
 .private{display:inline-flex;gap:6px;align-items:center;color:#ecd3a4;font-size:0.875rem}
 .skel{min-height:60vh;display:grid;place-items:center;color:var(--dim)}
@@ -883,7 +878,6 @@ img.bico{object-fit:contain}
 
 .minfo .ic .mi{width:44px;height:44px}
 /* WCAG 2.2 target size: attacker names are links stacked right above corp links; give each a 24px tall hit area without moving the text */
-.att .n a{display:inline-block;padding:4px 0;margin:-4px 0}
 /* WCAG reflow: nothing scrolls sideways at 320px wide */
 .placeg{grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
 @media(max-width:380px){.sbox{padding:8px 4px 6px;overflow-x:auto}.sbt th,.sbt td{padding:4px 2px}}
@@ -921,3 +915,43 @@ h1[tabindex="-1"]:focus,main[tabindex="-1"]:focus{outline:none}
 .brand{flex:none;margin-right:6px}
 /* phones: two rows, not three. Name, search, display settings and you on top; the menu underneath */
 @media(max-width:600px){.top .clock{display:none}.top .srch{order:1;flex:1 1 120px;max-width:none}.dspbtn{order:2}#acct{order:2}.nav{order:3}}
+/* ---------- the pilots on a kill (1.33) ---------- */
+.atk{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 12px;align-items:start;padding:10px 12px 0;border-bottom:1px solid var(--row);position:relative}
+.atk:hover{background:var(--hv)}
+.atk-av img{display:block;width:40px;height:40px;border:1px solid var(--ln2);background:var(--in)}
+.atk.fb .atk-av img{border-color:var(--lossb)}
+.atk-m{display:grid;gap:3px;min-width:0}
+.atk-n{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.atk-nm{font:600 1rem/1.25 "Saira Semi Condensed",sans-serif;color:var(--hi);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.atk-nm a{color:inherit;display:inline-block;padding:4px 0;margin:-4px 0}.atk-nm a:hover{color:var(--ac2)}
+.atk-b{font:600 0.75rem/1 "Saira Semi Condensed",sans-serif;letter-spacing:.03em;padding:3px 6px;border:1px solid var(--acd);color:var(--ac2);white-space:nowrap}
+.atk-b.l{border-color:var(--lossb);color:var(--losst);background:var(--lossk)}
+.atk-o{font-size:0.875rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atk-o a{color:inherit}.atk-o a:hover{color:var(--ac2)}
+.atk-x{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
+.atk-t{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:100%;color:var(--ink);font-size:0.9062rem;line-height:24px}
+.atk-t img{flex:none;width:22px;height:22px;border:1px solid var(--ln);background:var(--in)}
+.atk-t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atk-t:hover{color:var(--ac2);text-decoration:none}
+.atk-g{color:var(--dim)}
+.atk-d{display:grid;justify-items:end;gap:1px;padding-top:1px}
+.atk-d b{font:600 1.0625rem/1.2 "Saira Semi Condensed",sans-serif;color:var(--hi)}
+.atk-d span{font-size:0.8438rem;color:var(--dim)}
+.atk-bar{grid-column:1/-1;height:3px;margin:8px -12px 0;background:var(--deep)}
+.atk-bar i{display:block;height:100%;background:var(--th)}
+.atk.top .atk-bar i{background:var(--gold)}
+@media(max-width:420px){.atk{grid-template-columns:34px minmax(0,1fr) auto;gap:2px 10px}.atk-av img{width:34px;height:34px}}
+/* a backdrop ship drawn from its 3D model on a clear background: no square of render backdrop, lit by the scene's own
+   colour from the upper right and shaded underneath, its far ends fading into space */
+body.bg-cut::after{background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 13%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 13%,#000)),
+ linear-gradient(215deg,color-mix(in srgb,var(--bgtint,#8fb8d8) 70%,#fff) 0%,transparent 50%),
+ linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 36%,#fff),color-mix(in srgb,var(--bgtint,#8fb8d8) 36%,#fff)),
+ linear-gradient(35deg,rgba(0,0,0,.65) 0%,transparent 60%),var(--bgship) center/contain no-repeat;
+ background-blend-mode:screen,soft-light,multiply,multiply,normal;
+ -webkit-mask:var(--bgship) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);-webkit-mask-composite:source-in;
+ mask:var(--bgship) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);mask-composite:intersect;
+ filter:saturate(.95) brightness(.85) contrast(1.12);opacity:clamp(.5,calc(1.62 - var(--bgd)),1)}
+html.rm body.bg-cut::after{transition:none}
+/* until a cut-out exists, CCP's render is multiplied into the scene: its pale backdrop all but disappears and the hull
+   reads as a dark shape against the nebula, instead of a bright square */
+body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25) contrast(1.1) saturate(.6)}
