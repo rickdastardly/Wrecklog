@@ -217,6 +217,18 @@ function site_bg_set(array $s, ?array $v, string $data): void {
     site_log_add($s, $v, 'Uploaded a background picture.');
 }
 
+/** An uploaded logo or icon (a data: URL): PNG, JPEG or WebP, up to 1 MB and 32–1024 px, checked by reading the image itself. */
+function logo_check(string $data, string $what): array {
+    if (!preg_match('~^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$~', $data, $m)) throw new RuntimeException('Upload a PNG, JPEG or WebP image.');
+    $bin = base64_decode($m[2], true);
+    if ($bin === false || strlen($bin) < 64) throw new RuntimeException("That image couldn't be read.");
+    if (strlen($bin) > LOGO_MAX) throw new RuntimeException("The $what must be 1 MB or smaller.");
+    $info = @getimagesizefromstring($bin);
+    if (!$info || !isset(LOGO_TYPES[$info['mime']])) throw new RuntimeException("That file isn't a PNG, JPEG or WebP image.");
+    if ($info[0] < 32 || $info[1] < 32 || $info[0] > 1024 || $info[1] > 1024) throw new RuntimeException("The $what must be between 32 and 1024 pixels on each side. Square works best.");
+    return ['bin' => $bin, 'ext' => LOGO_TYPES[$info['mime']], 'mime' => $info['mime'], 'w' => (int)$info[0], 'h' => (int)$info[1]];
+}
+
 /** A logo upload: PNG, JPEG or WebP, up to 1 MB and 1024 px, checked by reading the image itself. Null removes it. */
 function site_logo_set(array $s, ?array $v, ?string $data): void {
     $dir = WL_ROOT . '/data/logos';
@@ -228,16 +240,11 @@ function site_logo_set(array $s, ?array $v, ?string $data): void {
         site_log_add($s, $v, 'Went back to the in-game logo.');
         return;
     }
-    if (!preg_match('~^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$~', $data, $m)) throw new RuntimeException('Upload a PNG, JPEG or WebP image.');
-    $bin = base64_decode($m[2], true);
-    if ($bin === false || strlen($bin) < 64) throw new RuntimeException("That image couldn't be read.");
-    if (strlen($bin) > LOGO_MAX) throw new RuntimeException('The logo must be 1 MB or smaller.');
-    $info = @getimagesizefromstring($bin);
-    if (!$info || !isset(LOGO_TYPES[$info['mime']])) throw new RuntimeException("That file isn't a PNG, JPEG or WebP image.");
-    if ($info[0] < 32 || $info[1] < 32 || $info[0] > 1024 || $info[1] > 1024) throw new RuntimeException('The logo must be between 32 and 1024 pixels on each side. Square works best.');
-    $file = $s['id'] . '-' . bin2hex(random_bytes(6)) . '.' . LOGO_TYPES[$info['mime']];
-    file_put_contents("$dir/$file.tmp", $bin);
+    $img = logo_check($data, 'logo');
+    $file = $s['id'] . '-' . bin2hex(random_bytes(6)) . '.' . $img['ext'];
+    file_put_contents("$dir/$file.tmp", $img['bin']);
     rename("$dir/$file.tmp", "$dir/$file");
+    $info = [$img['w'], $img['h']];
     db_q('UPDATE sites SET logo = ? WHERE id = ?', [$file, $s['id']]);
     if ($old !== '') @unlink("$dir/" . basename($old));
     site_log_add($s, $v, "Uploaded a new logo ({$info[0]}×{$info[1]}).");

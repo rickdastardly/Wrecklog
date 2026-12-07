@@ -30,6 +30,8 @@ if ($hp) $site = htmlspecialchars($hp['name']);
 $logo = $hp ? ($hp['logo'] ?: 'https://images.evetech.net/' . ($hp['kind'] === 'alliance' ? 'alliances' : 'corporations') . '/' . $hp['id'] . '/logo?size=64') : null;
 // theme and background: the board's own, or the main site's. Every value in it was checked when it was saved (looks.php)
 $look = $hp ? $hp['look'] : look_body(main_look());
+// the main site's icon: an uploaded one from Site admin, or Wrecklog's own (a wreck with loot in it)
+$icon = $hp ? null : main_icon_url();
 ?><!DOCTYPE html>
 <html lang="en">
 <head>
@@ -49,16 +51,16 @@ if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetc
 <meta name="theme-color" content="#05070a">
 <link rel="manifest" href="manifest.php">
 <link rel="alternate" type="application/rss+xml" title="<?= $site ?>: latest kills" href="rss.php">
-<link rel="apple-touch-icon" href="<?= $A ?>assets/icons/apple-180.png">
+<link rel="apple-touch-icon" href="<?= $icon ? htmlspecialchars($icon) : $A . 'assets/icons/apple-180.png' ?>">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%235fb4d6' stroke-width='2.5'/%3E%3Cpath d='M16 6v20M6 16h20' stroke='%23d0533a' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="icon" href="<?= $icon ? htmlspecialchars($icon) : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z' fill='none' stroke='%23c8d0d7' stroke-width='2.4' stroke-linejoin='round'/%3E%3Crect x='11' y='14' width='10' height='9' fill='%235fb4d6'/%3E%3C/svg%3E" ?>">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
 <body data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
 <header class="top">
  <div class="wrap">
-  <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= $logo ?>" width="30" height="30" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="#5fb4d6" stroke-width="2"/><circle cx="16" cy="16" r="7" fill="none" stroke="#5fb4d6" stroke-opacity=".5" stroke-width="1.5"/><path d="M16 4v8M16 20v8M4 16h8M20 16h8" stroke="#d0533a" stroke-width="2"/></svg><?= $site ?></a><?php endif ?>
+  <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= $logo ?>" width="30" height="30" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><?php if ($icon): ?><img class="bico" src="<?= htmlspecialchars($icon) ?>" width="26" height="26" alt=""><?php else: ?><svg class="bico" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg><?php endif ?><?= $site ?></a><?php endif ?>
   <nav class="nav" aria-label="Main">
    <a href="#/" data-v="front">Kills</a>
    <a href="#/kills" data-v="kills">Explore</a>

@@ -898,6 +898,21 @@ ok(str_contains($js, 'const was = boardLook; boardLook = null;') && str_contains
 ok(str_contains($js, 'const abs = p => new URL(base + p, location.href).href;') && !preg_match("~set\\('--bgimg', `url\\('\\$\\{base\\}~", $js), 'background previews use full addresses (a relative one inside a CSS variable resolves against app.css and shows black)');
 ok(str_contains($js, "new BroadcastChannel('wl-look')") && substr_count($js, 'lookShare(L)') >= 2, "a saved or uploaded look shows at once in the site's other open tabs");
 
+echo "Site icon\n";
+$png = imagecreatetruecolor(64, 64); ob_start(); imagepng($png); $pngData = 'data:image/png;base64,' . base64_encode(ob_get_clean());
+$bad = null; try { main_icon_set('data:image/png;base64,' . base64_encode(str_repeat('x', 100))); } catch (Throwable $e) { $bad = $e->getMessage(); }
+ok($bad !== null && main_icon() === null && main_icon_url() === null, "a file that isn't an image is refused, and the site keeps Wrecklog's own icon");
+$iu = main_icon_set($pngData);
+$ic = main_icon();
+ok($iu && str_contains($iu, '/logo.php?main=1&v=') && $ic && $ic['w'] === 64 && is_file("$root/data/logos/{$ic['file']}"), 'an uploaded icon is stored and gets a versioned address');
+$served = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' php -r ' . escapeshellarg('$_GET = ["main" => "1"]; include "logo.php";') . ' 2>/dev/null');
+ok(substr($served, 1, 3) === 'PNG', 'logo.php serves it');
+$mf = json_decode((string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' php -r ' . escapeshellarg('include "manifest.php";') . ' 2>/dev/null'), true);
+ok(str_ends_with($mf['icons'][0]['src'] ?? '', strstr($iu, '/logo.php')) && ($mf['icons'][0]['sizes'] ?? '') === '64x64', "phones installing the site get the uploaded icon");
+$oldFile = "$root/data/logos/{$ic['file']}";
+ok(main_icon_set(null) === null && main_icon() === null && !is_file($oldFile), "going back to Wrecklog's icon deletes the uploaded file");
+ok(str_contains($ix, '<?= $icon ? htmlspecialchars($icon)') && str_contains($ix, 'M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z') && str_contains($js, 'function iconEditor('), "the header, the tab icon and Site admin use it, and Wrecklog's own is a wreck with loot");
+
 echo "Setup check\n";
 $chk = (string)shell_exec('WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php ' . escapeshellarg("$root/cron/check.php") . ' --offline 2>/dev/null; echo "exit=$?"');
 ok(str_contains($chk, '[ok]   PHP version') && str_contains($chk, '[ok]   Database'), 'cron/check.php runs from the command line and checks PHP and the database');
