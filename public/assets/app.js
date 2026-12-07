@@ -1699,12 +1699,13 @@ function updPanel(u) {
   if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. Press Update now again in a minute, or run <code>php cron/update.php --apply</code> on the server.`);
   return `<div class="ph">Updates<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="st">
     <div class="grid2 g4"><div><b class="num">${inst.sha ? short(inst.sha) : 'zip'}</b><span>Installed${inst.at ? ' · ' + ago(inst.at) : ''}</span></div><div><b class="num">${u.head ? short(u.head.sha) : '—'}</b><span>Newest on GitHub${u.head ? ' · ' + tEVE(u.head.date).slice(0, 10) : ''}</span></div><div><b class="num">${esc(u.branch || '')}</b><span>${esc(u.repo || '')}</span></div><div><b class="num">${u.checked ? ago(u.checked) : 'never'}</b><span>Last checked</span></div></div>
+    ${busy ? `<div id="updprog" class="updprog" role="status" aria-live="polite">${updProgHTML({busy: true, requested: u.requested, running: u.running, prog: null, now: Date.now() / 1000})}</div>` : ''}
     ${u.error ? `<div class="flash err">${esc(u.error)}</div>` : ''}
     ${last && !last.ok ? `<div class="flash err">The last update failed: ${esc(last.error)}</div>` : ''}
     ${last && last.ok && !u.available ? `<p class="sub" style="margin:10px 0 0">Updated ${ago(last.at)}: ${last.changed} file${last.changed === 1 ? '' : 's'} changed${last.removed ? ', ' + last.removed + ' removed' : ''}.</p>` : ''}
     ${notes.map(n => `<div class="flash">${n}</div>`).join('')}
     ${u.available && !inst.sha ? `<p style="margin:10px 0 0">This copy was installed from a zip, so the changes since then can't be listed. Updating installs <b>${esc(u.head.msg || short(u.head.sha))}</b> and from then on every update shows its changes here.</p>` : ''}
-    ${u.commits && u.commits.length ? `<div class="ig" style="padding-left:0">Changes since your last update</div>${u.commits.map(c => `<div class="hrow" style="grid-template-columns:60px minmax(0,1fr) auto;padding-left:0"><code>${esc(c.sha)}</code><span>${esc(c.msg)}${c.by ? ` <span class="sub">· ${esc(c.by)}</span>` : ''}</span><span class="sub">${ago(c.date)}</span></div>`).join('')}${u.rebuild && u.docker ? '<p class="sub">These changes include the Docker setup: after updating, run <code>docker compose up -d --build</code> on the server.</p>' : ''}` : ''}
+    ${u.commits && u.commits.length ? `<div class="ig" style="padding-left:0">Changes since your last update</div>${u.commits.map(c => `<div class="hrow" style="grid-template-columns:76px minmax(0,1fr) auto;gap:10px;padding-left:0"><code>${esc(c.sha)}</code><span>${esc(c.msg)}${c.by ? ` <span class="sub">· ${esc(c.by)}</span>` : ''}</span><span class="sub">${ago(c.date)}</span></div>`).join('')}${u.rebuild && u.docker ? '<p class="sub">These changes include the Docker setup: after updating, run <code>docker compose up -d --build</code> on the server.</p>' : ''}` : ''}
     <div class="extl" style="margin-top:12px"><button class="btn" type="button" data-upd="check"${busy ? ' disabled' : ''}>Check now</button>${u.available ? `<button class="btn pri" type="button" data-upd="apply"${busy ? ' disabled' : ''}>${busy ? 'Installing…' : 'Update now'}</button>` : ''}<span class="sub" id="updm" role="status">${busy ? 'The background jobs pick this up within a minute.' : ''}</span></div>
     <p class="sub" style="margin:10px 0 0">Updates never touch your settings or data: <code>src/config.php</code>, <code>.env</code> and <code>data/</code> are left alone.</p></div>`;
 }
@@ -1716,13 +1717,28 @@ function wireUpd() {
     if (d.update.requested || d.update.running) pollUpd();
   });
 }
+/* the progress of an update being installed: one bar for the whole thing, and each step with its own percentage */
+const UPD_STEP_L = [['queued', 'Waiting for the background job'], ['check', 'Checking GitHub'], ['download', 'Downloading'], ['unpack', 'Unpacking'], ['copy', 'Copying files'], ['install', 'Installing files'], ['finish', 'Finishing']];
+function updProgHTML(st) {
+  const p = st.prog || {step: st.running ? 'check' : 'queued', frac: 0, pct: 0, detail: ''};
+  const cur = UPD_STEP_L.findIndex(([k]) => k === p.step), waited = st.requested ? Math.max(0, Math.round(st.now - st.requested)) : 0;
+  const pct = p.step === 'queued' ? 0 : p.pct, quiet = p.at && st.now - p.at > 60 && p.step !== 'queued';
+  const detail = p.step === 'queued' ? `Waiting for the background job to start it (it runs every minute): ${waited} s so far` : (p.detail || '');
+  return `<div class="updbar-h"><b class="num">${pct.toFixed(0)}%</b><span>${esc(detail)}</span></div>
+   <div class="pbar updpb${p.step === 'queued' ? ' wait' : ''}"><i style="width:${p.step === 'queued' ? Math.min(100, waited / 60 * 100) : pct}%"></i></div>
+   <ol class="updsteps">${UPD_STEP_L.map(([k, l], i) => { const f = i < cur ? 1 : i === cur ? (k === 'queued' ? Math.min(.99, waited / 60) : p.frac || 0) : 0;
+     return `<li class="${i < cur ? 'y' : i === cur ? 'on' : ''}"><span aria-hidden="true">${i < cur ? '✓' : i === cur ? '●' : '○'}</span>${l}<b class="num">${i < cur ? '100%' : i === cur ? Math.round(f * 100) + '%' : ''}</b></li>`; }).join('')}</ol>
+   ${quiet ? `<p class="sub" style="margin:6px 0 0">No progress for ${Math.round(st.now - p.at)} seconds. A slow file can hold it up for a while; if it stays like this for several minutes, check the log.</p>` : ''}`;
+}
 let updTimer = null;
 function pollUpd() {
   clearTimeout(updTimer);
   updTimer = setTimeout(async () => {
     if (!$('#updp')) return;
+    // while it installs: the small status every second; once done, the whole panel again
+    try { const st = await api('admin_update_status'); if (st.busy) { const el = $('#updprog'); if (el) el.innerHTML = updProgHTML(st); pollUpd(); return; } } catch (e) { pollUpd(); return; }
     try { const d = await api('admin'); $('#updp').innerHTML = updPanel(d.update); wireUpd(); if (d.update.requested || d.update.running) pollUpd(); else { await loadMe(); if (d.update.last && d.update.last.ok) $('#updm').textContent = 'Installed. Reload the page to use the new version.'; } } catch (x) { pollUpd(); }
-  }, 5000);
+  }, 1000);
 }
 
 function histPanel(h) {

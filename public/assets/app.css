@@ -986,3 +986,19 @@ body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25)
 .admb{min-width:0}.admt>.pn+.pn,.admt>div+.pn{margin-top:14px}
 .admt .admlook{margin-top:0}
 .bnav .chip{margin-left:6px;padding:0 6px;font-size:0.75rem}
+/* update progress */
+.updprog{margin:14px 0 4px;padding:12px 14px;border:1px solid var(--ln);background:var(--deep)}
+.updbar-h{display:flex;align-items:baseline;gap:12px;margin-bottom:8px}
+.updbar-h b{font:600 1.5rem/1 "Saira Semi Condensed",sans-serif;color:var(--hi);min-width:3.2ch}
+.updbar-h span{color:var(--ink);font-size:0.9375rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.updpb{height:12px}.updpb i{transition:width .4s ease}
+.updpb.wait i{background:repeating-linear-gradient(45deg,var(--acm) 0 10px,var(--ac) 10px 20px);background-size:28px 28px;animation:updw 1s linear infinite}
+@keyframes updw{to{background-position:28px 0}}
+html.rm .updpb i,html.rm .updpb.wait i{transition:none;animation:none}
+@media(prefers-reduced-motion:reduce){.updpb i,.updpb.wait i{transition:none;animation:none}}
+.updsteps{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 18px}
+.updsteps li{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:0.875rem}
+.updsteps li span{width:14px;text-align:center}
+.updsteps li b{margin-left:auto;font-weight:600}
+.updsteps li.y{color:var(--ink)}.updsteps li.y span{color:var(--kill2)}
+.updsteps li.on{color:var(--hi)}.updsteps li.on span{color:var(--ac)}

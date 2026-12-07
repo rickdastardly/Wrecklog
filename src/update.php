@@ -79,9 +79,24 @@ function upd_request(): void {
     if (empty($s['head']['sha'])) throw new RuntimeException('Check for updates first.');
     $s['requested'] = time(); $s['last'] = null;
     kv_set('update', $s);
+    kv_set('update_prog', ['step' => 'queued', 'frac' => 0, 'pct' => 0, 'detail' => 'Waiting for the background job to start it', 'at' => time()]);
 }
 
 /** Download the branch head and copy it over the install. Called from cron/feed.php (or cron/update.php). */
+/*
+ * How far an update has got, for the progress bar in Site admin. Steps and their share of the bar:
+ * check 0-5, download 5-40, unpack 40-50, copy 50-80, install 80-97, finish 97-100. Saved at most four times a second.
+ */
+const UPD_STEPS = ['check' => [0, 5], 'download' => [5, 40], 'unpack' => [40, 50], 'copy' => [50, 80], 'install' => [80, 97], 'finish' => [97, 100]];
+function upd_prog(string $step, float $frac = 0, string $detail = '', bool $force = false): void {
+    static $last = 0.0, $lastStep = '';
+    $now = microtime(true);
+    if (!$force && $step === $lastStep && $now - $last < 0.25 && $frac < 1) return;
+    $last = $now; $lastStep = $step;
+    [$a, $b] = UPD_STEPS[$step] ?? [0, 100];
+    $frac = max(0, min(1, $frac));
+    kv_set('update_prog', ['step' => $step, 'frac' => round($frac, 3), 'pct' => round($a + ($b - $a) * $frac, 1), 'detail' => $detail, 'at' => time()]);
+}
 function upd_apply(?string $root = null, ?string $sha = null): array {
     $root ??= WL_ROOT;
     $repo = upd_repo();
@@ -94,11 +109,17 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
     hist_rmdir($work);
     @mkdir($work, 0775, true);
     try {
-        $tgz = upd_gh("/repos/$repo/tarball/$sha", true);
+        $expect = max(262144, (int)kv_get('update_size', 2500000));   // GitHub doesn't always say how big: use the last download's size
+        upd_prog('download', 0, 'Downloading from GitHub', true);
+        $GLOBALS['WL_HTTP_PROGRESS'] = fn(int $got, int $total) => upd_prog('download', $got / max(1, $total ?: $expect) * ($total ? 1 : 0.97), sprintf('Downloading from GitHub: %.1f MB', $got / 1048576));
+        try { $tgz = upd_gh("/repos/$repo/tarball/$sha", true); } finally { unset($GLOBALS['WL_HTTP_PROGRESS']); }
         if (!$tgz || strlen($tgz) < 100) throw new RuntimeException('Could not download the update from GitHub.');
         // a name per commit: PHP's archive reader remembers archives by path within one run
+        kv_set('update_size', strlen($tgz));
+        upd_prog('unpack', 0, 'Unpacking', true);
         file_put_contents("$work/$sha.tar.gz", $tgz);
         (new PharData("$work/$sha.tar.gz"))->extractTo("$work/x", null, true);
+        upd_prog('unpack', 1, 'Unpacked', true);
         // the repo may hold the site at its top, or inside one folder
         $src = null;
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$work/x", FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $f)
@@ -113,8 +134,9 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         // copy new and changed files: first every one next to its place (name.upd), then swap them in. A file can be
         // busy for a moment on Windows (a page being served, a job starting), so a swap that fails is tried again
         // for a while before giving up; nothing has been swapped yet if a copy fails
-        $todo = [];
-        foreach ($files as $rel) {
+        $todo = []; $nf = count($files);
+        foreach ($files as $fi => $rel) {
+            upd_prog('copy', $fi / max(1, $nf), "Comparing and copying files: $fi of $nf");
             $to = "$root/$rel";
             if (is_file($to) && md5_file($to) === md5_file("$src/$rel")) continue;
             @mkdir(dirname($to), 0775, true);
@@ -123,8 +145,10 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         }
         // the job scripts' own code (src/jobs) first and the small cron/ files last: they rarely change
         usort($todo, fn($a, $b) => (int)str_starts_with($a, 'cron/') <=> (int)str_starts_with($b, 'cron/'));
-        $changed = 0; $stuck = [];
-        foreach ($todo as $rel) {
+        $changed = 0; $stuck = []; $nt = count($todo);
+        upd_prog('install', 0, "Installing $nt changed file" . ($nt === 1 ? '' : 's'), true);
+        foreach ($todo as $ti => $rel) {
+            upd_prog('install', $ti / max(1, $nt), "Installing files: $ti of $nt" . ($nt ? " ($rel)" : ''));
             $to = "$root/$rel"; $until = microtime(true) + (PHP_SAPI === 'cli' ? 45 : 3);
             while (!@rename("$to.upd", $to)) {
                 if (microtime(true) > $until) { $stuck[] = $rel; @unlink("$to.upd"); break; }
@@ -133,6 +157,7 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
             if (!in_array($rel, $stuck, true)) $changed++;
         }
         if ($stuck) wl_log('update: still in use, left as they were: ' . implode(', ', $stuck));
+        upd_prog('finish', 0, 'Finishing', true);
         // delete files the previous update installed that this one no longer has
         $removed = 0;
         $old = is_file("$root/data/manifest.json") ? (json_decode((string)file_get_contents("$root/data/manifest.json"), true) ?: []) : [];
@@ -146,6 +171,7 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
             + ($stuck ? ['stuck' => $stuck] : []);
         $s['available'] = (bool)$stuck; $s['ahead'] = 0; $s['commits'] = [];
         kv_set('update', $s);
+        upd_prog('finish', 1, "Installed: $changed file" . ($changed === 1 ? '' : 's') . ' changed', true);
         wl_log("update: installed " . substr($sha, 0, 7) . " ($changed files changed, $removed removed)");
         return $s['last'];
     } catch (Throwable $e) {
@@ -170,6 +196,8 @@ function upd_run_pending(?string $root = null): void {
     if (empty($s['requested'])) return;
     if (!empty($s['running']) && $s['running'] > time() - 600) return;
     // ask GitHub again first, so a check made a while ago can't install an older commit than the newest
+    upd_prog('check', 0.3, 'Checking GitHub for the newest version', true);
     $c = upd_check(true, $root);
+    upd_prog('check', 1, 'Checked', true);
     upd_apply($root, empty($c['error']) ? ($c['head']['sha'] ?? null) : null);
 }

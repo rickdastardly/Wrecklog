@@ -27,6 +27,11 @@ function http_req(string $method, string $url, array $headers = [], ?string $bod
         },
     ]);
     if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    // a long download (an update from GitHub) can report how far it has got
+    if (!empty($GLOBALS['WL_HTTP_PROGRESS']) && is_callable($GLOBALS['WL_HTTP_PROGRESS'])) {
+        $cb = $GLOBALS['WL_HTTP_PROGRESS'];
+        curl_setopt_array($ch, [CURLOPT_NOPROGRESS => false, CURLOPT_XFERINFOFUNCTION => function ($c, $dlTotal, $dl) use ($cb) { $cb((int)$dl, (int)$dlTotal); return 0; }]);
+    }
     $out = curl_exec($ch);
     $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     $err = curl_error($ch);
