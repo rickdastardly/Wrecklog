@@ -1010,3 +1010,27 @@ html.rm .updpb i,html.rm .updpb.wait i{transition:none;animation:none}
 .updok>div{display:grid;gap:2px;flex:1;min-width:0}
 .updok b{color:var(--hi);font:600 1.0625rem "Saira Semi Condensed",sans-serif}
 @media(max-width:600px){.updbar .wrap{flex-wrap:wrap}.updbar .ubbar{max-width:none;order:3;flex-basis:100%}}
+/* activity calendar: cells grow to fill the space, days can be picked */
+.calw{max-width:none}
+.calm,.calg{grid-template-columns:repeat(53,minmax(8px,1fr));width:100%;min-width:calc(53 * 9px);max-width:720px}
+.calm{height:auto;min-height:16px;line-height:16px}
+.calg i{width:100%;height:auto;aspect-ratio:1;cursor:pointer}
+.calg i:hover{outline:1px solid var(--ac2)}
+.calg i.sel{outline:2px solid var(--hi);outline-offset:0}
+.calg:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+.calhint{margin:4px 0 0;min-height:1.2em}
+.cday{margin-top:12px;padding:12px;border:1px solid var(--ln);background:var(--deep)}
+.cdh{display:flex;align-items:center;gap:10px}.cdh b{font:600 1.0625rem "Saira Semi Condensed",sans-serif;color:var(--hi)}
+.cdst{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px 16px;margin:10px 0}
+.cdst div{display:grid}.cdst b{font:600 1.25rem/1.2 "Saira Semi Condensed",sans-serif}.cdst span{font-size:0.8438rem;color:var(--dim)}
+.cdhr{display:flex;align-items:flex-end;gap:2px;height:44px;border-bottom:1px solid var(--ln)}
+.cdhr i{flex:1;background:var(--acm);min-width:0}
+.cdhx{display:flex;justify-content:space-between;font-size:0.75rem;margin-top:2px}
+.cdk{margin-top:10px;max-height:520px;overflow:auto;border:1px solid var(--ln)}
+/* Summary rows: the class name, the killed and the lost numbers each open the matching kills below */
+.srow button{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;cursor:pointer;min-height:24px;position:relative;z-index:1}
+.srow button.num{text-align:right}
+.srow button:not(:disabled):hover{color:var(--hi);text-decoration:underline;text-underline-offset:3px}
+.srow button:disabled{cursor:default}
+.srow.on{background:var(--hv);box-shadow:inset 2px 0 0 var(--ac)}
+.srow button.nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
