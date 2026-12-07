@@ -63,6 +63,8 @@ $icon = $hp ? null : main_icon_url();
 var L=d.lang||'',ns=navigator.languages||[navigator.language||''];for(var i=0;i<ns.length&&!L;i++){var c=String(ns[i]).slice(0,2).toLowerCase();if(/^(en|de|fr|ru|es|ja|zh|ko)$/.test(c))L=c}
 if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetch('<?= $A ?>assets/i18n/'+L+'.json?v=<?= $v ?>').then(function(r){return r.ok?r.json():null}).catch(function(){return null})}}catch(e){}
 /* fonts: switch the preload to a stylesheet once it's in, without holding up the first paint */
+/* a picture that fails to load hides quietly (one listener instead of inline onerror, which the security policy forbids); the EVE login button falls back to a plain one */
+addEventListener('error',function(e){var t=e.target;if(!(t instanceof HTMLImageElement))return;if(t.dataset.fb){var b=document.createElement('span');b.className='btn pri';b.textContent=t.dataset.fb;t.replaceWith(b)}else t.style.visibility='hidden'},true);
 var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('link');fl.rel='stylesheet';fl.href=wf.href;document.head.appendChild(fl)}</script>
 <meta name="theme-color" content="#05070a">
 <link rel="manifest" href="manifest.php">
