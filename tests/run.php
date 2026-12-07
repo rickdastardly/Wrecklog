@@ -957,7 +957,7 @@ ok(array_values(array_filter($kp2['items'], fn($i) => $i['id'] === $t2['id']))[0
 db_q("UPDATE types SET attrs = REPLACE(attrs, '\"mg\"', '\"old\"')");
 $bf = types_meta_backfill(microtime(true) + 20);
 ok($bf > 0 && !db_val("SELECT COUNT(*) FROM types WHERE attrs NOT LIKE '%\"mg\"%'"), "the sync job fills in every stored type ($bf)");
-ok(!str_contains($js, 'metaTag') && str_contains($js, "\${o.m ? iconOf(o.m) : ''}") && str_contains($css, '.sk .mi{width:70%;height:70%}') && !str_contains($css, '.sk .mi{width:84%;height:84%;border-radius:50%}'), "the fitting wheel shows CCP's own icons whole, corner tag included (no home-made badges, no round crop)");
+ok(!str_contains($js, 'metaTag') && str_contains($js, "\${o.m ? iconOf(o.m) + (META[o.m.meta]") && str_contains($css, '.sk .mi{width:70%;height:70%}') && !str_contains($css, '.sk .mi{width:84%;height:84%;border-radius:50%}'), "the fitting wheel shows CCP's own icons whole, corner tag included (no home-made badges, no round crop)");
 ok(str_contains($js, "', ' + META[o.m.meta][1]"), 'screen readers still hear the kind (Tech II, Faction, ...)');
 
 echo "What visitors are told about errors\n";
@@ -991,7 +991,7 @@ ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button cl
 
 echo "Kill page layout and the 3D wheel\n";
 ok(str_contains($js, '<div class="kcol kl">') && str_contains($js, '<div class="kcol kr">') && str_contains($css, '@media(max-width:900px){.kcol{display:contents}.kfit{order:1}.kfacts{order:2}.kitems{order:3}.krest{order:4}}'), 'the items list sits right under the fitting wheel (two independent columns), and phones keep fitting, facts, items order');
-ok(str_contains($css, '.sk .mi{width:76%;height:76%') && str_contains($js, '--sc:${SLOT_C[o.g] || \'#5fb4d6\'}'), 'module icons on the wheel are bigger and brighter, ringed in their slot colour');
+ok(str_contains($css, '.sk .mi{width:70%;height:70%') && str_contains($css, 'clip-path:polygon(0 0,27% 0,0 27%);transform:scale(1.6)') && str_contains($js, '<span class="mtag"') && str_contains($js, '--sc:${SLOT_C[o.g] || \'#5fb4d6\'}'), "module icons keep their size; CCP's own tech/faction corner is drawn larger over them, and slots are ringed in their colour");
 $vj = file_get_contents("$root/public/assets/viewer.js");
 ok(str_contains($vj, 'function polish(root,r)') && str_contains($vj, 'm[k].anisotropy=an') && str_contains($vj, 'HemisphereLight'), '3D hulls get anisotropic filtering, stronger reflections, brighter lights and a sky light');
 
