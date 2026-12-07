@@ -61,7 +61,7 @@ function upd_check(bool $force = false, ?string $root = null): array {
                 if (preg_match('~(^|/)windows/setup\.ps1$~', $f['filename'])) $s['setup'] = true;
             }
         }
-        $s['available'] = !$inst['sha'] || $inst['sha'] !== $head['sha'];
+        $s['available'] = !$inst['sha'] || $inst['sha'] !== $head['sha'] || !empty($s['last']['stuck']);   // files left over from a busy moment can be installed again
     } catch (Throwable $e) {
         $s['error'] = $e->getMessage();
     }
@@ -110,15 +110,29 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
             if (upd_protected($rel)) continue;
             $files[] = $rel;
         }
-        // copy new and changed files
-        $changed = 0;
+        // copy new and changed files: first every one next to its place (name.upd), then swap them in. A file can be
+        // busy for a moment on Windows (a page being served, a job starting), so a swap that fails is tried again
+        // for a while before giving up; nothing has been swapped yet if a copy fails
+        $todo = [];
         foreach ($files as $rel) {
             $to = "$root/$rel";
             if (is_file($to) && md5_file($to) === md5_file("$src/$rel")) continue;
             @mkdir(dirname($to), 0775, true);
-            if (!copy("$src/$rel", "$to.upd") || !rename("$to.upd", $to)) throw new RuntimeException("Could not write $rel (permissions?).");
-            $changed++;
+            if (!copy("$src/$rel", "$to.upd")) { foreach ($todo as $t) @unlink("$root/$t.upd"); throw new RuntimeException("Could not write $rel (permissions?)."); }
+            $todo[] = $rel;
         }
+        // the job scripts' own code (src/jobs) first and the small cron/ files last: they rarely change
+        usort($todo, fn($a, $b) => (int)str_starts_with($a, 'cron/') <=> (int)str_starts_with($b, 'cron/'));
+        $changed = 0; $stuck = [];
+        foreach ($todo as $rel) {
+            $to = "$root/$rel"; $until = microtime(true) + (PHP_SAPI === 'cli' ? 45 : 3);
+            while (!@rename("$to.upd", $to)) {
+                if (microtime(true) > $until) { $stuck[] = $rel; @unlink("$to.upd"); break; }
+                usleep(500000);
+            }
+            if (!in_array($rel, $stuck, true)) $changed++;
+        }
+        if ($stuck) wl_log('update: still in use, left as they were: ' . implode(', ', $stuck));
         // delete files the previous update installed that this one no longer has
         $removed = 0;
         $old = is_file("$root/data/manifest.json") ? (json_decode((string)file_get_contents("$root/data/manifest.json"), true) ?: []) : [];
@@ -128,8 +142,9 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         file_put_contents("$root/data/installed.json", json_encode(['sha' => $sha, 'at' => time(), 'from' => $prev['sha'], 'repo' => $repo]));
         $s = kv_get('update', []);
         $s['running'] = null; $s['requested'] = null;
-        $s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha, 'changed' => $changed, 'removed' => $removed, 'rebuild' => !empty($s['rebuild']), 'setup' => !empty($s['setup'])];
-        $s['available'] = false; $s['ahead'] = 0; $s['commits'] = [];
+        $s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha, 'changed' => $changed, 'removed' => $removed, 'rebuild' => !empty($s['rebuild']), 'setup' => !empty($s['setup'])]
+            + ($stuck ? ['stuck' => $stuck] : []);
+        $s['available'] = (bool)$stuck; $s['ahead'] = 0; $s['commits'] = [];
         kv_set('update', $s);
         wl_log("update: installed " . substr($sha, 0, 7) . " ($changed files changed, $removed removed)");
         return $s['last'];

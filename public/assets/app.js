@@ -1696,6 +1696,7 @@ function updPanel(u) {
   const notes = [];
   if (last && last.ok && last.rebuild && u.docker) notes.push('The last update changed the Docker setup. On the server, in the wrecklog folder, run <code>docker compose up -d --build</code> to finish it.');
   if (last && last.ok && last.setup) notes.push('The last update changed <code>windows\\setup.ps1</code>. Run it again on the server to finish it.');
+  if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. Press Update now again in a minute, or run <code>php cron/update.php --apply</code> on the server.`);
   return `<div class="ph">Updates<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="st">
     <div class="grid2 g4"><div><b class="num">${inst.sha ? short(inst.sha) : 'zip'}</b><span>Installed${inst.at ? ' · ' + ago(inst.at) : ''}</span></div><div><b class="num">${u.head ? short(u.head.sha) : '—'}</b><span>Newest on GitHub${u.head ? ' · ' + tEVE(u.head.date).slice(0, 10) : ''}</span></div><div><b class="num">${esc(u.branch || '')}</b><span>${esc(u.repo || '')}</span></div><div><b class="num">${u.checked ? ago(u.checked) : 'never'}</b><span>Last checked</span></div></div>
     ${u.error ? `<div class="flash err">${esc(u.error)}</div>` : ''}

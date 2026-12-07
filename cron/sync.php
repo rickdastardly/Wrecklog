@@ -1,41 +1,6 @@
 <?php
 // Run every 15 minutes (crontab: */15 * * * * php /path/to/wrecklog/cron/sync.php)
 // Private ESI killmails, corp membership, prices, Discord posts.
-require __DIR__ . '/../src/bootstrap.php';
-if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = fopen(WL_ROOT . '/data/sync.lock', 'c');
-if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
-kv_set('cron_sync_at', time());
-
-prices_refresh();
-upd_check();   // asks GitHub at most every 6 hours
-$users = db_all('SELECT * FROM users');
-affiliation_refresh(array_map(fn($u) => (int)$u['character_id'], $users));
-$q = 0;
-foreach (db_all('SELECT * FROM users WHERE refresh IS NOT NULL AND last_sync < ?', [time() - 600]) as $u) $q += esi_sync_user($u);
-$stored = queue_drain(microtime(true) + 120);
-discord_notify();
-sites_discord();
-$mr = sites_monthly();
-if ($mr) wl_log("sync: posted $mr monthly reports");
-cf_setup_auto();
-$dg = board_digests();
-if ($dg) wl_log("sync: sent $dg weekly summaries");
-$pruned = prune();
-roll_prune();
-scan_prune(); rate_prune(); srv_prune();
-systems_fill();
-$ws = war_sync(microtime(true) + 90);
-if ($ws['details'] || $ws['kills']) wl_log("sync: wars {$ws['details']} updated, {$ws['kills']} war kills queued");
-hull_classes();
-$tm = types_meta_backfill(microtime(true) + 60);
-if ($tm) wl_log("sync: meta groups for $tm item types");
-$packed = pack_compact(microtime(true) + 60);
-if ($packed) wl_log("sync: packed $packed mails");
-// after the storage upgrade, give the space back once (SQLite only; MySQL: OPTIMIZE TABLE killmails)
-if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('VACUUM'); wl_log('sync: database compacted'); }
-if ($pruned) wl_log("sync: pruned $pruned old kills");
-
-// keep zKillboard summaries warm for boards
-foreach (db_all('SELECT kind, entity_id FROM boards') as $b) zkb_stats($b['kind'] === 'char' ? 'character' : 'corporation', (int)$b['entity_id']);
-if ($q || $stored) wl_log("sync: $q listed from ESI, $stored stored");
+// This file only hands over to src/jobs/sync.php. Keep it unchanged: Windows locks a running script,
+// so an update could not replace it while the job runs. The work itself lives in src/jobs/ and updates freely.
+require __DIR__ . '/../src/jobs/sync.php';

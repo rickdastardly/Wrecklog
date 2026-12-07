@@ -2,17 +2,6 @@
 // Updates from the command line.
 //   php cron/update.php          show what's new on GitHub
 //   php cron/update.php --apply  install it now
-require __DIR__ . '/../src/bootstrap.php';
-if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$s = upd_check(true);
-if (empty($s['configured'])) exit("Set update_repo (or UPDATE_REPO in .env) first.\n");
-if ($s['error']) exit("Could not check: {$s['error']}\n");
-$inst = $s['installed']['sha'] ? substr($s['installed']['sha'], 0, 7) : 'a zip (no commit yet)';
-echo "Installed: $inst\nOn GitHub ({$s['repo']}, {$s['branch']}): " . substr($s['head']['sha'], 0, 7) . " - {$s['head']['msg']}\n";
-if (!$s['available']) exit("Up to date.\n");
-if ($s['ahead']) foreach ($s['commits'] as $c) echo "  {$c['sha']}  {$c['msg']}\n";
-if (!in_array('--apply', $argv, true)) exit("Run with --apply to install.\n");
-$lock = fopen(WL_ROOT . '/data/feed.lock', 'c');
-flock($lock, LOCK_EX);
-$r = upd_apply();
-echo $r['ok'] ? "Updated: {$r['changed']} files changed, {$r['removed']} removed.\n" . ($r['rebuild'] ? "This update changed the Docker setup: run docker compose up -d --build\n" : '') . ($r['setup'] ? "This update changed windows\\setup.ps1: run it again\n" : '') : "Update failed: {$r['error']}\n";
+// This file only hands over to src/jobs/update.php. Keep it unchanged: Windows locks a running script,
+// so an update could not replace it while the job runs. The work itself lives in src/jobs/ and updates freely.
+require __DIR__ . '/../src/jobs/update.php';
