@@ -989,6 +989,9 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Site admin tabs\n";
+ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
+
 echo "Updating while jobs run (Windows locks a running script)\n";
 $stubsOk = true;
 foreach (['feed', 'history', 'sync', 'check', 'update', 'reset-owner'] as $j) {

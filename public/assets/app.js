@@ -1794,9 +1794,11 @@ async function srvLoad() {
   clearTimeout(srvTimer);
   const el = $('#srvp'); if (!el) return;
   try { el.innerHTML = srvHTML(await api('admin_server')); } catch (e) { el.innerHTML = `<div class="ph">Server</div><p class="sub bpad">${esc(e.message)}</p>`; }
-  srvTimer = setTimeout(() => { if ($('#srvp') && !document.hidden) srvLoad(); else if ($('#srvp')) srvTimer = setTimeout(srvLoad, 30000); }, 30000);
+  srvTimer = setTimeout(() => { const el = $('#srvp'); if (el && el.offsetParent && !document.hidden) srvLoad(); else if (el) srvTimer = setTimeout(srvLoad, 30000); }, 30000);
 }
-async function viewAdmin() {
+const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['log', 'Log']];
+async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1] || '') {
+  if (!SATABS.some(([k]) => k === tab)) tab = '';
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
   let d;
   try { d = await api('admin'); } catch (e) {
@@ -1805,27 +1807,45 @@ async function viewAdmin() {
     return;
   }
   const c = d.counts, a = d.access;
-  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Site admin${ME && ME.waiting ? `<a class="admwait" href="#admsites">${ME.waiting} board${ME.waiting > 1 ? 's' : ''} waiting</a>` : ''}</h1><div class="sub">Setup checks, who can log in, and every board and pilot on ${esc(SITE)}.</div></div></div>
+  main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Site admin${ME && ME.waiting ? `<a class="admwait" href="#/admin/boards">${ME.waiting} board${ME.waiting > 1 ? 's' : ''} waiting</a>` : ''}</h1><div class="sub">How ${esc(SITE)} is running, its look, who can log in, and every board and pilot.</div></div></div>
+   <div class="badm"><nav class="bnav" aria-label="Site admin">${SATABS.map(([k, l]) => `<a href="#/admin${k ? '/' + k : ''}" data-at="${k}"${k === tab ? ' aria-current="page"' : ''}>${l}${k === 'boards' && ME && ME.waiting ? ` <span class="chip">${ME.waiting}</span>` : ''}${k === 'updates' && d.update && d.update.available ? ' <span class="chip">New</span>' : ''}${k === '' && d.checks.some(x => !x.ok) ? ' <span class="chip l">!</span>' : ''}</a>`).join('')}</nav><div class="admb">
+    <section class="admt" data-at="" ${tab === '' ? '' : 'hidden'}>
    <div class="skv"><div><b class="num">${n0(c.killmails)}</b><span>Killmails · ${n0(c.private)} private</span></div><div><b class="num">${n0(c.queue)}</b><span>Waiting to load</span></div><div><b class="num">${n0(c.boards)}</b><span>Boards</span></div><div><b class="num">${n0(c.users)}</b><span>Pilots logged in</span></div><div><b class="num">${c.dbMB ?? '—'} MB</b><span>Database</span></div><div><b class="num">${c.models} · ${c.modelMB} MB</b><span>3D models cached</span></div></div>
    <div class="pn srvp" id="srvp"><div class="ph">Server</div><p class="sub bpad">Loading…</p></div>
+    <div style="margin-top:14px">    <div class="pn"><div class="ph">Setup checks</div>${d.checks.map(x => `<div class="prow"><span class="chk ${x.ok ? 'y' : 'n'}" aria-hidden="true">${x.ok ? '✓' : '!'}</span><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.info || '')}</span></div>`).join('')}
+     ${d.checks.some(x => !x.ok) ? '<p class="sub" style="padding:8px 12px;margin:0">README.md explains each step. The cron checks turn green a minute after the jobs are set up.</p>' : ''}</div></div>
+    </section>
+    <section class="admt" data-at="boards" ${tab === 'boards' ? '' : 'hidden'}>
    <div class="pn" id="admsites"></div>
+   <div class="pn" style="margin-top:14px"><div class="ph">Boards · ${d.boards.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Board</th><th>Type</th><th>Visibility</th><th>Started by</th><th>History</th><th></th></tr></thead><tbody>
+    ${d.boards.map(b => `<tr><td><a href="#/${b.kind}/${b.entity}">${esc(b.name)}</a>${b.discord ? ' <span class="chip">Discord</span>' : ''}</td><td>${b.kind === 'character' ? 'Pilot' : 'Corp'}</td><td>${b.visibility === 'public' ? 'Public' : 'Members only'}</td><td>${esc(b.by)}</td><td>${esc(b.backfill)}</td><td><div class="extl"><button class="btn" data-bf="${b.id}" type="button">Reload history</button><button class="btn dng" data-bd="${b.id}" type="button">Remove</button></div></td></tr>`).join('')}</tbody></table></div></div>
+   <div class="pn" style="margin-top:14px"><div class="ph">Pilots · ${d.users.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Pilot</th><th>Corporation</th><th>Alt of</th><th>Sync</th><th>Last login</th><th></th></tr></thead><tbody>
+    ${d.users.map(u => `<tr><td><a href="#/character/${u.id}">${esc(u.name)}</a>${u.admin ? ` <span class="chip">${d.ownerLocked ? 'Site owner' : 'Admin'}</span>` : ''}</td><td>${esc(u.corp)}</td><td>${esc(u.main || '')}</td><td>${u.sync ? 'On' : '—'}</td><td>${u.last ? ago(u.last) : ''}</td><td>${d.ownerLocked || (ME && u.id === ME.id) ? '' : `<button class="btn" type="button" data-ua="${u.id}" data-do="${u.admin ? 'unadmin' : 'admin'}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}</td></tr>`).join('')}</tbody></table></div></div>
+    </section>
+    <section class="admt" data-at="look" ${tab === 'look' ? '' : 'hidden'}>
    <div id="admlook" class="admlook"></div>
-   <div class="sgrid">
-    <div class="pn"><div class="ph">Setup checks</div>${d.checks.map(x => `<div class="prow"><span class="chk ${x.ok ? 'y' : 'n'}" aria-hidden="true">${x.ok ? '✓' : '!'}</span><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.info || '')}</span></div>`).join('')}
-     ${d.checks.some(x => !x.ok) ? '<p class="sub" style="padding:8px 12px;margin:0">README.md explains each step. The cron checks turn green a minute after the jobs are set up.</p>' : ''}</div>
+    </section>
+    <section class="admt" data-at="access" ${tab === 'access' ? '' : 'hidden'}>
     <div class="pn"><div class="ph">Who can log in</div><form class="form" id="accf" style="max-width:none">
      <div class="radio"><label><input type="radio" name="mode" value="any" ${a.mode !== 'list' ? 'checked' : ''}><span><b>Anyone with an EVE account</b><br><span class="hint">Any pilot can log in and start a board.</span></span></label>
       <label><input type="radio" name="mode" value="list" ${a.mode === 'list' ? 'checked' : ''}><span><b>Only these corporations and alliances</b><br><span class="hint">Pilots outside them can still browse public boards. Linked alts of members are let in.</span></span></label></div>
      <label>Corporations and alliances<span class="hint">One per line. Exact names or IDs.</span><textarea name="list" rows="4">${esc(a.list.map(x => x.name).join('\n'))}</textarea></label>
      <div class="extl"><button class="btn pri" type="submit">Save</button><span class="sub" id="accm" role="status"></span></div></form></div>
-   </div>
-   <div class="pn" style="margin-top:14px" id="updp">${updPanel(d.update)}</div>
-   <div class="pn" style="margin-top:14px" id="histp">${histPanel(d.history)}</div>
-   <div class="pn" style="margin-top:14px"><div class="ph">Boards · ${d.boards.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Board</th><th>Type</th><th>Visibility</th><th>Started by</th><th>History</th><th></th></tr></thead><tbody>
-    ${d.boards.map(b => `<tr><td><a href="#/${b.kind}/${b.entity}">${esc(b.name)}</a>${b.discord ? ' <span class="chip">Discord</span>' : ''}</td><td>${b.kind === 'character' ? 'Pilot' : 'Corp'}</td><td>${b.visibility === 'public' ? 'Public' : 'Members only'}</td><td>${esc(b.by)}</td><td>${esc(b.backfill)}</td><td><div class="extl"><button class="btn" data-bf="${b.id}" type="button">Reload history</button><button class="btn dng" data-bd="${b.id}" type="button">Remove</button></div></td></tr>`).join('')}</tbody></table></div></div>
-   <div class="pn" style="margin-top:14px"><div class="ph">Pilots · ${d.users.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Pilot</th><th>Corporation</th><th>Alt of</th><th>Sync</th><th>Last login</th><th></th></tr></thead><tbody>
-    ${d.users.map(u => `<tr><td><a href="#/character/${u.id}">${esc(u.name)}</a>${u.admin ? ` <span class="chip">${d.ownerLocked ? 'Site owner' : 'Admin'}</span>` : ''}</td><td>${esc(u.corp)}</td><td>${esc(u.main || '')}</td><td>${u.sync ? 'On' : '—'}</td><td>${u.last ? ago(u.last) : ''}</td><td>${d.ownerLocked || (ME && u.id === ME.id) ? '' : `<button class="btn" type="button" data-ua="${u.id}" data-do="${u.admin ? 'unadmin' : 'admin'}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}</td></tr>`).join('')}</tbody></table></div></div>
-   <div class="pn" style="margin-top:14px"><div class="ph">Recent log</div><pre style="border:0;max-height:360px">${esc(d.log.join('\n') || 'Nothing logged yet.')}</pre></div></div>`;
+    </section>
+    <section class="admt" data-at="updates" ${tab === 'updates' ? '' : 'hidden'}>
+   <div class="pn" id="updp">${updPanel(d.update)}</div>
+    </section>
+    <section class="admt" data-at="history" ${tab === 'history' ? '' : 'hidden'}>
+   <div class="pn" id="histp">${histPanel(d.history)}</div>
+    </section>
+    <section class="admt" data-at="log" ${tab === 'log' ? '' : 'hidden'}>
+   <div class="pn"><div class="ph">Recent log</div><pre style="border:0;max-height:360px">${esc(d.log.join('\n') || 'Nothing logged yet.')}</pre></div>
+    </section>
+   </div></div></div>`;
+  // tabs switch in place (no reload); the address still says which, so a link or a reload lands on it
+  $$('.bnav a[data-at]').forEach(a => a.onclick = e => { e.preventDefault(); const k = a.dataset.at;
+    $$('.admt').forEach(x => { x.hidden = x.dataset.at !== k; }); $$('.bnav a').forEach(x => x === a ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
+    history.pushState(history.state, '', '#/admin' + (k ? '/' + k : '')); scrollTo(0, 0); if (k === '') srvLoad(); });
   srvLoad();
   $('#accf').onsubmit = async ev => {
     ev.preventDefault(); const f = ev.target; $('#accm').textContent = 'Saving…';
@@ -2019,7 +2039,7 @@ async function route() {
     else if (v === 'battle') await viewBattle(p[1], q);
     else if (v === 'system' || v === 'ship' || v === 'region') await viewWhere(v, +p[1]);
     else if (v === 'add') viewAdd(q);
-    else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin());
+    else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin(p[1] || ''));
     else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { location.replace('#/'); return; } }
     else if (v === 'getkb') { if (HOSTED) { location.href = HOSTED.main + '/#/getkb'; return; } await viewGetKb(); }
     else if (v === 'watch') await viewWatch();
