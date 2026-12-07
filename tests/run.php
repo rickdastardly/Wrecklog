@@ -965,7 +965,13 @@ $um = user_msg(new PDOException('SQLSTATE[HY000]: General error: 8 attempt to wr
 ok(!str_contains($um, 'SQLSTATE') && str_contains($um, 'Something went wrong'), 'database errors are logged, not shown: visitors get a plain sentence');
 ok(!str_contains(file_get_contents("$root/public/api.php"), 'fail($e->getMessage()'), 'every API error goes through that filter');
 $wc = file_get_contents("$root/public/web.config");
-ok(str_contains($wc, '<httpErrors errorMode="Custom" existingResponse="PassThrough">') && is_file("$root/public/404.html") && is_file("$root/public/500.html"), "IIS never shows its detailed error pages (paths, versions), not even to requests from the tunnel on this machine");
+ok(str_contains($wc, '<httpErrors errorMode="Custom" existingResponse="Replace">') && is_file("$root/public/404.html") && is_file("$root/public/500.html"), "IIS never shows its detailed error pages (paths, versions), not even to requests from the tunnel on this machine, and fills in its own empty ones (with PassThrough a missing page came back empty: ERR_INVALID_RESPONSE)");
+$phpPages = array_map(fn($f) => basename($f), glob("$root/public/*.php"));
+$passed = preg_match_all('~<location path="([\w-]+\.php)"><system.webServer><httpErrors existingResponse="PassThrough" /></system.webServer></location>~', $wc, $pm) ? $pm[1] : [];
+ok(!array_diff($phpPages, $passed), "every PHP page keeps its own error answers (the API's messages): " . (implode(', ', array_diff($phpPages, $passed)) ?: 'all ' . count($phpPages)));
+$p404 = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_SERVER["HTTP_HOST"] = "kb.example.org"; include "404.php";') . ' 2>&1');
+ok(str_contains($p404, '<h1>Not found</h1>') && !preg_match('~Warning|Fatal|Microsoft~i', $p404), 'the not-found page works for the main site');
+ok(str_contains(file_get_contents("$root/public/boot.php"), 'require_once $wl_boot'), "and can hand a hosted board's missing address to the front page without loading Wrecklog twice");
 ok(str_contains($wc, 'removeServerHeader="true"') && str_contains($wc, '<add fileExtension=".sqlite" allowed="false" />') && str_contains($wc, '<remove name="X-Powered-By" />'), "IIS doesn't name itself, and never serves .md, .sqlite, .log, .env or .git files");
 $meOut = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ["a" => "me"]; $_SERVER["REQUEST_METHOD"] = "GET"; include "api.php";') . ' 2>/dev/null');
 $meJ = json_decode($meOut, true);
@@ -979,6 +985,16 @@ echo "Scrolling\n";
 $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
+
+echo "Readable text (WCAG 2.2 AA contrast)\n";
+$lum = function (string $h) { $c = array_map(fn($i) => hexdec(substr($h, $i, 2)) / 255, [1, 3, 5]); $c = array_map(fn($x) => $x <= 0.03928 ? $x / 12.92 : (($x + 0.055) / 1.055) ** 2.4, $c); return 0.2126 * $c[0] + 0.7152 * $c[1] + 0.0722 * $c[2]; };
+$cr = fn(string $a, string $b) => (max($lum($a), $lum($b)) + 0.05) / (min($lum($a), $lum($b)) + 0.05);
+preg_match('~const SECC = \[([^\]]+)\]~', $js, $sm); preg_match_all("~'(#[0-9a-f]{6})'~", $sm[1] ?? '', $secc);
+// #18203a is the lightest panel or hover background in any theme
+ok(count($secc[1]) === 11 && min(array_map(fn($c) => $cr($c, '#18203a'), $secc[1])) >= 4.5, 'security status colours are readable on every theme (4.5:1 or more)');
+preg_match('~--loss:(#[0-9a-f]{6})~', $css, $lm); preg_match('~--dim:(#[0-9a-f]{6})~', $css, $dm);
+ok($cr($lm[1], '#18203a') >= 4.5 && $cr($dm[1], '#18203a') >= 4.5, 'loss red and the dim grey are readable as text on every theme');
+ok(str_contains($css, '.srow .z{color:var(--dim)}') && str_contains($css, '.rk.z{color:var(--dim)}') && !str_contains($css, 'color:#3d4a55'), 'zero values and empty ranks are readable, not near-invisible');
 
 echo "Setup check\n";
 $chk = (string)shell_exec('WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php ' . escapeshellarg("$root/cron/check.php") . ' --offline 2>/dev/null; echo "exit=$?"');

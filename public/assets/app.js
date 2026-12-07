@@ -8,7 +8,7 @@ const confirm = s => window.confirm(L10T(s)), alert = s => window.alert(L10T(s))
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const isk = v => { v = +v || 0; return v >= 1e12 ? (v / 1e12).toFixed(2) + 't' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'b' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'm' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : v.toFixed(0) };
 const n0 = v => (+v || 0).toLocaleString('en');
-const SECC = ['#8d3264', '#731f1f', '#bb1116', '#ce440f', '#dc6d07', '#f3fd82', '#71e554', '#60dba3', '#4ecef8', '#399aeb', '#2c75e1'];
+const SECC = ['#ca6a9f', '#d76969', '#ef5257', '#ee571c', '#dc6d07', '#f3fd82', '#71e554', '#60dba3', '#4ecef8', '#399aeb', '#4d8be6'];
 const secR = s => s > 0 && s < .05 ? .1 : Math.round(s * 10) / 10;
 const secC = s => SECC[Math.max(0, Math.min(10, Math.round(secR(s) * 10)))];
 const secT = s => secR(s).toFixed(1);
@@ -1273,7 +1273,7 @@ const META = {2: ['T2', 'Tech II'], 53: ['T2', 'Tech II'], 3: ['S', 'Storyline']
 const metaTag = m => { const t = m && META[m.meta]; return t ? `<span class="mt mt${m.meta}" title="${t[1]}"><span translate="no">${t[0]}</span></span>` : ''; };
 function minfoHTML(o) {
   if (!o) return `<div class="ic">${cur ? im(pic.icon(cur.ship.id, 64), 44, '', 'mi') : ''}</div><b>Tap a slot to inspect it</b><span class="sub">Drag to rotate the ship, pinch or scroll to zoom. Weapon slots fly the camera to their hardpoint.</span>`;
-  if (!o.m) return `<div class="ic" style="color:#3c4853"></div><b>Empty ${SL[o.g].toLowerCase()}</b><span class="sub">Nothing fitted.</span>`;
+  if (!o.m) return `<div class="ic" style="color:var(--dim)"></div><b>Empty ${SL[o.g].toLowerCase()}</b><span class="sub">Nothing fitted.</span>`;
   const m = o.m;
   return `<div class="ic" style="overflow:hidden">${iconOf(m)}</div><b>${m.q > 1 ? m.q + ' × ' : ''}<a href="#/item/${m.id}" title="How often this is lost, and where">${esc(m.name)}</a></b><span class="sub">${SL[o.g]} · ${META[m.meta] ? `<span class="mtn mt${m.meta}">${META[m.meta][1]}</span> · ` : ''}${esc(m.group)} · <span style="color:${m.st === 'x' ? 'var(--losst)' : 'var(--killt)'}">${m.st === 'x' ? 'Destroyed' : 'Dropped'}</span> · ${isk(m.price * m.q)} ISK${m.c ? ' · loaded with ' + esc(m.c.name) : ''}${o.mount == null ? '' : o.mount === 'engine' ? ' · engines' : ' · hardpoint ' + (o.mount + 1) + ' (approximate position)'}</span>`;
 }
