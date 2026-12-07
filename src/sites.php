@@ -57,7 +57,7 @@ function site_public(array $s): array {
     $set = site_settings($s);
     $an = $set['announce'];
     return ['slug' => $s['slug'], 'kind' => $s['kind'], 'id' => (int)$s['eid'], 'name' => $s['name'] ?: ($info['name'] ?? $s['slug']),
-        'ticker' => $info['ticker'] ?? null, 'banner' => (string)($s['banner'] ?? ''), 'url' => site_url($s), 'main' => rtrim((string)cfg('site_url', ''), '/'), 'brand' => (string)cfg('site_name', 'Wrecklog'),
+        'ticker' => $info['ticker'] ?? null, 'banner' => (string)($s['banner'] ?? ''), 'url' => site_url($s), 'main' => rtrim((string)cfg('site_url', ''), '/'), 'brand' => site_name(),
         'logo' => site_logo_url($s), 'theme' => $set['theme'], 'accent' => $set['accent'], 'look' => look_body($set), 'sections' => $set['sections'], 'feed' => $set['feed'],
         'announce' => $an['text'] !== '' && (!$an['until'] || $an['until'] > time()) ? $an : null, 'links' => $set['links'], 'visibility' => $set['visibility']];
 }

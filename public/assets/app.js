@@ -1270,7 +1270,6 @@ const iconOf = (m, s = 64) => im(pic.icon(m.id, s), s, '', 'mi');
 /* what kind of module it is (meta group from ESI): a small tag on the fitting wheel and in the item list. Tech I gets none */
 const META = {2: ['T2', 'Tech II'], 53: ['T2', 'Tech II'], 3: ['S', 'Storyline'], 4: ['F', 'Faction'], 52: ['F', 'Faction'], 5: ['O', 'Officer'],
   6: ['D', 'Deadspace'], 14: ['T3', 'Tech III'], 15: ['A', 'Abyssal']};
-const metaTag = m => { const t = m && META[m.meta]; return t ? `<span class="mt mt${m.meta}" title="${t[1]}"><span translate="no">${t[0]}</span></span>` : ''; };
 function minfoHTML(o) {
   if (!o) return `<div class="ic">${cur ? im(pic.icon(cur.ship.id, 64), 44, '', 'mi') : ''}</div><b>Tap a slot to inspect it</b><span class="sub">Drag to rotate the ship, pinch or scroll to zoom. Weapon slots fly the camera to their hardpoint.</span>`;
   if (!o.m) return `<div class="ic" style="color:var(--dim)"></div><b>Empty ${SL[o.g].toLowerCase()}</b><span class="sub">Nothing fitted.</span>`;
@@ -1346,7 +1345,7 @@ function hullHTML(k) {
 function itemsHTML(k) {
   const by = g => k.items.filter(m => m.slot === g).sort((a, b) => a.flag - b.flag || a.charge - b.charge);
   const order = ['hi', 'mid', 'lo', 'rig', 'sub', 'drone', 'fighter', 'cargo', 'implant', 'hold', 'other'];
-  const row = m => `<button type="button" class="it ${m.st}${m.charge ? ' chg' : ''}" data-i="${m.i}"><span class="iic">${iconOf(m, 32)}${metaTag(m)}</span><span>${esc(m.name)}${m.in ? ` <span class="sub">in ${esc(m.in)}</span>` : ''}${m.bpc ? ' <span class="sub">(copy)</span>' : ''}</span><span class="num">${m.q > 1 ? '×' + n0(m.q) : ''}</span><span class="num" style="text-align:right">${isk(m.price * m.q)}</span></button>`;
+  const row = m => `<button type="button" class="it ${m.st}${m.charge ? ' chg' : ''}" data-i="${m.i}"><span class="iic">${iconOf(m, 32)}</span><span>${esc(m.name)}${m.in ? ` <span class="sub">in ${esc(m.in)}</span>` : ''}${m.bpc ? ' <span class="sub">(copy)</span>' : ''}</span><span class="num">${m.q > 1 ? '×' + n0(m.q) : ''}</span><span class="num" style="text-align:right">${isk(m.price * m.q)}</span></button>`;
   return `<div class="it" style="font-weight:600;color:var(--hi)"><span class="iic">${im(pic.icon(k.ship.id, 32), 30, '', 'mi')}</span><span>${esc(k.ship.name)}</span><span></span><span class="num" style="text-align:right">${isk(k.value.hull)}</span></div>` +
     order.map(g => { const ms = by(g); return ms.length ? `<div class="ig">${SLG[g]}</div>` + ms.map(row).join('') : ''; }).join('') +
     `<div class="tot"><div><span class="sub">Destroyed</span><b class="num" style="color:var(--losst)">${isk(k.value.destroyed)}</b></div><div><span class="sub">Dropped</span><b class="num" style="color:var(--killt)">${isk(k.value.dropped)}</b></div><div><span class="sub">Total</span><b class="num" style="color:var(--gold)">${isk(k.value.total)}</b></div></div>`;
@@ -1448,7 +1447,7 @@ async function viewKill(id) {
   </section>`;
   slots = layout(k);
   $('#ring').innerHTML = ringSVG(k); $('#hp').innerHTML = hpPips(k);
-  $('#socks').innerHTML = slots.map((o, i) => { const [x, y] = pt(o.a, RR); return `<button type="button" class="sk${o.m ? '' : ' empty'}${o.g === 'sub' ? ' sub' : ''}" style="left:${x}%;top:${y}%" ${o.m ? `data-st="${o.m.st}"` : ''} aria-label="${o.m ? esc(SL[o.g] + ': ' + o.m.name) : 'Empty ' + SL[o.g].toLowerCase()}" title="${o.m ? esc(o.m.name) + (META[o.m.meta] ? ' (' + META[o.m.meta][1] + ')' : '') : 'Empty'}">${o.m ? iconOf(o.m) + metaTag(o.m) : ''}${o.m && o.m.q > 1 ? `<span class="q">×${o.m.q}</span>` : ''}</button>`; }).join('');
+  $('#socks').innerHTML = slots.map((o, i) => { const [x, y] = pt(o.a, RR); return `<button type="button" class="sk${o.m ? '' : ' empty'}${o.g === 'sub' ? ' sub' : ''}" style="left:${x}%;top:${y}%" ${o.m ? `data-st="${o.m.st}"` : ''} aria-label="${o.m ? esc(SL[o.g] + ': ' + o.m.name + (META[o.m.meta] ? ', ' + META[o.m.meta][1] : '')) : 'Empty ' + SL[o.g].toLowerCase()}" title="${o.m ? esc(o.m.name) + (META[o.m.meta] ? ' (' + META[o.m.meta][1] + ')' : '') : 'Empty'}">${o.m ? iconOf(o.m) : ''}${o.m && o.m.q > 1 ? `<span class="q">×${o.m.q}</span>` : ''}</button>`; }).join('');
   $$('#socks .sk').forEach((b, i) => b.onclick = () => select(sel === i ? -1 : i));
   $$('#items .it[data-i]').forEach(b => b.onclick = () => { const i = slots.findIndex(o => o.m && o.m.i === +b.dataset.i); if (i >= 0) { select(i); $('#wheel').scrollIntoView({behavior: 'smooth', block: 'center'}); } else $$('#items .it').forEach(x => x.classList.toggle('on', x === b)); });
   $('#minfo').innerHTML = minfoHTML(null);
@@ -1863,7 +1862,7 @@ function drawAcct() {
   box.addEventListener('click', e => { if (e.target.closest('a')) box.hidden = true; });
 }
 async function loadMe() {
-  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = HOSTED ? HOSTED.name : m.site; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; } catch (e) { ME = null; }
+  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = (HOSTED ? HOSTED.name : m.site) || 'Wrecklog'; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; } catch (e) { ME = null; }
   drawAcct();
 }
 
@@ -1890,6 +1889,9 @@ async function route() {
   const navOn = v === 'campaign' ? 'campaigns' : v === 'battle' || v === 'wars' || v === 'war' ? 'battles' : v === 'kill' || v === 'front' ? 'front' : (v === 'corporation' && ME && ME.corp && +p[1] === ME.corp.id) ? 'corp' : v;
   $$(`.nav a[data-v="${navOn}"]`).forEach(a => a.setAttribute('aria-current', 'page'));
   if (v !== 'front') clearInterval(livePoll);
+  // pages for one thing take its number: anything else in the address is a typo or someone poking, so say so plainly
+  const numId = {kill: 1, character: 1, corporation: 1, alliance: 1, war: 1, item: 1, system: 1, ship: 1, region: 1, campaign: 1}[v];
+  if (numId && !(v === 'campaign' && p[1] === 'new') && !/^\d{1,12}$/.test(p[1] || '')) { main().innerHTML = badAddr(); document.title = 'Not found · ' + SITE; return; }
   try {
     if (v === 'front') await viewFront();
     else if (v === 'kill') await viewKill(p[1]);
@@ -1920,6 +1922,7 @@ async function route() {
   document.title = (document.querySelector('h1')?.textContent || '').trim() + ' · ' + SITE;
   if (canShare()) for (const id of ['clink', 'elink', 'b-brlink', 'b-link', 'rshare']) { const b = $('#' + id); if (b && /copy/i.test(b.textContent)) b.textContent = 'Share'; }
 }
+const badAddr = () => `<div class="wrap"><div class="khead"><div><h1>Not found</h1><div class="sub">There's nothing at this address. Pages for a kill, pilot, corporation, ship or system end in its number, like #/kill/123456789.</div></div></div><p><a class="btn pri" href="#/">Back to the latest kills</a></p></div>`;
 /* ---------- item pages: how often something is lost, and where ---------- */
 async function viewItem(id) {
   main().innerHTML = '<div class="skel" role="status">Loading the item…</div>';

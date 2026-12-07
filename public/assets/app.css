@@ -93,7 +93,7 @@ table{border-collapse:collapse;width:100%}th{font:600 0.8125rem "Saira Semi Cond
 .vig{position:absolute;inset:0;border-radius:50%;pointer-events:none;background:radial-gradient(circle,transparent 39%,#04060988 44.5%,#040609f2 50%)}
 .ring{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .sk{position:absolute;width:9.4%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;border:1px solid #4a5865;background:radial-gradient(circle at 50% 30%,#2a3946,var(--deep) 70%);box-shadow:inset 0 0 0 2px var(--bg),inset 0 1px 0 3px #ffffff10;display:grid;place-items:center;padding:0;color:#cfe0ea;z-index:2}
-.sk svg{width:62%;height:62%}.sk .mi{width:84%;height:84%;border-radius:50%}
+.sk svg{width:62%;height:62%}.sk .mi{width:70%;height:70%}
 .sk:hover{border-color:var(--ac2)}
 .sk.on{border-color:var(--ac);box-shadow:0 0 0 2px #5fb4d699,0 0 14px color-mix(in srgb,var(--ac) 67%,transparent)}
 .sk.empty{border-style:dashed;background:var(--bg);color:#3c4853}
@@ -117,7 +117,7 @@ table{border-collapse:collapse;width:100%}th{font:600 0.8125rem "Saira Semi Cond
 .it.chg{font-size:0.8438rem;opacity:.85}.it.chg span:nth-child(2){padding-left:14px}
 .sk.sub{border-radius:22%}
 .minfo{margin:0 12px 12px;padding:12px;border:1px solid var(--ln);background:var(--deep);min-height:76px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center}
-.minfo .ic{width:46px;height:46px;border:1px solid var(--ln2);border-radius:50%;display:grid;place-items:center;grid-row:span 2;color:var(--ac2)}
+.minfo .ic{width:46px;height:46px;border:1px solid var(--ln2);border-radius:3px;display:grid;place-items:center;grid-row:span 2;color:var(--ac2)}
 .minfo b{font:600 1.0625rem/1.2 "Saira Semi Condensed",sans-serif;color:var(--hi)}
 /* stats */
 .st{padding:4px 14px 14px}
@@ -868,13 +868,9 @@ img.bico{object-fit:contain}
 .icorow .hint{margin:0 0 8px}
 @media (max-width:560px){.icorow{flex-direction:column;align-items:flex-start}}
 .bico.px,.icoprev img.px{image-rendering:pixelated}
-/* module kind tags (Tech II, Faction, ...) on the fitting wheel and the item list */
-.mt{position:absolute;z-index:2;pointer-events:none;font:700 0.625rem/1 "Saira Semi Condensed",sans-serif;letter-spacing:.02em;padding:1px 2px 1px;border-radius:2px;color:#05070a;background:var(--mtc);box-shadow:0 0 0 1px #05070a}
-.sk .mt{left:-4%;top:-4%}
-.it .iic{position:relative}.it .iic .mt{left:-4px;top:-4px;font-size:0.5rem;padding:0 2px}
+/* module kind names (Tech II, Faction, ...) in the module info line; the icons carry CCP's own corner tags */
 .mt2,.mt53{--mtc:#e0a63a}.mt3{--mtc:#3fb8a8}.mt4,.mt52{--mtc:#4cbc6c}.mt5{--mtc:#b07ce8}.mt6{--mtc:#4aa3e6}.mt14{--mtc:#d8c24a}.mt15{--mtc:#e05a5a}
 .mtn{color:var(--mtc);font-weight:600}
-@media(max-width:600px){.sk .mt{font-size:0.5rem;padding:0 1px}}
 
 /* most valuable: scroll arrows at either end of the row, over the pictures */
 .mvwrap{position:relative}
@@ -884,3 +880,5 @@ img.bico{object-fit:contain}
 .mvarr:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .mvarr:disabled{opacity:0;pointer-events:none}
 @media(hover:none) and (max-width:600px){.mvarr{display:none}}
+
+.minfo .ic .mi{width:44px;height:44px}

@@ -4,7 +4,7 @@ require __DIR__ . '/boot.php';
 header('Content-Type: application/manifest+json');
 header('Cache-Control: public, max-age=600');
 header('Vary: Host');
-$name = (string)cfg('site_name', 'Wrecklog');
+$name = site_name();
 $hs = site_current();
 if ($hs && !isset($hs['missing'])) $name = site_public($hs)['name'];
 echo json_encode([

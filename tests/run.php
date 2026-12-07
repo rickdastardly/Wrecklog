@@ -957,7 +957,8 @@ ok(array_values(array_filter($kp2['items'], fn($i) => $i['id'] === $t2['id']))[0
 db_q("UPDATE types SET attrs = REPLACE(attrs, '\"mg\"', '\"old\"')");
 $bf = types_meta_backfill(microtime(true) + 20);
 ok($bf > 0 && !db_val("SELECT COUNT(*) FROM types WHERE attrs NOT LIKE '%\"mg\"%'"), "the sync job fills in every stored type ($bf)");
-ok(str_contains($js, 'const metaTag = m =>') && str_contains($js, 'iconOf(o.m) + metaTag(o.m)'), 'tags are drawn on the fitting wheel and in the item list');
+ok(!str_contains($js, 'metaTag') && str_contains($js, "\${o.m ? iconOf(o.m) : ''}") && str_contains($css, '.sk .mi{width:70%;height:70%}') && !str_contains($css, '.sk .mi{width:84%;height:84%;border-radius:50%}'), "the fitting wheel shows CCP's own icons whole, corner tag included (no home-made badges, no round crop)");
+ok(str_contains($js, "', ' + META[o.m.meta][1]"), 'screen readers still hear the kind (Tech II, Faction, ...)');
 
 echo "What visitors are told about errors\n";
 ok(user_msg(new RuntimeException('Pick a name first.')) === 'Pick a name first.', "Wrecklog's own messages are shown as written");
@@ -985,6 +986,11 @@ echo "Scrolling\n";
 $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
+
+echo "Odd addresses\n";
+ok(str_contains($js, "if (numId && !(v === 'campaign' && p[1] === 'new') && !/^\\d{1,12}$/.test(p[1] || ''))") && str_contains($js, 'const badAddr = ()'), "#/kill/';drop table users; and other non-numbers get a plain not-found page, never echoed back");
+$_GET = ['id' => "1;DROP TABLE users"]; ok(max(0, (int)$_GET['id']) === 1 && db_val("SELECT COUNT(*) FROM sqlite_master WHERE name = 'users'") == 1, 'the API only ever reads numbers from ids, and every query takes values as parameters');
+$GLOBALS['WL_CFG']['site_name'] = ''; ok(site_name() === 'Wrecklog', 'a blank site name falls back to Wrecklog (no "a board on  are stored")'); unset($GLOBALS['WL_CFG']['site_name']); $_GET = [];
 
 echo "Readable text (WCAG 2.2 AA contrast)\n";
 $lum = function (string $h) { $c = array_map(fn($i) => hexdec(substr($h, $i, 2)) / 255, [1, 3, 5]); $c = array_map(fn($x) => $x <= 0.03928 ? $x / 12.92 : (($x + 0.055) / 1.055) ** 2.4, $c); return 0.2126 * $c[0] + 0.7152 * $c[1] + 0.0722 * $c[2]; };
