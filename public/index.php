@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/boot.php';
 session_boot();
+register_shutdown_function(fn() => req_log('page'));
 $site = htmlspecialchars(site_name());
 // asset version: the release plus the files' own timestamps, so an update from GitHub that changes app.js
 // without a new release number still gets a fresh URL past browsers, the service worker and Cloudflare

@@ -50,15 +50,30 @@ let ME = null, CSRF = '', SITE = 'Wrecklog', SSO = true, VERSION = '', COMMIT = 
 // on a hosted board (stemp.gurista.co.uk) the page says whose board it is
 const HOSTED = document.body.dataset.site ? JSON.parse(document.body.dataset.site) : null;
 
+/* Reads that don't change from one second to the next are kept for a short while (seconds), so going back to a page,
+   or opening one a panel already asked for, is instant instead of another trip to the server. Any change (POST) or
+   history pull empties it. */
+const API_TTL = {front: 15, kill: 60, entity: 30, intel: 60, entity_kills: 30, months: 120, leaderboard: 60, entity_tops: 60, summary: 120, facts: 120,
+  calendar: 120, statbox: 60, campaigns: 30, campaign: 30, camp_kills: 30, wars: 60, war: 60, war_kills: 60, entity_wars: 60, compare: 60, trophies: 120,
+  ranks: 60, battles: 30, battle: 30, where: 60, report: 120, search: 60, item: 120, fits: 120};
+const apiCache = new Map();
 async function api(a, p = {}) {
-  const q = new URLSearchParams({a, ...p});
-  const r = await fetch('api.php?' + q, {credentials: 'same-origin'});
-  const j = await r.json().catch(() => ({error: 'The server sent something unexpected.'}));
-  if (!r.ok || j.error) throw Object.assign(new Error(j.error || 'Request failed'), {status: r.status});
-  return j;
+  const q = new URLSearchParams({a, ...p}), key = q.toString(), ttl = API_TTL[a];
+  if (a === 'pull') apiCache.clear();
+  if (ttl) { const c = apiCache.get(key); if (c && performance.now() - c.t < ttl * 1000) return JSON.parse(await c.p); }
+  const go = (async () => {
+    const r = await fetch('api.php?' + q, {credentials: 'same-origin'});
+    const txt = await r.text(); let j;
+    try { j = JSON.parse(txt); } catch (e) { j = {error: 'The server sent something unexpected.'}; }
+    if (!r.ok || j.error) throw Object.assign(new Error(j.error || 'Request failed'), {status: r.status});
+    return txt;
+  })();
+  if (ttl) { apiCache.set(key, {t: performance.now(), p: go}); go.catch(() => apiCache.delete(key)); if (apiCache.size > 120) apiCache.delete(apiCache.keys().next().value); }
+  return JSON.parse(await go);
 }
 async function post(a, body) {
   if (typeof killPre !== 'undefined') killPre.clear();
+  apiCache.clear();
   const r = await fetch('api.php?a=' + a, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF}, body: JSON.stringify(body)});
   const j = await r.json().catch(() => ({error: 'The server sent something unexpected.'}));
   if (!r.ok || j.error) throw new Error(j.error || 'Request failed');
@@ -1722,6 +1737,64 @@ function histPanel(h) {
      <label class="sub" style="display:flex;gap:6px;align-items:center">Import back to <input type="date" name="from" min="2007-12-05" value="${esc(h.from)}" class="msel"></label><button class="btn" type="submit">Set</button><span class="sub" id="histm" role="status"></span></form></div>`;
 }
 
+/* ---------- Site admin › Server: how the machine and the site are doing ---------- */
+const bytes = v => v >= 1099511627776 ? (v / 1099511627776).toFixed(1) + ' TB' : v >= 1073741824 ? (v / 1073741824).toFixed(1) + ' GB' : v >= 1048576 ? Math.round(v / 1048576) + ' MB' : Math.round((v || 0) / 1024) + ' KB';
+const dur = s => s >= 86400 ? Math.floor(s / 86400) + 'd ' + Math.floor(s % 86400 / 3600) + 'h' : s >= 3600 ? Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm' : Math.round(s / 60) + 'm';
+/** A small chart: series of {v, c (colour), kind: 'line'|'bar'}, same length, against max. */
+function srvChart(label, xs, series, max, fmt, foot) {
+  const W = 480, H = 110, n = Math.max(1, xs.length), bw = W / n;
+  const y = v => H - 4 - Math.min(1, (v || 0) / (max || 1)) * (H - 10);
+  let g = '';
+  for (const s of series) {
+    if (s.kind === 'bar') g += s.v.map((v, i) => v ? `<rect x="${(i * bw + bw * .15).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(bw * .7).toFixed(1)}" height="${(H - 4 - y(v)).toFixed(1)}" fill="${s.c}" opacity=".8"/>` : '').join('');
+    else { const pts = s.v.map((v, i) => v == null ? null : `${(i * bw + bw / 2).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean); if (pts.length > 1) g += `<polyline points="${pts.join(' ')}" fill="none" stroke="${s.c}" stroke-width="1.8" stroke-linejoin="round"/>`; }
+  }
+  const last = series.map(s => { const v = [...s.v].reverse().find(x => x != null); return `<span><i style="background:${s.c}"></i>${esc(s.name)} <b class="num">${s.show != null ? esc(s.show) : v == null ? '–' : fmt(v)}</b></span>`; }).join('');
+  return `<figure class="srvc"><figcaption>${esc(label)}</figcaption><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}, last 24 hours">
+    <line x1="0" y1="${H - 4}" x2="${W}" y2="${H - 4}" stroke="var(--ln)"/><line x1="0" y1="${y(max / 2)}" x2="${W}" y2="${y(max / 2)}" stroke="var(--ln)" stroke-dasharray="3 4"/>${g}</svg>
+    <div class="srvl">${last}<span class="sub">${esc(foot)}</span></div></figure>`;
+}
+function srvHTML(d) {
+  const now = d.now || {}, S = d.samples || [], H = d.hours || [], last = H[H.length - 1] || {}, prev = H[H.length - 2] || {};
+  const reqH = (last.n || 0) + 0, avg = last.avg ?? prev.avg, p95 = last.p95 ?? prev.p95;
+  const memP = now.memT ? Math.round(now.memU / now.memT * 100) : null, diskP = now.diskT ? Math.round((1 - now.diskF / now.diskT) * 100) : null;
+  const job = (n, t, every) => `<div class="prow"><span class="chk ${t && Date.now() / 1000 - t < every ? 'y' : 'n'}" aria-hidden="true">${t && Date.now() / 1000 - t < every ? '✓' : '!'}</span><span style="flex:1">${n}</span><span class="sub">${t ? 'ran ' + ago(t) : 'never ran'}</span></div>`;
+  // kills stored per hour, from the 5-minute samples
+  const kh = []; for (let i = 1; i < S.length; i++) { const h = Math.floor(S[i].t / 3600) * 3600, dk = Math.max(0, (S[i].kills || 0) - (S[i - 1].kills || 0)); const b = kh.find(x => x.t === h); if (b) b.v += dk; else kh.push({t: h, v: dk}); }
+  const tiles = [
+    [now.cpu == null ? '–' : now.cpu + '%', `CPU${now.cores ? ' · ' + now.cores + ' cores' : ''}${now.load != null ? ' · load ' + now.load : ''}`, now.cpu > 85],
+    [memP == null ? '–' : memP + '%', now.memT ? `Memory · ${bytes(now.memU)} of ${bytes(now.memT)}` : 'Memory', memP > 90],
+    [now.diskF ? bytes(now.diskF) : '–', `Disk free${diskP != null ? ' · ' + diskP + '% used' : ''}`, now.diskT && now.diskF / now.diskT < .08],
+    [bytes(d.db.db), `Database (${esc(d.db.driver)})${d.db.wal > 33554432 ? ' · log ' + bytes(d.db.wal) : ''}`, d.db.wal > 268435456],
+    [avg == null ? '–' : avg + ' ms', `Average answer · 95% under ${p95 == null ? '–' : p95 + ' ms'}`, p95 > 1500],
+    [now.up ? dur(now.up) : '–', 'Server up for']];
+  return `<div class="ph">Server<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">${now.t ? 'sampled ' + ago(now.t) : 'no sample yet: the feed job takes one every 5 minutes'} · ${n0(reqH)} requests this hour</span></div>
+   <div class="skv srvk">${tiles.map(([v, l, bad]) => `<div${bad ? ' class="warn"' : ''}><b class="num">${v}</b><span>${l}</span></div>`).join('')}</div>
+   <div class="srvg">
+    ${srvChart('CPU and memory', S.map(x => x.t), [{name: 'CPU', v: S.map(x => x.cpu), c: 'var(--ac)'}, {name: 'Memory', v: S.map(x => x.memT ? Math.round(x.memU / x.memT * 100) : null), c: 'var(--gold)'}], 100, v => v + '%', 'every 5 minutes, last 24 hours')}
+    ${srvChart('Requests and answer times', H.map(x => x.t), [{name: 'Requests', v: H.map(x => x.n), c: 'var(--acm)', kind: 'bar'}, {name: '95% under', show: p95 == null ? '–' : n0(p95) + ' ms', v: H.map(x => x.p95 == null ? null : x.p95 / Math.max(1, ...H.map(z => z.p95 || 0)) * Math.max(1, ...H.map(z => z.n))), c: 'var(--gold)'}],
+      Math.max(1, ...H.map(x => x.n)), v => n0(v), `per hour; the line is the slowest 5% (top: ${n0(Math.max(0, ...H.map(z => z.p95 || 0)))} ms)`)}
+    ${srvChart('Killmails stored', kh.map(x => x.t), [{name: 'Stored', v: kh.map(x => x.v), c: 'var(--kill)', kind: 'bar'}], Math.max(1, ...kh.map(x => x.v)), v => n0(v), `per hour · ${n0(now.kills || 0)} in all`)}
+   </div>
+   <div class="srvt">
+    <div><div class="ig">Slowest requests, last hour</div>${d.actions.length ? `<div class="scroll"><table class="stack"><thead><tr><th>What</th><th class="num">Count</th><th class="num">Average</th><th class="num">95% under</th><th class="num">Slowest</th></tr></thead><tbody>
+      ${d.actions.map(a => `<tr><td><code>${esc(a.what.replace(/^api:/, ''))}</code></td><td class="num">${n0(a.n)}</td><td class="num">${n0(a.avg)} ms</td><td class="num${a.p95 > 1500 ? ' bad' : ''}">${n0(a.p95)} ms</td><td class="num">${n0(a.max)} ms</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No requests yet this hour.</p>'}
+      ${(last.busy || prev.busy) ? `<p class="sub">${n0((last.busy || 0) + (prev.busy || 0))} page${(last.busy || 0) + (prev.busy || 0) === 1 ? '' : 's'} in the last two hours skipped saving a cache because a background job was writing; they didn't wait for it.</p>` : ''}
+      ${(last.err || prev.err) ? `<p class="sub" style="color:var(--losst)">${n0((last.err || 0) + (prev.err || 0))} server errors in the last two hours: see the recent log below.</p>` : ''}</div>
+    <div><div class="ig">Background jobs</div>${job('Live feed', d.jobs.feed, 300)}${job('Sync', d.jobs.sync, 1800)}${d.history.on ? job('History import', d.jobs.history, 300) : ''}
+      ${d.history.on && d.history.day ? `<p class="sub" style="margin:6px 0 0">History import is on ${esc(d.history.day)}; ${n0(d.history.kills)} killmails imported so far.</p>` : ''}
+      <div class="ig" style="margin-top:12px">Software</div>
+      <p class="sub" style="margin:0">PHP ${esc(d.php.version)} on ${esc(d.php.os)}${d.php.opcache ? ` · OPcache ${d.php.opcache.on ? `on, ${d.php.opcache.hit}% hits, ${n0(d.php.opcache.scripts)} scripts` : 'off'}` : ' · OPcache not loaded'} · ${n0(d.db.queue)} mails waiting to load${d.db.pulls ? ` · ${n0(d.db.pulls)} histories loading` : ''}</p>
+      ${d.slow.length ? `<div class="ig" style="margin-top:12px">Took over a second, last hour</div>${d.slow.map(x => `<div class="prow"><span class="sub" style="width:70px;flex:none">${ago(x.t)}</span><code style="flex:1">${esc(x.what.replace(/^api:/, ''))}</code><span class="num">${(x.ms / 1000).toFixed(1)} s</span></div>`).join('')}` : ''}</div>
+   </div>`;
+}
+let srvTimer = 0;
+async function srvLoad() {
+  clearTimeout(srvTimer);
+  const el = $('#srvp'); if (!el) return;
+  try { el.innerHTML = srvHTML(await api('admin_server')); } catch (e) { el.innerHTML = `<div class="ph">Server</div><p class="sub bpad">${esc(e.message)}</p>`; }
+  srvTimer = setTimeout(() => { if ($('#srvp') && !document.hidden) srvLoad(); else if ($('#srvp')) srvTimer = setTimeout(srvLoad, 30000); }, 30000);
+}
 async function viewAdmin() {
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
   let d;
@@ -1733,6 +1806,7 @@ async function viewAdmin() {
   const c = d.counts, a = d.access;
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Site admin${ME && ME.waiting ? `<a class="admwait" href="#admsites">${ME.waiting} board${ME.waiting > 1 ? 's' : ''} waiting</a>` : ''}</h1><div class="sub">Setup checks, who can log in, and every board and pilot on ${esc(SITE)}.</div></div></div>
    <div class="skv"><div><b class="num">${n0(c.killmails)}</b><span>Killmails · ${n0(c.private)} private</span></div><div><b class="num">${n0(c.queue)}</b><span>Waiting to load</span></div><div><b class="num">${n0(c.boards)}</b><span>Boards</span></div><div><b class="num">${n0(c.users)}</b><span>Pilots logged in</span></div><div><b class="num">${c.dbMB ?? '—'} MB</b><span>Database</span></div><div><b class="num">${c.models} · ${c.modelMB} MB</b><span>3D models cached</span></div></div>
+   <div class="pn srvp" id="srvp"><div class="ph">Server</div><p class="sub bpad">Loading…</p></div>
    <div class="pn" id="admsites"></div>
    <div id="admlook" class="admlook"></div>
    <div class="sgrid">
@@ -1751,6 +1825,7 @@ async function viewAdmin() {
    <div class="pn" style="margin-top:14px"><div class="ph">Pilots · ${d.users.length}</div><div class="scroll"><table class="stack"><thead><tr><th>Pilot</th><th>Corporation</th><th>Alt of</th><th>Sync</th><th>Last login</th><th></th></tr></thead><tbody>
     ${d.users.map(u => `<tr><td><a href="#/character/${u.id}">${esc(u.name)}</a>${u.admin ? ` <span class="chip">${d.ownerLocked ? 'Site owner' : 'Admin'}</span>` : ''}</td><td>${esc(u.corp)}</td><td>${esc(u.main || '')}</td><td>${u.sync ? 'On' : '—'}</td><td>${u.last ? ago(u.last) : ''}</td><td>${d.ownerLocked || (ME && u.id === ME.id) ? '' : `<button class="btn" type="button" data-ua="${u.id}" data-do="${u.admin ? 'unadmin' : 'admin'}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}</td></tr>`).join('')}</tbody></table></div></div>
    <div class="pn" style="margin-top:14px"><div class="ph">Recent log</div><pre style="border:0;max-height:360px">${esc(d.log.join('\n') || 'Nothing logged yet.')}</pre></div></div>`;
+  srvLoad();
   $('#accf').onsubmit = async ev => {
     ev.preventDefault(); const f = ev.target; $('#accm').textContent = 'Saving…';
     try { const r = await post('admin_access', {mode: f.mode.value, list: f.list.value}); $('#accm').textContent = r.missed.length ? 'Saved. Not found: ' + r.missed.join(', ') : 'Saved.'; } catch (x) { $('#accm').textContent = x.message; }

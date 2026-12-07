@@ -25,6 +25,7 @@ function need_admin(?array $u): void {
 function int_arg(string $k): int { return max(0, (int)($_GET[$k] ?? 0)); }
 
 $a = $_GET['a'] ?? '';
+register_shutdown_function(fn() => req_log('api:' . (is_string($a) ? $a : '')));   // timings for Site admin › Server
 $u = current_user();
 $body = [];
 // a hosted board (stemp.gurista.co.uk): its own logins, only for its admin panel and members-only viewing.
@@ -44,8 +45,9 @@ if ($SITE) {
 const API_READS = ['me', 'front', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
-    'watchlist', 'watch_feed', 'admin', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
+    'watchlist', 'watch_feed', 'admin', 'admin_server', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') $GLOBALS['WL_SOFT'] = true;   // see db_soft(): reads never wait long on a busy database
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // a browser always says where a POST came from: refuse ones sent from another site
     $org = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
@@ -349,6 +351,9 @@ try {
             $missed = admin_set_access((string)($body['mode'] ?? 'any'), (string)($body['list'] ?? ''));
             out(['ok' => true, 'missed' => $missed]);
 
+        case 'admin_server':
+            need_admin($u);
+            out(admin_server());
         case 'admin_history':
             need_admin($u);
             $s = hist_state();

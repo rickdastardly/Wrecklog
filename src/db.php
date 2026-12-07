@@ -16,6 +16,10 @@ function db(): PDO {
         // background jobs can wait longer for a busy database than a page someone is looking at
         $pdo->exec('PRAGMA busy_timeout = ' . (PHP_SAPI === 'cli' ? 60000 : 10000));
         $pdo->exec('PRAGMA foreign_keys = ON');
+        // reads straight from memory-mapped pages and a bigger page cache: most page views only read
+        $pdo->exec('PRAGMA mmap_size = 268435456');
+        $pdo->exec('PRAGMA cache_size = ' . (PHP_SAPI === 'cli' ? -65536 : -16384));
+        $pdo->exec('PRAGMA temp_store = MEMORY');
     }
     db_migrate($pdo);
     return $pdo;
@@ -63,8 +67,24 @@ function db_upsert(string $table, array $row, array $keys): void {
         $set = $upd ? implode(',', array_map(fn($c) => "$c = VALUES($c)", $upd)) : $keys[0] . ' = ' . $keys[0];
         $sql = "INSERT INTO $table (" . implode(',', $cols) . ") VALUES ($ph) ON DUPLICATE KEY UPDATE $set";
     }
-    db_q($sql, array_values($row));
+    db_soft(fn() => db_q($sql, array_values($row)));
 }
+/*
+ * Page views that only read still save small things on the way: caches, and names and types fetched from ESI. While a
+ * background job is writing, those saves would wait their turn and hold the page up (up to busy_timeout). Reads on the
+ * web (GET) run in soft mode: such a save waits a moment at most, and if the database is still busy it is skipped (it's a
+ * cache, made again next time). Changes people make (POST), background jobs and anything in a transaction always wait.
+ */
+function db_soft(callable $f): void {
+    if (empty($GLOBALS['WL_SOFT']) || db_in_tx() || !db_is_sqlite()) { $f(); return; }
+    $p = db();
+    $p->exec('PRAGMA busy_timeout = ' . (empty($GLOBALS['WL_SOFT_SKIPS']) ? 400 : 0));   // once busy, the rest of this page doesn't wait at all
+    try { $f(); }
+    catch (PDOException $e) { if (!preg_match('/locked|busy/i', $e->getMessage())) throw $e; $GLOBALS['WL_SOFT_SKIPS'] = ($GLOBALS['WL_SOFT_SKIPS'] ?? 0) + 1; }
+    finally { $p->exec('PRAGMA busy_timeout = 10000'); }
+}
+/** Background jobs: after a write transaction, a short pause, so a page waiting to save something gets its turn. */
+function db_yield(int $ms = 40): void { if (PHP_SAPI === 'cli' && db_is_sqlite()) usleep($ms * 1000); }
 function db_insert_ignore(string $table, array $row): bool {
     $cols = array_keys($row);
     $ph = implode(',', array_fill(0, count($cols), '?'));

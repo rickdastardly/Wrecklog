@@ -423,6 +423,20 @@ Past months are worked out once and kept; the current month refreshes every ten 
 
 Hosted boards can also post the report to their Discord channel: tick **Monthly report** under their admin panel › Discord. It goes out in the first days of each month, covering the month just finished.
 
+## Server statistics
+
+Site admin opens with a **Server** panel, refreshed every 30 seconds while it's open:
+
+- **The machine:** CPU, memory, free disk, database size and how long the server has been up, with 24-hour charts. The feed job takes a sample every 5 minutes (on Windows it asks PowerShell, on Linux and Docker it reads `/proc`).
+- **The site:** requests per hour and how long they take (the average, and the time 95% of them finish under), the slowest kinds of request in the last hour, and anything that took over a second. Each page and API request adds one line to `data/stats/req-<hour>.tsv`; the sync job deletes them after two days.
+- **The work:** killmails stored per hour, the background jobs' last runs, the history import's progress, PHP and OPcache, and mails waiting to load.
+
+## Speed
+
+- While the history import or the feed is saving killmails, a page that only reads never waits on them: small saves it would make on the way (caches, names fetched from ESI) are skipped if the database is busy, and made next time. The background jobs keep each save short (a quarter of a second) and pause between them.
+- SQLite reads use memory-mapped pages and a larger cache.
+- The browser keeps what it has just loaded for a short while (15 seconds to 2 minutes, depending on the page), so going back to a page is instant. Any change you make clears it.
+
 ## Locking Site admin to your character
 
 Set `OWNER_ID` in `.env` (or `owner_id` in `src/config.php`) to your character's ID: the number in its zKillboard address. For Rick Dastardly that's `OWNER_ID=825291091`. Then:

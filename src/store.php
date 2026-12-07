@@ -153,6 +153,7 @@ function pack_compact(float $until, int $minAge = 3600): int {
         $ids = array_slice($ids, 0, $full);
         $pdo = db(); db_begin();
         try { $n += pack_ids($ids); db_commit(); } catch (Throwable $e) { db_rollback(); throw $e; }
+        db_yield();
         kv_set('pack_cursor', end($ids));
     }
     return $n;

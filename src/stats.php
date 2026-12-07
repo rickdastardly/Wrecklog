@@ -100,7 +100,7 @@ function item_backfill(float $until): int {
     $sb = kv_get('stat_bf');
     $n = 0;
     while (microtime(true) < $until) {
-        $rows = db_all('SELECT * FROM killmails WHERE id > ? ORDER BY id LIMIT 500', [$s['cur']]);
+        $rows = db_all('SELECT * FROM killmails WHERE id > ? ORDER BY id LIMIT 200', [$s['cur']]);
         if (!$rows) { $s['done'] = time(); wl_log("items: counted the items of {$s['n']} older mails"); break; }
         db_begin();
         try {
@@ -116,6 +116,7 @@ function item_backfill(float $until): int {
             kv_set('item_bf', $s);
             db_commit();
         } catch (Throwable $e) { db_rollback(); throw $e; }
+        db_yield();
     }
     kv_set('item_bf', $s);
     item_bf(true);
@@ -183,7 +184,7 @@ function stat_backfill(float $until): int {
     if (!$s || !empty($s['done'])) return 0;
     $n = 0;
     while (microtime(true) < $until) {
-        $rows = db_all('SELECT * FROM killmails WHERE id > ? ORDER BY id LIMIT 500', [$s['cur']]);
+        $rows = db_all('SELECT * FROM killmails WHERE id > ? ORDER BY id LIMIT 200', [$s['cur']]);
         if (!$rows) { $s['done'] = time(); wl_log("stats: counted {$s['n']} older mails"); break; }
         db_begin();
         try {
@@ -197,6 +198,7 @@ function stat_backfill(float $until): int {
             kv_set('stat_bf', $s);
             db_commit();
         } catch (Throwable $e) { db_rollback(); throw $e; }
+        db_yield();
     }
     kv_set('stat_bf', $s);
     return $n;

@@ -970,3 +970,15 @@ body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25)
 .sk:not(.empty){box-shadow:inset 0 0 0 2px var(--bg),inset 0 0 0 3px color-mix(in srgb,var(--sc,#5fb4d6) 55%,transparent),0 0 10px color-mix(in srgb,var(--sc,#5fb4d6) 22%,transparent)}
 .sk:not(.empty):hover{box-shadow:inset 0 0 0 2px var(--bg),inset 0 0 0 3px var(--sc,#5fb4d6),0 0 14px color-mix(in srgb,var(--sc,#5fb4d6) 45%,transparent)}
 .sk.on{box-shadow:0 0 0 2px #5fb4d699,0 0 16px color-mix(in srgb,var(--ac) 67%,transparent)}
+/* Site admin › Server */
+.srvk>div.warn b{color:var(--losst)}
+.srvg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--ln);border-block:1px solid var(--ln)}
+.srvc{margin:0;padding:10px 12px;background:var(--pa)}
+.srvc figcaption{font:600 0.875rem "Saira Semi Condensed",sans-serif;color:var(--hi);margin-bottom:6px}
+.srvc svg{display:block;width:100%;height:110px}
+.srvl{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:0.8438rem;color:var(--dim)}
+.srvl i{display:inline-block;width:10px;height:3px;margin-right:5px;vertical-align:middle}
+.srvl b{color:var(--hi)}
+.srvt{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;padding:12px}
+.srvt td.bad{color:var(--losst)}
+@media(max-width:900px){.srvg,.srvt{grid-template-columns:minmax(0,1fr)}}

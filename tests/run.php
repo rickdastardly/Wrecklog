@@ -989,6 +989,34 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Speed and server statistics\n";
+if (db_is_sqlite()) {
+    $other = new PDO((string)cfg('db_dsn')); $other->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $other->exec('PRAGMA busy_timeout = 5000');
+    $other->exec('BEGIN IMMEDIATE'); $other->exec("INSERT OR REPLACE INTO kv (k, v) VALUES ('lockholder', '1')");
+    $GLOBALS['WL_SOFT'] = true; $GLOBALS['WL_SOFT_SKIPS'] = 0; $t = microtime(true); $threw = false;
+    try { kv_set('softtest', ['at' => time()]); kv_set('softtest2', 1); } catch (Throwable $e) { $threw = true; }
+    $softMs = (microtime(true) - $t) * 1000; $skips = $GLOBALS['WL_SOFT_SKIPS'];
+    $GLOBALS['WL_SOFT'] = false; $GLOBALS['WL_SOFT_SKIPS'] = 0;
+    $other->exec('ROLLBACK'); $other = null;
+    ok(!$threw && $skips === 2 && $softMs < 900, sprintf('while a background job holds the database, a page skips its cache saves instead of waiting (2 saves skipped in %d ms, was up to 10 s)', $softMs));
+    kv_set('softtest', ['ok' => 1]); ok(kv_get('softtest') === ['ok' => 1] && db_val("SELECT COUNT(*) FROM kv WHERE k = 'lockholder'") == 0, 'and saves normally once it is free'); db_q("DELETE FROM kv WHERE k LIKE 'softtest%'");
+}
+$hist = file_get_contents("$root/src/history.php");
+ok(str_contains($hist, 'if (microtime(true) - $t0 > 0.25) { stat_flush(); db_commit(); db_yield(); db_begin();') && str_contains(file_get_contents("$root/src/db.php"), "PRAGMA mmap_size"), 'the history import commits every quarter second and pauses, so pages get their turn; reads use memory-mapped pages');
+ok(str_contains($js, 'const API_TTL = {') && str_contains($js, 'apiCache.clear();') && str_contains($js, "if (a === 'pull') apiCache.clear();"), 'pages already seen open instantly for a short while (cleared by any change)');
+$_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 0.25;
+@unlink(srv_dir() . '/req-' . gmdate('YmdH') . '.tsv');
+req_log('api:kill'); req_log('page'); req_log('api:<script>');
+$rl = file(srv_dir() . '/req-' . gmdate('YmdH') . '.tsv', FILE_IGNORE_NEW_LINES);
+ok(count($rl) === 3 && preg_match('~^\d+\tapi:kill\t2\d\d\t200\t0$~', $rl[0]) && str_contains($rl[2], "\tapi:script\t"), 'each request is timed into a small hourly file (names cleaned)');
+$mach = srv_machine();
+ok(isset($mach['diskF'], $mach['diskT']) && (PHP_OS_FAMILY !== 'Linux' || isset($mach['cpu'], $mach['memT'], $mach['up'])), 'the feed job can read CPU, memory, uptime and disk (Windows asks PowerShell, Linux reads /proc)');
+kv_set('srv_samples', []); srv_sample(); srv_sample();
+$as = admin_server();
+ok(count(kv_get('srv_samples')) === 1 && $as['now']['kills'] >= 0 && count($as['hours']) === 24 && ($as['hours'][23]['n'] ?? 0) >= 3 && $as['actions'] && isset($as['php']['version'], $as['db']['db'], $as['jobs']['feed']), 'Site admin › Server: a sample every 5 minutes, 24 hours of request timings, slowest requests, jobs, PHP and database');
+ok(str_contains(file_get_contents("$root/public/api.php"), "register_shutdown_function(fn() => req_log('api:'") && str_contains(file_get_contents("$root/cron/feed.php"), 'srv_sample()') && str_contains($js, "api('admin_server')"), 'requests are timed, the feed job samples the server, and the panel refreshes itself');
+@unlink(srv_dir() . '/req-' . gmdate('YmdH') . '.tsv'); kv_set('srv_samples', []);
+
 echo "Kill page layout and the 3D wheel\n";
 ok(str_contains($js, '<div class="kcol kl">') && str_contains($js, '<div class="kcol kr">') && str_contains($css, '@media(max-width:900px){.kcol{display:contents}.kfit{order:1}.kfacts{order:2}.kitems{order:3}.krest{order:4}}'), 'the items list sits right under the fitting wheel (two independent columns), and phones keep fitting, facts, items order');
 ok(str_contains($css, '.sk .mi{width:70%;height:70%') && str_contains($css, 'clip-path:polygon(0 0,27% 0,0 27%);transform:scale(1.6)') && str_contains($js, '<span class="mtag"') && str_contains($js, '--sc:${SLOT_C[o.g] || \'#5fb4d6\'}'), "module icons keep their size; CCP's own tech/faction corner is drawn larger over them, and slots are ringed in their colour");
