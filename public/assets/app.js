@@ -543,7 +543,7 @@ function lookEditor(host, d, save, upload, cutter) {
       <div class="ph">Background</div><div class="bpad">
       <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg?r=3" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
-      ${g.kind === 'ship' ? `<p class="hint">Ship${cutter ? '' : ", from CCP's image server"}</p><p class="hint cutm" role="status"></p><div class="bgs ships">${d.ships.map(sh => `<label class="bgt"><input type="radio" name="ship" value="${sh.id}" ${+g.id === sh.id ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt=""><span>${esc(sh.name)}</span></label>`).join('')}</div>` : ''}
+      ${g.kind === 'ship' ? `<p class="hint">${cutter ? 'Ship' : "Ship, from CCP's image server"}</p><p class="hint cutm" role="status"></p><div class="bgs ships">${d.ships.map(sh => `<label class="bgt"><input type="radio" name="ship" value="${sh.id}" ${+g.id === sh.id ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt=""><span>${esc(sh.name)}</span></label>`).join('')}</div>` : ''}
       ${g.kind === 'upload' ? `<div class="bgup">${g.file ? `<img src="${base}bg.php?f=${encodeURIComponent(g.file)}" alt="Your background" width="240" height="135">` : ''}<div><p class="hint">An EVE screenshot or wallpaper: JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB.</p>
         <label class="btn pri up">${g.file ? 'Upload a different picture' : 'Upload a picture'}<input type="file" name="bgfile" accept="image/jpeg,image/png,image/webp" hidden></label> <span class="msg upm" role="status"></span></div></div>` : ''}
       ${g.kind !== 'none' ? `<label>How dark behind the panels <span class="hint">${g.dim}%</span><input type="range" name="dim" min="30" max="92" step="2" value="${g.dim}"></label>` : ''}
@@ -1682,14 +1682,15 @@ function viewLogin(what) {
 }
 
 /* ---------- site admin ---------- */
-function updPanel(u) {
+function updPanel(u, done = null) {
   const inst = u.installed || {};
   const short = s => s ? s.slice(0, 7) : '';
   if (!u.configured) return `<div class="ph">Updates</div><div class="st"><p style="margin:0">Not set up. Once Wrecklog is on GitHub, set <code>update_repo</code> to <code>owner/name</code> in src/config.php (Docker: <code>UPDATE_REPO</code> in .env). The site then checks every 6 hours and lists what changed since your last update.</p><p class="sub" style="margin:8px 0 0">Version ${esc(u.version)}${inst.sha ? ' · commit ' + short(inst.sha) : ''}</p></div>`;
   const busy = u.requested || u.running;
   const last = u.last;
   let state;
-  if (busy) state = 'Installing…';
+  const to = u.head && /^(\d+\.\d+\.\d+)/.exec(u.head.msg || '');
+  if (busy) state = `Installing${to ? ' ' + to[1] : ''}…`;
   else if (u.error) state = 'Could not check';
   else if (u.available) state = u.ahead ? `${u.ahead} change${u.ahead > 1 ? 's' : ''} available` : 'Update available';
   else state = 'Up to date';
@@ -1699,6 +1700,7 @@ function updPanel(u) {
   if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. Press Update now again in a minute, or run <code>php cron/update.php --apply</code> on the server.`);
   return `<div class="ph">Updates<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="st">
     <div class="grid2 g4"><div><b class="num">${inst.sha ? short(inst.sha) : 'zip'}</b><span>Installed${inst.at ? ' · ' + ago(inst.at) : ''}</span></div><div><b class="num">${u.head ? short(u.head.sha) : '—'}</b><span>Newest on GitHub${u.head ? ' · ' + tEVE(u.head.date).slice(0, 10) : ''}</span></div><div><b class="num">${esc(u.branch || '')}</b><span>${esc(u.repo || '')}</span></div><div><b class="num">${u.checked ? ago(u.checked) : 'never'}</b><span>Last checked</span></div></div>
+    ${done && done.last && done.last.ok ? `<div class="updok" role="status"><span aria-hidden="true">✓</span><div><b>Wrecklog${done.to ? ' ' + esc(done.to) : ''} is installed</b><span class="sub">${n0(done.last.changed)} file${done.last.changed === 1 ? '' : 's'} changed${done.last.removed ? ', ' + n0(done.last.removed) + ' removed' : ''}. This page is still the old version until you reload.</span></div><button class="btn pri" type="button" data-reload2>Reload now</button></div>` : ''}
     ${busy ? `<div id="updprog" class="updprog" role="status" aria-live="polite">${updProgHTML({busy: true, requested: u.requested, running: u.running, prog: null, now: Date.now() / 1000})}</div>` : ''}
     ${u.error ? `<div class="flash err">${esc(u.error)}</div>` : ''}
     ${last && !last.ok ? `<div class="flash err">The last update failed: ${esc(last.error)}</div>` : ''}
@@ -1710,6 +1712,7 @@ function updPanel(u) {
     <p class="sub" style="margin:10px 0 0">Updates never touch your settings or data: <code>src/config.php</code>, <code>.env</code> and <code>data/</code> are left alone.</p></div>`;
 }
 function wireUpd() {
+  $$('[data-reload2]').forEach(b => b.onclick = () => location.reload());
   $$('[data-upd]').forEach(b => b.onclick = async () => {
     b.disabled = true; $('#updm').textContent = b.dataset.upd === 'check' ? 'Asking GitHub…' : 'Queued…';
     try { await post('admin_update', {do: b.dataset.upd}); } catch (x) { $('#updm').textContent = x.message; b.disabled = false; return; }
@@ -1730,16 +1733,32 @@ function updProgHTML(st) {
      return `<li class="${i < cur ? 'y' : i === cur ? 'on' : ''}"><span aria-hidden="true">${i < cur ? '✓' : i === cur ? '●' : '○'}</span>${l}<b class="num">${i < cur ? '100%' : i === cur ? Math.round(f * 100) + '%' : ''}</b></li>`; }).join('')}</ol>
    ${quiet ? `<p class="sub" style="margin:6px 0 0">No progress for ${Math.round(st.now - p.at)} seconds. A slow file can hold it up for a while; if it stays like this for several minutes, check the log.</p>` : ''}`;
 }
-let updTimer = null;
-function pollUpd() {
-  clearTimeout(updTimer);
-  updTimer = setTimeout(async () => {
-    if (!$('#updp')) return;
-    // while it installs: the small status every second; once done, the whole panel again
-    try { const st = await api('admin_update_status'); if (st.busy) { const el = $('#updprog'); if (el) el.innerHTML = updProgHTML(st); pollUpd(); return; } } catch (e) { pollUpd(); return; }
-    try { const d = await api('admin'); $('#updp').innerHTML = updPanel(d.update); wireUpd(); if (d.update.requested || d.update.running) pollUpd(); else { await loadMe(); if (d.update.last && d.update.last.ok) $('#updm').textContent = 'Installed. Reload the page to use the new version.'; } } catch (x) { pollUpd(); }
-  }, 1000);
+/* While an update installs, one poller keeps everything showing it in step: the bar along the top of every page, the
+   progress block in Site admin › Updates and the Updates entry in the Site admin menu. */
+let updWatchT = 0;
+async function updWatch() {
+  clearTimeout(updWatchT);
+  let st; try { st = await api('admin_update_status'); } catch (e) { updWatchT = setTimeout(updWatch, 3000); return; }
+  const p = st.prog || {}, pct = st.busy ? (p.step === 'queued' || !p.step ? 0 : Math.round(p.pct || 0)) : 100;
+  const ub = $('#updbar'), el = $('#updprog'), chip = $('.bnav a[data-at="updates"]');
+  if (st.busy) {
+    if (ub && $('.ubp', ub)) { $('.ubp', ub).textContent = p.step === 'queued' || !p.step ? 'waiting for the background job' : `${pct}% · ${p.detail || ''}`; $('.ubbar i', ub).style.width = pct + '%'; }
+    if (el) el.innerHTML = updProgHTML(st);
+    if (chip) chip.innerHTML = `Updates <span class="chip">${pct}%</span>`;
+    updWatchT = setTimeout(updWatch, 1000);
+    return;
+  }
+  // finished (or failed): say so everywhere, and offer the reload that starts the new version in this browser
+  const ok = st.last && st.last.ok;
+  if (ub) { ub.hidden = false; ub.classList.toggle('bad', !ok); ub.innerHTML = ok
+    ? `<div class="wrap"><span><b>Wrecklog${st.to ? ' ' + esc(st.to) : ''} is installed.</b> ${n0(st.last.changed)} file${st.last.changed === 1 ? '' : 's'} changed. Reload to use it.</span><button class="btn pri" type="button" data-reload>Reload now</button></div>`
+    : `<div class="wrap"><span><b>The update didn't install.</b> ${esc(st.last ? st.last.error || '' : '')}</span><a class="btn" href="#/admin/updates">Details</a></div>`;
+    const rb = $('[data-reload]', ub); if (rb) rb.onclick = () => location.reload(); }
+  if (chip) chip.textContent = 'Updates';
+  if ($('#updp')) { try { const d = await api('admin'); $('#updp').innerHTML = updPanel(d.update, st); wireUpd(); } catch (e) {} }
 }
+let updTimer = null;
+function pollUpd() { updWatch(); }
 
 function histPanel(h) {
   if (!h || !h.enabled) return `<div class="ph">Full history import</div><p class="sub" style="padding:12px 14px;margin:0">Off. Set <code>history_import</code> to <code>true</code> in src/config.php to import every killmail since ${'2007'}.</p>`;
@@ -1990,7 +2009,8 @@ function drawAcct() {
   if (ub) {
     const u = ME && ME.update;
     ub.hidden = !(u && u.available);
-    if (u && u.available) ub.innerHTML = `<div class="wrap"><span><b>Wrecklog update available</b>${u.ahead ? ` · ${u.ahead} change${u.ahead > 1 ? 's' : ''} since your last update` : ''}${u.requested ? ' · installing' : ''}</span><a class="btn" href="#/admin">Review</a></div>`;
+    if (u && u.available) ub.innerHTML = `<div class="wrap"><span><b>${u.to ? `Wrecklog ${esc(u.to)} is available` : 'Wrecklog update available'}</b>${u.ahead ? ` · ${u.ahead} change${u.ahead > 1 ? 's' : ''} since your last update` : ''}</span><a class="btn" href="#/admin/updates">Review</a></div>`;
+    if (u && u.requested) { ub.hidden = false; ub.innerHTML = `<div class="wrap"><span><b>Installing Wrecklog${u.to ? ' ' + esc(u.to) : ''}…</b> <span class="ubp">starting</span></span><span class="pbar ubbar"><i style="width:0"></i></span><a class="btn" href="#/admin/updates">Details</a></div>`; updWatch(); }
   }
   const fv = $('#ver'); if (fv) fv.textContent = VERSION ? `Wrecklog ${VERSION}${COMMIT ? ' · ' + COMMIT : ''}` : '';
   $('#nav-me').hidden = !ME; $('#nav-watch').hidden = !ME; $('#nav-corp').hidden = true;

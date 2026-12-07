@@ -95,7 +95,10 @@ function upd_prog(string $step, float $frac = 0, string $detail = '', bool $forc
     $last = $now; $lastStep = $step;
     [$a, $b] = UPD_STEPS[$step] ?? [0, 100];
     $frac = max(0, min(1, $frac));
-    kv_set('update_prog', ['step' => $step, 'frac' => round($frac, 3), 'pct' => round($a + ($b - $a) * $frac, 1), 'detail' => $detail, 'at' => time()]);
+    $pct = round($a + ($b - $a) * $frac, 1);
+    kv_set('update_prog', ['step' => $step, 'frac' => round($frac, 3), 'pct' => $pct, 'detail' => $detail, 'at' => time()]);
+    // run by hand (php cron/update.php --apply): the same progress, as one line that redraws itself
+    if (!empty($GLOBALS['WL_UPD_ECHO'])) { $w = 30; $f = (int)round($pct / 100 * $w); fwrite(STDOUT, sprintf("\r[%s%s] %3d%%  %-60s", str_repeat('#', $f), str_repeat('-', $w - $f), $pct, substr($detail, 0, 60)) . ($step === 'finish' && $frac >= 1 ? "\n" : '')); }
 }
 function upd_apply(?string $root = null, ?string $sha = null): array {
     $root ??= WL_ROOT;

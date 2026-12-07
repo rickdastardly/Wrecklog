@@ -1002,3 +1002,11 @@ html.rm .updpb i,html.rm .updpb.wait i{transition:none;animation:none}
 .updsteps li b{margin-left:auto;font-weight:600}
 .updsteps li.y{color:var(--ink)}.updsteps li.y span{color:var(--kill2)}
 .updsteps li.on{color:var(--hi)}.updsteps li.on span{color:var(--ac)}
+.updbar .ubbar{flex:1 1 160px;max-width:320px;height:8px;margin-left:auto}
+.updbar .ubp{color:var(--ink);font-size:0.875rem}
+.updbar.bad{background:linear-gradient(90deg,var(--lossk),var(--pb));border-bottom-color:var(--lossb)}
+.updok{display:flex;align-items:center;gap:14px;margin:14px 0 4px;padding:12px 14px;border:1px solid var(--killb);background:var(--killk)}
+.updok>span{font-size:1.5rem;color:var(--kill2)}
+.updok>div{display:grid;gap:2px;flex:1;min-width:0}
+.updok b{color:var(--hi);font:600 1.0625rem "Saira Semi Condensed",sans-serif}
+@media(max-width:600px){.updbar .wrap{flex-wrap:wrap}.updbar .ubbar{max-width:none;order:3;flex-basis:100%}}

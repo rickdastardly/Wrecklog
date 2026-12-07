@@ -74,7 +74,7 @@ try {
             $vb = viewer_boards($u);
             out(['user' => $u ? ['id' => (int)$u['character_id'], 'name' => $u['name'], 'corp' => ent_ref(names_map([$u['corp_id']]), $u['corp_id']), 'ally' => $u['ally_id'] ? ent_ref(names_map([$u['ally_id']]), $u['ally_id']) : null,
                 'scopes' => array_values(array_filter(explode(' ', (string)$u['scopes']))), 'synced' => (int)$u['last_sync'], 'director' => user_is_director($u), 'sync' => !empty($u['refresh']), 'admin' => !empty($u['is_admin']), 'alts' => count(account_ids($u)) - 1, 'waiting' => !empty($u['is_admin']) ? (int)db_val("SELECT COUNT(*) FROM sites WHERE status = 'pending'") : 0,
-                'update' => !empty($u['is_admin']) && ($us = kv_get('update')) ? ['available' => !empty($us['available']), 'ahead' => $us['ahead'] ?? null, 'requested' => !empty($us['requested'])] : null,
+                'update' => !empty($u['is_admin']) && ($us = kv_get('update')) ? ['available' => !empty($us['available']), 'ahead' => $us['ahead'] ?? null, 'requested' => !empty($us['requested']) || !empty($us['running']), 'to' => preg_match('/^(\d+\.\d+\.\d+)/', (string)($us['head']['msg'] ?? ''), $vm) ? $vm[1] : null] : null,
                 'corps' => array_map(fn($c) => ent_ref(names_map([$c]), $c), array_values(array_filter(account_corps($u), fn($c) => $c >= 98000000 && board_get('corp', $c))))] : null,
                 'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => $u && site_admin_ok($u) ? WL_VERSION : '', 'commit' => $u && site_admin_ok($u) ? substr((string)(upd_installed()['sha'] ?? ''), 0, 7) : '',
                 // (the exact version is the site admin's business)
@@ -378,6 +378,7 @@ try {
             need_admin($u);
             $us = kv_get('update', []);
             out(['busy' => !empty($us['requested']) || !empty($us['running']), 'requested' => (int)($us['requested'] ?? 0), 'running' => (int)($us['running'] ?? 0),
+                'to' => preg_match('/^(\d+\.\d+\.\d+)/', (string)($us['head']['msg'] ?? ''), $vm) ? $vm[1] : null, 'version' => WL_VERSION,
                 'prog' => kv_get('update_prog'), 'last' => $us['last'] ?? null, 'now' => time()]);
 
         case 'admin_board':

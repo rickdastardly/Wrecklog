@@ -14,5 +14,7 @@ if ($s['ahead']) foreach ($s['commits'] as $c) echo "  {$c['sha']}  {$c['msg']}\
 if (!in_array('--apply', $argv, true)) exit("Run with --apply to install.\n");
 $lock = fopen(WL_ROOT . '/data/feed.lock', 'c');
 flock($lock, LOCK_EX);
+$GLOBALS['WL_UPD_ECHO'] = true;   // show the progress bar in the console
 $r = upd_apply();
+$GLOBALS['WL_UPD_ECHO'] = false; echo "\n";
 echo $r['ok'] ? "Updated: {$r['changed']} files changed, {$r['removed']} removed.\n" . ($r['rebuild'] ? "This update changed the Docker setup: run docker compose up -d --build\n" : '') . ($r['setup'] ? "This update changed windows\\setup.ps1: run it again\n" : '') : "Update failed: {$r['error']}\n";
