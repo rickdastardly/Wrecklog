@@ -58,6 +58,7 @@ if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetc
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
 <body data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
+<a class="skip" href="#main">Skip to content</a>
 <header class="top">
  <div class="wrap">
   <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= $logo ?>" width="30" height="30" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><?php if ($icon): ?><img class="bico<?= main_icon_small() ? ' px' : '' ?>" src="<?= htmlspecialchars($icon) ?>" width="26" height="26" alt=""><?php else: ?><svg class="bico" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg><?php endif ?><?= $site ?></a><?php endif ?>

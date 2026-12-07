@@ -1880,6 +1880,7 @@ async function loadMe() {
 }
 
 /* ---------- router ---------- */
+let lastPath = null;
 async function route() {
   const raw = location.hash.replace(/^#\/?/, ''), [path, qs] = raw.split('?'), q = new URLSearchParams(qs || ''), p = path.split('/').filter(Boolean);
   const S = sv(); if (S) S.setActive(false);
@@ -1920,6 +1921,11 @@ async function route() {
   } catch (e) { main().innerHTML = HOSTED && e.status === 403 && /members only/i.test(e.message) ? membersGate() : errBox(e); }
   restoreScroll();
   document.title = (document.querySelector('h1')?.textContent || '').trim() + ' · ' + SITE;
+  // a new page (not a filter or tab on the same one): move focus to its heading, so screen readers announce it and
+  // keyboard users carry on from the top of the content instead of the link they pressed in the old page
+  const ae = document.activeElement;
+  if (lastPath !== null && path !== lastPath && !(ae && ae.matches('input,select,textarea,[contenteditable]'))) { const h1 = main().querySelector('h1'); if (h1) { h1.tabIndex = -1; h1.focus({preventScroll: true}); } }
+  lastPath = path;
   if (canShare()) for (const id of ['clink', 'elink', 'b-brlink', 'b-link', 'rshare']) { const b = $('#' + id); if (b && /copy/i.test(b.textContent)) b.textContent = 'Share'; }
 }
 const badAddr = () => `<div class="wrap"><div class="khead"><div><h1>Not found</h1><div class="sub">There's nothing at this address. Pages for a kill, pilot, corporation, ship or system end in its number, like #/kill/123456789.</div></div></div><p><a class="btn pri" href="#/">Back to the latest kills</a></p></div>`;
@@ -2137,6 +2143,8 @@ function restoreScroll() {
   go();
 }
 addEventListener('hashchange', route);
+// "Skip to content": the first thing a keyboard user reaches. A plain #main link would be read as a page address here.
+{ const sk = $('.skip'); if (sk) sk.onclick = e => { e.preventDefault(); const t = main().querySelector('h1') || main(); t.tabIndex = -1; t.focus(); }; }
 /* keyboard shortcuts: / search, j/k move through kills, ←/→ older and newer kill, ? help */
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
