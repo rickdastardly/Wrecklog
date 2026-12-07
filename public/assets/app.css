@@ -882,3 +882,15 @@ img.bico{object-fit:contain}
 @media(hover:none) and (max-width:600px){.mvarr{display:none}}
 
 .minfo .ic .mi{width:44px;height:44px}
+/* WCAG 2.2 target size: attacker names are links stacked right above corp links; give each a 24px tall hit area without moving the text */
+.att .n a{display:inline-block;padding:4px 0;margin:-4px 0}
+/* WCAG reflow: nothing scrolls sideways at 320px wide */
+.placeg{grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+@media(max-width:380px){.sbox{padding:8px 4px 6px;overflow-x:auto}.sbt th,.sbt td{padding:4px 2px}}
+/* WCAG 1.4.11: a field's edge is what shows it's a field, so it gets 3:1 against the panel (every theme sets --ln2 and --dim) */
+body{--fld:color-mix(in srgb,var(--dim) 72%,var(--ln2))}
+input,select,textarea{--ln2:var(--fld)}
+/* WCAG 2.4.1: skip link, shown when it has keyboard focus */
+.skip{position:absolute;left:8px;top:-60px;z-index:200;padding:10px 16px;background:var(--pb);color:var(--hi);border:2px solid var(--ac);font-weight:600;text-decoration:none}
+.skip:focus{top:8px}
+h1[tabindex="-1"]:focus,main[tabindex="-1"]:focus{outline:none}

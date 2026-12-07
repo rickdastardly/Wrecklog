@@ -977,6 +977,8 @@ ok(str_contains($wc, 'removeServerHeader="true"') && str_contains($wc, '<add fil
 $meOut = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ["a" => "me"]; $_SERVER["REQUEST_METHOD"] = "GET"; include "api.php";') . ' 2>/dev/null');
 $meJ = json_decode($meOut, true);
 ok(is_array($meJ) && ($meJ['version'] ?? 'x') === '' && !str_contains($meOut, WL_VERSION), "visitors aren't told the exact version (only the site admin is)");
+ok(is_array($meJ) && array_key_exists('csrf', $meJ) && array_key_exists('sso', $meJ) && ($meJ['site'] ?? '') !== '', "the page still gets its security token, the site name and the login switch (1.29.1 lost them to a stray comment: every change failed with 'Your session expired')");
+ok(!preg_match('~//[^\n]*\'\w+\' =>~', file_get_contents("$root/public/api.php")), 'no API answer field sits behind a // comment on the same line');
 ok(!str_contains(file_get_contents("$root/public/index.php"), "\$v = WL_VERSION . '-'"), "asset addresses don't carry the version either");
 ok(!preg_match('~Microsoft|IIS|C:\\\\|wrecklog[/\\\\]public~i', file_get_contents("$root/public/404.html") . file_get_contents("$root/public/500.html")), 'the error pages say nothing about the server');
 $ps = file_get_contents("$root/windows/setup.ps1");
@@ -988,6 +990,10 @@ ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
 echo "Odd addresses\n";
+ok(str_contains($ix, '<a class="skip" href="#main">Skip to content</a>') && str_contains($js, "if (sk) sk.onclick") && str_contains($css, '.skip:focus{top:8px}'), 'WCAG 2.4.1: a "Skip to content" link comes first for keyboard users');
+ok(str_contains($js, 'path !== lastPath') && str_contains($js, 'h1.focus({preventScroll: true})'), 'a new page moves focus to its heading (screen readers announce it); filters and typing in a field leave focus alone');
+ok(str_contains($css, 'body{--fld:color-mix(in srgb,var(--dim) 72%,var(--ln2))}') && str_contains($css, 'input,select,textarea{--ln2:var(--fld)}'), 'WCAG 1.4.11: field edges have 3:1 contrast in every theme');
+ok(str_contains($css, 'minmax(min(320px,100%),1fr)') && str_contains($css, '.att .n a{display:inline-block;padding:4px 0;margin:-4px 0}'), 'WCAG 1.4.10 and 2.5.8: nothing scrolls sideways at 320px, and stacked name links have 24px targets');
 ok(str_contains($js, "if (numId && !(v === 'campaign' && p[1] === 'new') && !/^\\d{1,12}$/.test(p[1] || ''))") && str_contains($js, 'const badAddr = ()'), "#/kill/';drop table users; and other non-numbers get a plain not-found page, never echoed back");
 $_GET = ['id' => "1;DROP TABLE users"]; ok(max(0, (int)$_GET['id']) === 1 && db_val("SELECT COUNT(*) FROM sqlite_master WHERE name = 'users'") == 1, 'the API only ever reads numbers from ids, and every query takes values as parameters');
 $GLOBALS['WL_CFG']['site_name'] = ''; ok(site_name() === 'Wrecklog', 'a blank site name falls back to Wrecklog (no "a board on  are stored")'); unset($GLOBALS['WL_CFG']['site_name']); $_GET = [];
