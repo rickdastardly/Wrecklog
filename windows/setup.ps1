@@ -32,7 +32,7 @@ if (-not (Test-Path "$Php\cacert.pem")) {
     Invoke-WebRequest -UseBasicParsing -Uri "https://curl.se/ca/cacert.pem" -OutFile "$Php\cacert.pem"
 }
 $text = Get-Content $ini -Raw
-foreach ($ext in "curl","openssl","mbstring","pdo_sqlite","sqlite3","bz2","fileinfo") {
+foreach ($ext in "curl","openssl","mbstring","pdo_sqlite","sqlite3","bz2","fileinfo","gd") {
     $text = $text -replace "(?m)^;\s*extension\s*=\s*$ext\s*$", "extension=$ext"
     if ($text -notmatch "(?m)^extension\s*=\s*$ext\s*$") { $text += "`r`nextension=$ext" }
 }
@@ -99,6 +99,8 @@ catch {
         throw "IIS could not start the Wrecklog site on 127.0.0.1:$Port. Another IIS site may already use that port: check IIS Manager > Sites, or run the setup again with  -Port 8090.  ($($_.Exception.Message))"
     }
 }
+# new php.ini settings (extensions) apply once the PHP processes behind the site restart
+Restart-WebAppPool -Name "Wrecklog" -ErrorAction SilentlyContinue
 Write-Host "  Site 'Wrecklog' is running on http://127.0.0.1:$Port"
 
 Step "Folder permissions"

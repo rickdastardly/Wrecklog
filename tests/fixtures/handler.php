@@ -27,7 +27,10 @@ return function (string $method, string $url, ?string $body, array $headers = []
             }
             return $out;
         }
-        if (preg_match('~^/universe/types/(\d+)$~', $path, $m)) { $t = $D['types'][$m[1]] ?? null; if (!$t) return null; $da = []; foreach ($t['attrs'] as $k => $v) if ($k !== 'cargo') $da[] = ['attribute_id' => (int)$k, 'value' => $v]; return ['type_id' => (int)$m[1], 'name' => $t['name'], 'group_id' => $t['group_id'], 'dogma_attributes' => $da, 'capacity' => $t['attrs']['cargo'] ?? 0]; }
+        if (preg_match('~^/universe/types/(\d+)$~', $path, $m)) { $t = $D['types'][$m[1]] ?? null; if (!$t) return null; $da = []; foreach ($t['attrs'] as $k => $v) if ($k !== 'cargo') $da[] = ['attribute_id' => (int)$k, 'value' => $v];
+            // meta group, as ESI gives it (attribute 1692): worked out from the name for the test data
+            $mg = preg_match('/ II$/', $t['name']) ? 2 : (preg_match('/^(Federation Navy|Republic Fleet|Caldari Navy|Imperial Navy|Domination|Shadow Serpentis|True Sansha|Dread Guristas|Dark Blood|Khanid Navy|Ammatar Navy|Thukker|Syndicate|ORE|Sisters|Mordu)/', $t['name']) ? 4 : (preg_match('/^(Gist|Pith|Core|Corpum|Centum|Centii|Coreli|Corelum|Corpii|Corpus|Gistii|Gistum|Pithi|Pithum)/', $t['name']) ? 6 : 0));
+            if ($mg) $da[] = ['attribute_id' => 1692, 'value' => $mg]; return ['type_id' => (int)$m[1], 'name' => $t['name'], 'group_id' => $t['group_id'], 'dogma_attributes' => $da, 'capacity' => $t['attrs']['cargo'] ?? 0]; }
         if (preg_match('~^/universe/groups/(\d+)$~', $path, $m)) return isset($D['groups'][$m[1]]) ? $D['groups'][$m[1]] + ['group_id' => (int)$m[1], 'types' => array_map('intval', array_keys(array_filter($D['types'], fn($t) => $t['group_id'] == $m[1])))] : null;
         if (preg_match('~^/universe/categories/(\d+)$~', $path, $m)) return ['category_id' => (int)$m[1], 'groups' => array_map('intval', array_keys(array_filter($D['groups'], fn($g) => $g['category_id'] == $m[1])))];
         if ($path === '/wars') return [9002, 9001];

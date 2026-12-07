@@ -412,6 +412,8 @@ function kill_page(int $id, ?array $u): ?array {
         foreach ($items as $it) { $types[] = $it['item_type_id']; $flat[] = [$it, $parent]; if (!empty($it['items'])) $walk($it['items'], (int)$it['item_type_id']); }
     };
     $walk($v['items'] ?? [], null);
+    // the victim's items need their meta group (Tech II, Faction, ...) for the tags on the fit; types stored before 1.29 get it now
+    types_need($types); types_meta(array_map(fn($f) => (int)$f[0]['item_type_id'], $flat), microtime(true) + 4);
     $nm = names_map($ids); $tm = types_map($types); $sys = system_info((int)$km['solar_system_id']);
     prices_refresh();
 
@@ -423,7 +425,8 @@ function kill_page(int $id, ?array $u): ?array {
         $ix = isset(SLOT_FLAGS[$slot]) ? $flag - SLOT_FLAGS[$slot][0] : null;
         $items[] = ['id' => $tid, 'name' => $t['n'], 'group' => $t['g'], 'cat' => $t['c'], 'flag' => $flag, 'slot' => $slot, 'ix' => $ix,
             'qx' => (int)($it['quantity_destroyed'] ?? 0), 'qd' => (int)($it['quantity_dropped'] ?? 0), 'bpc' => ($it['singleton'] ?? 0) == 2,
-            'price' => ($it['singleton'] ?? 0) == 2 ? 0.01 : price_of($tid), 'charge' => $t['c'] === 8, 'in' => $parent ? ($tm[$parent]['n'] ?? '') : null];
+            'price' => ($it['singleton'] ?? 0) == 2 ? 0.01 : price_of($tid), 'charge' => $t['c'] === 8, 'in' => $parent ? ($tm[$parent]['n'] ?? '') : null,
+            'meta' => (int)($t['a']['mg'] ?? 0)];
     }
     // slot layout from the hull's dogma, plus subsystem modifiers for strategic cruisers
     $ship = $tm[(int)$v['ship_type_id']] ?? ['n' => 'Unknown', 'g' => '', 'c' => 0, 'a' => []];

@@ -330,7 +330,7 @@ You set the main site's look under Site admin › Look of the main site. Each ho
   - six space scenes, original art made for Wrecklog (in `public/assets/bg/`)
   - ship backdrops: the Avatar, Erebus, Leviathan, Ragnarok, Machariel or Nightmare from CCP's image server, over a scene of your choice
   - your own picture: an EVE screenshot or wallpaper, JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB. It's checked to be a real image, and served from the main address like logos.
-- **Site icon:** the icon next to the site's name, in browser tabs and on phones' home screens. Wrecklog's own is a wreck with loot in it; upload your own (PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB; small ones are scaled up pixel by pixel so they stay sharp) above the theme in Site admin, or go back to Wrecklog's. To give every copy of your code a different default, add `public/assets/icons/site-icon.png` (or `.webp`) to the repository; an upload in Site admin still overrides it. Hosted boards show their corp or alliance logo instead.
+- **Site icon:** the icon next to the site's name, in browser tabs and on phones' home screens. Wrecklog's own is a wreck with loot in it; upload your own (PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB; small ones are scaled up pixel by pixel so they stay sharp) above the theme in Site admin, or go back to Wrecklog's. To give every copy of your code a different default, add `public/assets/icons/site-icon.png` (or `.webp`) to the repository; an upload in Site admin still overrides it. A big picture there is shrunk once to 192 px and served small (this needs PHP's GD extension, which `windows\setup.ps1` and the Docker image turn on; without it the original is used). Hosted boards show their corp or alliance logo instead.
 - **Darkness:** a slider sets how dark the background is behind the panels. With a background, panels turn slightly see-through with a blur behind them, so the scene shows while text stays readable.
 
 Everything previews live as you pick it; visitors see it once you save. EVE Online material is used as a non-commercial fan site, and the footer says the site isn't affiliated with CCP.
@@ -372,6 +372,10 @@ Logged-in pilots can turn on notifications under **Watchlist › Notifications o
 - **iPhone and iPad:** add the site to the Home Screen first (Share › Add to Home Screen), then turn notifications on from the app it adds. Android, Windows, Mac and Linux browsers work straight from the website.
 - **No setup for you.** Wrecklog sends standard web push itself, with no outside service, accounts or keys to create. It makes its own signing key the first time someone turns notifications on. Messages are encrypted for the device that asked, and the server only sends to the browser makers' own push services (Google, Mozilla, Apple, Microsoft). Devices that are switched off or uninstalled are forgotten automatically.
 - Notifications need the site's https address, which you already have through Cloudflare.
+
+## Module tags on kill pages
+
+On the fitting wheel and in the item list, modules that aren't plain Tech I carry a small coloured tag: **T2** Tech II, **F** Faction, **S** Storyline, **D** Deadspace, **O** Officer, **T3** Tech III and **A** Abyssal. Hovering shows the full name, and tapping a slot names it in the details. The kind comes from ESI (each type's meta group). Types stored before 1.29 learn theirs when a kill page shows them, and the sync job fills in the rest within a few runs.
 
 ## Fit comparison on kill pages
 

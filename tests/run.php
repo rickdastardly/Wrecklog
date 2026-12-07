@@ -899,6 +899,8 @@ ok(str_contains($js, 'const abs = p => new URL(base + p, location.href).href;') 
 ok(str_contains($js, "new BroadcastChannel('wl-look')") && substr_count($js, 'lookShare(L)') >= 2, "a saved or uploaded look shows at once in the site's other open tabs");
 
 echo "Site icon\n";
+// this copy's own default icon (public/assets/icons/site-icon.*), if it has one, is set aside for these checks and put back after
+foreach (glob("$root/public/assets/icons/site-icon.*") ?: [] as $f) if (is_file($f) && !str_ends_with($f, '.testbak')) rename($f, "$f.testbak");
 $png = imagecreatetruecolor(64, 64); ob_start(); imagepng($png); $pngData = 'data:image/png;base64,' . base64_encode(ob_get_clean());
 $bad = null; try { main_icon_set('data:image/png;base64,' . base64_encode(str_repeat('x', 100))); } catch (Throwable $e) { $bad = $e->getMessage(); }
 ok($bad !== null && main_icon() === null && main_icon_url() === null, "a file that isn't an image is refused, and the site keeps Wrecklog's own icon");
@@ -920,16 +922,42 @@ ok(main_icon()['w'] === 20 && main_icon_small() && !is_file($oldFile), "a small 
 $oldFile = "$root/data/logos/" . main_icon()['file'];
 ok(main_icon_set(null) === null && main_icon() === null && !is_file($oldFile), "going back to Wrecklog's icon deletes the uploaded file");
 // a default icon added to the code (public/assets/icons/site-icon.png) is used when nothing is uploaded; an upload still wins
-$repoIcon = "$root/public/assets/icons/site-icon.png"; file_put_contents($repoIcon, base64_decode(explode(',', $tiny(48, 48))[1]));
+$repoIcon = "$root/public/assets/icons/site-icon.png";
+file_put_contents($repoIcon, base64_decode(explode(',', $tiny(48, 48))[1]));
 $ri = main_icon_info();
 ok(($ri['from'] ?? '') === 'repo' && str_contains($ri['url'], '/assets/icons/site-icon.png?v=') && $ri['w'] === 48, "a site-icon.png added to the code becomes the default icon");
 main_icon_set($tiny(20, 20));
 ok((main_icon_info()['from'] ?? '') === 'upload', 'an icon uploaded in Site admin still takes its place');
 main_icon_set(null);
 ok((main_icon_info()['from'] ?? '') === 'repo', "removing the upload goes back to the code's default");
+// a big picture in the code is shrunk once, and served small
+$big = imagecreatetruecolor(1536, 1024); imagesavealpha($big, true); imagefill($big, 0, 0, imagecolorallocatealpha($big, 0, 0, 0, 127)); imagefilledrectangle($big, 300, 200, 1200, 900, imagecolorallocate($big, 240, 240, 240)); imagepng($big, $repoIcon);
+$bi = main_icon_info();
+$served = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' php -r ' . escapeshellarg('$_GET = ["main" => "repo"]; include "logo.php";') . ' 2>/dev/null');
+$si = @getimagesizefromstring($served);
+ok(($bi['w'] ?? 0) === 192 && ($bi['h'] ?? 0) === 128 && str_contains($bi['url'], 'logo.php?main=repo') && $si && $si[0] === 192 && strlen($served) < 20000, 'a big default icon (1536 × 1024) is served shrunk to 192 × 128 (' . strlen($served) . ' bytes)');
+ok(imagecolorsforindex($sm = imagecreatefromstring($served), imagecolorat($sm, 2, 2))['alpha'] === 127, 'and keeps its transparent background');
 unlink($repoIcon);
 ok(main_icon_info() === null, "with neither, it's Wrecklog's own");
+foreach (glob("$root/public/assets/icons/site-icon.*.testbak") ?: [] as $f) rename($f, substr($f, 0, -8));
+foreach (glob("$root/data/logos/repo-*") ?: [] as $f) @unlink($f);
 ok(str_contains($ix, '<?= $icon ? htmlspecialchars($icon)') && str_contains($ix, 'M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z') && str_contains($js, 'function iconEditor('), "the header, the tab icon and Site admin use it, and Wrecklog's own is a wreck with loot");
+
+echo "Module kind tags\n";
+$kp = kill_page(139926151, null);
+$metas = array_count_values(array_map(fn($i) => $i['meta'], $kp['items']));
+ok(array_key_exists('meta', $kp['items'][0]) && count(array_filter(array_keys($metas))) > 0, 'kill pages say which items are Tech II, Faction and so on (' . json_encode($metas) . ')');
+$t2 = null; foreach ($kp['items'] as $it) if ($it['meta'] === 2) { $t2 = $it; break; }
+ok($t2 && str_ends_with($t2['name'], ' II'), 'a Tech II module is tagged Tech II' . ($t2 ? ": {$t2['name']}" : ''));
+// a type stored before meta groups were kept: the kill page asks ESI again; the sync job fills in the rest
+db_q("UPDATE types SET attrs = REPLACE(attrs, '\"mg\"', '\"old\"') WHERE id = ?", [$t2['id']]);
+ok(!str_contains((string)db_val('SELECT attrs FROM types WHERE id = ?', [$t2['id']]), '"mg"'), 'set up: one type without its meta group');
+$kp2 = kill_page(139926151, null);
+ok(array_values(array_filter($kp2['items'], fn($i) => $i['id'] === $t2['id']))[0]['meta'] === 2, 'opening the kill page fills it in');
+db_q("UPDATE types SET attrs = REPLACE(attrs, '\"mg\"', '\"old\"')");
+$bf = types_meta_backfill(microtime(true) + 20);
+ok($bf > 0 && !db_val("SELECT COUNT(*) FROM types WHERE attrs NOT LIKE '%\"mg\"%'"), "the sync job fills in every stored type ($bf)");
+ok(str_contains($js, 'const metaTag = m =>') && str_contains($js, 'iconOf(o.m) + metaTag(o.m)'), 'tags are drawn on the fitting wheel and in the item list');
 
 echo "Setup check\n";
 $chk = (string)shell_exec('WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php ' . escapeshellarg("$root/cron/check.php") . ' --offline 2>/dev/null; echo "exit=$?"');
