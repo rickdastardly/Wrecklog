@@ -391,10 +391,14 @@ file_put_contents("$gh/head", $sha2);
 $c = upd_check(true, $target);
 ok($c['available'] && $c['ahead'] === 2 && count($c['commits']) === 2 && $c['commits'][0]['msg'] === 'First change' && $c['rebuild'], 'check lists the 2 changes since the last update, oldest first, and flags a Docker rebuild');
 upd_request();
-ok(!empty(kv_get('update')['requested']), 'Update now leaves a request for the jobs runner');
+ok(!empty(kv_get('update')['requested']) && (kv_get('update_prog')['step'] ?? '') === 'queued', 'Update now leaves a request for the jobs runner, and the progress bar shows it waiting');
 $r = upd_apply($target);
 ok($r['ok'] && !is_file("$target/NEWFILE.md") && str_contains(file_get_contents("$target/public/assets/app.css"), 'v-b'), 'second update applied; file dropped upstream removed');
 ok(empty(kv_get('update')['requested']) && upd_installed($target)['from'] === $sha1, 'request cleared, previous commit remembered');
+$pg = kv_get('update_prog');
+ok(($pg['step'] ?? '') === 'finish' && ($pg['pct'] ?? 0) == 100 && str_starts_with($pg['detail'] ?? '', 'Installed:'), 'the progress bar ends at 100%, saying what changed');
+$ujs = file_get_contents("$root/public/assets/app.js");
+ok(str_contains($ujs, "api('admin_update_status')") && str_contains($ujs, "const UPD_STEP_L = [['queued', 'Waiting for the background job']") && str_contains(file_get_contents("$root/src/http.php"), 'CURLOPT_XFERINFOFUNCTION'), 'while it installs the panel asks every second and shows each step with its own percentage; the download reports as it goes');
 // Update now pressed on an old check (it still says sha1 is newest): the jobs runner asks GitHub again and installs sha2
 $s = kv_get('update'); $s['head']['sha'] = $sha1; $s['requested'] = time(); kv_set('update', $s);
 upd_run_pending($target);

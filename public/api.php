@@ -45,7 +45,7 @@ if ($SITE) {
 const API_READS = ['me', 'front', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
-    'watchlist', 'watch_feed', 'admin', 'admin_server', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
+    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') $GLOBALS['WL_SOFT'] = true;   // see db_soft(): reads never wait long on a busy database
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -373,6 +373,12 @@ try {
             if ($do === 'check') out(upd_check(true));
             if ($do === 'apply') { upd_request(); out(['ok' => true]); }
             fail('Unknown action.');
+
+        case 'admin_update_status':   // the progress bar polls this while an update installs: small and quick
+            need_admin($u);
+            $us = kv_get('update', []);
+            out(['busy' => !empty($us['requested']) || !empty($us['running']), 'requested' => (int)($us['requested'] ?? 0), 'running' => (int)($us['running'] ?? 0),
+                'prog' => kv_get('update_prog'), 'last' => $us['last'] ?? null, 'now' => time()]);
 
         case 'admin_board':
             need_admin($u);
