@@ -1,5 +1,5 @@
 /* Wrecklog: dark glass panels, corner brackets, slot rings and sec-status colours, after the EVE client. */
-:root{color-scheme:dark;--bg:#05070a;--pa:#0e1318;--pb:#121920;--ln:#232c35;--ln2:#36434f;--ink:#c8d0d7;--dim:#7e8a95;--hi:#eef3f6;--ac:#5fb4d6;--ac2:#a6dcf0;--in:#0a0f13;--hv:#121c24;--g1:#123247;--g2:#2b1626;--loss:#d0533a;--kill:#62ad6a;--killt:#bfe5c3;--killb:#2f5a35;--killk:#122417;--kill2:#7cc683;--kill3:#3f7f46;--losst:#f3c2b6;--lossb:#6a2c20;--lossk:#2a120d;--loss2:#b6452e;--loss3:#6d2417;--lossv:#e0533a;--gold:#d6a446;--em:#4f97d6;--th:#d4534d;--ki:#b4bec6;--ex:#e09a3e}
+:root{color-scheme:dark;--bg:#05070a;--pa:#0e1318;--pb:#121920;--ln:#232c35;--ln2:#36434f;--ink:#c8d0d7;--dim:#7e8a95;--hi:#eef3f6;--ac:#5fb4d6;--ac2:#a6dcf0;--in:#0a0f13;--hv:#121c24;--g1:#123247;--g2:#2b1626;--loss:#d66a55;--kill:#62ad6a;--killt:#bfe5c3;--killb:#2f5a35;--killk:#122417;--kill2:#7cc683;--kill3:#3f7f46;--losst:#f3c2b6;--lossb:#6a2c20;--lossk:#2a120d;--loss2:#b6452e;--loss3:#6d2417;--lossv:#e0533a;--gold:#d6a446;--em:#4f97d6;--th:#d4534d;--ki:#b4bec6;--ex:#e09a3e}
 *{box-sizing:border-box;min-width:0}
 /* keep things scrolled to (j/k, links to a section, focus) clear of the sticky header. This is a margin on each element,
    not scroll-padding on the page: Chrome applies scroll-padding when keeping a text caret in view, so typing in the header's
@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font:600 0.8125rem "Saira Semi Cond
 .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
 .hp{position:absolute;left:25%;top:21%;display:flex;flex-direction:column;gap:5px;z-index:2;pointer-events:none}
 .hpr{display:flex;align-items:center;gap:5px;color:var(--ac2)}.hpr svg{width:16px;height:16px}.hpr span{display:flex;gap:2px}.hpr i{width:5px;height:12px;background:var(--ac2);box-shadow:0 0 6px var(--ac)}
-.thg{display:grid;place-items:center;background:var(--deep);color:#4b5a66}.thg svg{width:55%;height:55%}
+.thg{display:grid;place-items:center;background:var(--deep);color:var(--dim)}.thg svg{width:55%;height:55%}
 .it.chg{font-size:0.8438rem;opacity:.85}.it.chg span:nth-child(2){padding-left:14px}
 .sk.sub{border-radius:22%}
 .minfo{margin:0 12px 12px;padding:12px;border:1px solid var(--ln);background:var(--deep);min-height:76px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center}
@@ -196,7 +196,7 @@ button.it:hover{background:var(--hv)}
 .srow:nth-child(odd){background:var(--deep)}
 .srow.hd{background:var(--pb);font:600 0.8438rem "Saira Semi Condensed",sans-serif;color:var(--hi);break-after:avoid}
 .srow .nm{color:var(--ac2);overflow:hidden;text-overflow:ellipsis}
-.srow .k{color:var(--kill2);text-align:right}.srow .l{color:var(--lossv);text-align:right}.srow .z{color:#3d4a55}
+.srow .k{color:var(--kill2);text-align:right}.srow .l{color:var(--lossv);text-align:right}.srow .z{color:var(--dim)}
 .srow .bar{position:absolute;left:0;bottom:0;height:2px;background:var(--ac);opacity:.55}
 .sumtot{display:flex;gap:18px;flex-wrap:wrap;padding:6px 14px 0;font-size:0.875rem;color:var(--dim)}.sumtot b{color:var(--hi);font-weight:600}
 @media(max-width:900px){.teams,.sgrid{grid-template-columns:minmax(0,1fr)}.skv{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -383,7 +383,7 @@ button.it:hover{background:var(--hv)}
 .sbt{font-size:0.875rem}.sbt th,.sbt td{padding:4px 6px;text-align:left;border-bottom:1px solid var(--row)}.sbt .num{text-align:right}
 .sbt thead th{font-size:0.7188rem;padding-top:0}.sbt .sbh th{color:var(--ac2);font-size:0.7812rem;padding-top:8px;border-bottom:1px solid var(--ln)}
 .sbt td:first-child{color:var(--dim)}.sbt .k{color:var(--killt)}.sbt .l{color:var(--losst)}
-.rk{font-size:0.7812rem;color:var(--ac2)}.rk.z{color:var(--ln2)}
+.rk{font-size:0.7812rem;color:var(--ac2)}.rk.z{color:var(--dim)}
 .rkt th,.rkt td{padding:6px 10px;border-bottom:1px solid var(--row);text-align:left;vertical-align:middle}.rkt .num{text-align:right;white-space:nowrap}
 .rkt .on{color:var(--hi);font-weight:600}.rkt th.on{color:var(--ac2)}.rkn{color:var(--dim);width:3ch}
 .rkw{display:flex;gap:10px;align-items:center;color:var(--ink)}.rkw img{border:1px solid var(--ln2)}.rkw .n{display:block;color:var(--hi)}.rkw .s{display:block;font-size:0.7812rem;color:var(--dim)}
