@@ -1725,7 +1725,7 @@ async function viewAdmin() {
   $$('[data-ua]').forEach(b => b.onclick = async () => { try { await post('admin_user', {user: +b.dataset.ua, do: b.dataset.do}); viewAdmin(); } catch (x) { alert(x.message); } });
   drawAdminSites().catch(() => {});
   api('admin_look').then(ld => { const h = $('#admlook'); if (!h) return; h.innerHTML = '<div class="khead2"><h2>Look of the main site</h2><span class="sub">Hosted boards choose their own in their admin panels.</span></div><div id="admicon"></div><div id="admlookx"></div>';
-    iconEditor($('#admicon'), ld.icon, ld.iconSmall);
+    iconEditor($('#admicon'), ld.icon, ld.iconSmall, ld.iconFrom);
     lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look); }).catch(() => {});
 }
 
@@ -1738,13 +1738,14 @@ function iconShow(url, small) {
   const f = document.querySelector('link[rel=icon]'); if (f) f.href = url || BICO_FAV;
   const a = document.querySelector('link[rel=apple-touch-icon]'); if (a) a.href = url || 'assets/icons/apple-180.png';
 }
-function iconEditor(host, url, small) {
+function iconEditor(host, url, small, from) {
   if (!host) return;
+  const upl = from === 'upload';
   host.innerHTML = `<div class="pn icof"><div class="ph">Site icon</div><div class="bpad icorow">
     <span class="icoprev">${url ? `<img class="${small ? 'px' : ''}" src="${esc(url)}" width="64" height="64" alt="Your icon">` : BICO_SVG.replace('width="26" height="26"', 'width="64" height="64"')}</span>
-    <div><p class="hint">Shown next to the site's name, in browser tabs and on phones' home screens. ${url ? 'Your own icon.' : "Wrecklog's own: a wreck with loot in it."} PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB. A transparent background looks best; small icons are kept sharp.</p>
-    <div class="row"><label class="btn pri up">${url ? 'Upload a different icon' : 'Upload an icon'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${url ? ' <button class="btn" type="button" data-icoreset>Use Wrecklog\'s icon</button>' : ''} <span class="msg" role="status"></span></div></div></div></div>`;
-  const m = $('.msg', host), done = r => { iconShow(r.icon, r.iconSmall); iconEditor(host, r.icon, r.iconSmall); $('.msg', host).textContent = 'Saved. Visitors see it now.'; };
+    <div><p class="hint">Shown next to the site's name, in browser tabs and on phones' home screens. ${upl ? 'Your uploaded icon.' : from === 'repo' ? "This site's default icon, from <code>public/assets/icons/site-icon.png</code> in the code." : "Wrecklog's own: a wreck with loot in it."} PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB. A transparent background looks best; small icons are kept sharp.</p>
+    <div class="row"><label class="btn pri up">${upl ? 'Upload a different icon' : 'Upload an icon'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${upl ? ` <button class="btn" type="button" data-icoreset>Remove the upload</button>` : ''} <span class="msg" role="status"></span></div></div></div></div>`;
+  const m = $('.msg', host), done = r => { iconShow(r.icon, r.iconSmall); iconEditor(host, r.icon, r.iconSmall, r.iconFrom); $('.msg', host).textContent = 'Saved. Visitors see it now.'; };
   $('input[type=file]', host).onchange = e => { const file = e.target.files[0]; if (!file) return;
     if (file.size > 1048576) { m.textContent = 'That file is over 1 MB.'; return; }
     const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { done(await post('admin_look', {icon: rd.result})); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };

@@ -919,6 +919,16 @@ main_icon_set($tiny(20, 17));
 ok(main_icon()['w'] === 20 && main_icon_small() && !is_file($oldFile), "a small game-style icon (20 × 17) is accepted, drawn pixel-sharp, and replaces the old file");
 $oldFile = "$root/data/logos/" . main_icon()['file'];
 ok(main_icon_set(null) === null && main_icon() === null && !is_file($oldFile), "going back to Wrecklog's icon deletes the uploaded file");
+// a default icon added to the code (public/assets/icons/site-icon.png) is used when nothing is uploaded; an upload still wins
+$repoIcon = "$root/public/assets/icons/site-icon.png"; file_put_contents($repoIcon, base64_decode(explode(',', $tiny(48, 48))[1]));
+$ri = main_icon_info();
+ok(($ri['from'] ?? '') === 'repo' && str_contains($ri['url'], '/assets/icons/site-icon.png?v=') && $ri['w'] === 48, "a site-icon.png added to the code becomes the default icon");
+main_icon_set($tiny(20, 20));
+ok((main_icon_info()['from'] ?? '') === 'upload', 'an icon uploaded in Site admin still takes its place');
+main_icon_set(null);
+ok((main_icon_info()['from'] ?? '') === 'repo', "removing the upload goes back to the code's default");
+unlink($repoIcon);
+ok(main_icon_info() === null, "with neither, it's Wrecklog's own");
 ok(str_contains($ix, '<?= $icon ? htmlspecialchars($icon)') && str_contains($ix, 'M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z') && str_contains($js, 'function iconEditor('), "the header, the tab icon and Site admin use it, and Wrecklog's own is a wreck with loot");
 
 echo "Setup check\n";

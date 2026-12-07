@@ -429,10 +429,10 @@ try {
             need_admin($u);
             if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($body['upload'])) out(['look' => main_bg_upload((string)$body['upload'])]);
-                if (array_key_exists('icon', $body)) out(['icon' => main_icon_set($body['icon'] === null ? null : (string)$body['icon']), 'iconSmall' => main_icon_small()]);
+                if (array_key_exists('icon', $body)) { main_icon_set($body['icon'] === null ? null : (string)$body['icon']); out(['icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null]); }
                 out(main_look_save($body));
             }
-            out(['look' => main_look(), 'icon' => main_icon_url(), 'iconSmall' => main_icon_small()] + look_options());
+            out(['look' => main_look(), 'icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null] + look_options());
 
         case 'admin_user':
             need_admin($u);
