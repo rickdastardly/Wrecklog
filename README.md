@@ -375,7 +375,7 @@ Logged-in pilots can turn on notifications under **Watchlist › Notifications o
 
 ## Module tags on kill pages
 
-On the fitting wheel and in the item list, modules that aren't plain Tech I carry a small coloured tag: **T2** Tech II, **F** Faction, **S** Storyline, **D** Deadspace, **O** Officer, **T3** Tech III and **A** Abyssal. Hovering shows the full name, and tapping a slot names it in the details. The kind comes from ESI (each type's meta group). Types stored before 1.29 learn theirs when a kill page shows them, and the sync job fills in the rest within a few runs.
+On the fitting wheel and in the item list, module icons are shown whole, so CCP's own corner tag shows (Tech II, Faction, Storyline, Deadspace, Officer and so on), exactly as in the game. Hovering, tapping a slot or a screen reader gives the kind in words. The kind comes from ESI (each type's meta group). Types stored before 1.29 learn theirs when a kill page shows them, and the sync job fills in the rest within a few runs.
 
 ## Fit comparison on kill pages
 
@@ -442,6 +442,10 @@ Without `OWNER_ID`, the older rule applies: the first pilot to log in is admin a
 - Refresh tokens are encrypted with `app_key` (AES-256-GCM). If you change `app_key`, everyone has to log in again for sync.
 - If a character changes hands (a new owner hash at login), the old owner's token and personal board are dropped.
 - All changes go through POST requests with a CSRF token. Sessions use HttpOnly, SameSite=Lax cookies, marked Secure when `site_url` is https.
+- Anything that changes something refuses GET, checks the browser's Origin header and the page's token, and is rate limited (40 changes a minute per pilot or address; 30 new history pulls an hour per address). Cloudflare's visitor address is only trusted from the tunnel or the local network.
+- Every database query takes visitors' values as parameters; ids are read as numbers only. Text from visitors, ESI and board admins is escaped before it reaches the page, and the page sends a Content Security Policy (scripts only from Wrecklog itself, three.js from jsDelivr, and inline scripts with a per-page nonce), so a slip in escaping still couldn't run a script.
+- Errors never show file paths, SQL or server versions: visitors get a plain sentence, the details go to `data/wrecklog.log`. On IIS, web.config hides the server's own error pages and refuses `.md`, `.sqlite`, `.log`, `.env` and `.git` files.
+- On Cloudflare it's worth turning on "Always Use HTTPS" and leaving Rocket Loader off (it rewrites scripts, which the page's security policy blocks).
 
 ## Limits, honestly
 

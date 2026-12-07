@@ -23,7 +23,7 @@ $dg = board_digests();
 if ($dg) wl_log("sync: sent $dg weekly summaries");
 $pruned = prune();
 roll_prune();
-scan_prune();
+scan_prune(); rate_prune();
 systems_fill();
 $ws = war_sync(microtime(true) + 90);
 if ($ws['details'] || $ws['kills']) wl_log("sync: wars {$ws['details']} updated, {$ws['kills']} war kills queued");
