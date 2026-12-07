@@ -472,13 +472,16 @@ function lookPreview(L) {
     [['--bg', c.bg], ['--pa', c.pa], ['--ln', c.ln], ['--ac', c.ac], ['--pb', `color-mix(in srgb,${c.pa} 90%,#fff)`], ['--ln2', `color-mix(in srgb,${c.ln} 72%,#fff)`], ['--in', `color-mix(in srgb,${c.bg} 55%,${c.pa})`],
      ['--hv', `color-mix(in srgb,${c.pa} 84%,${c.ac})`], ['--ac2', `color-mix(in srgb,${c.ac} 55%,#fff)`], ['--g1', `color-mix(in srgb,${c.ac} 22%,${c.bg})`], ['--g2', `color-mix(in srgb,${c.pa} 60%,${c.bg})`]].forEach(([k, v]) => set(k, v));
   } else if (L.accent) { set('--ac', L.accent); set('--ac2', `color-mix(in srgb,${L.accent} 55%,#fff)`); }
-  const g = L.bg, scene = id => `url('${base}assets/bg/${id}.jpg')`;
+  // full addresses: a relative url() inside a CSS variable is resolved against app.css (…/assets/), not the page,
+  // which asked for assets/assets/bg/… and left the background black until a reload
+  const abs = p => new URL(base + p, location.href).href;
+  const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg`)}')`;
   b.classList.remove('has-bg', 'bg-ship');
   if (g.kind !== 'none') {
     b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
     if (g.kind === 'scene') set('--bgimg', scene(g.id));
     if (g.kind === 'ship') { b.classList.add('bg-ship'); set('--bgimg', scene(g.scene)); set('--bgship', `url('${pic.render(g.id, 1024)}')`); }
-    if (g.kind === 'upload') set('--bgimg', `url('${base}bg.php?f=${encodeURIComponent(g.file)}')`);
+    if (g.kind === 'upload') set('--bgimg', `url('${abs(`bg.php?f=${encodeURIComponent(g.file)}`)}')`);
   }
 }
 /** The same readability rules as look_custom_problem in looks.php (WCAG contrast ratios). */

@@ -895,6 +895,7 @@ ok($first === 'a' && $second === 'b' && kv_get('lock-a') && kv_get('lock-b'), 'a
 
 echo "Look editor\n";
 ok(str_contains($js, 'const was = boardLook; boardLook = null;') && str_contains($js, 'catch (x) { m.textContent = x.message; boardLook = was; }'), 'a saved look stays when leaving the page straight after Save, and a failed save is still undone on leaving');
+ok(str_contains($js, 'const abs = p => new URL(base + p, location.href).href;') && !preg_match("~set\\('--bgimg', `url\\('\\$\\{base\\}~", $js), 'background previews use full addresses (a relative one inside a CSS variable resolves against app.css and shows black)');
 ok(str_contains($js, "new BroadcastChannel('wl-look')") && substr_count($js, 'lookShare(L)') >= 2, "a saved or uploaded look shows at once in the site's other open tabs");
 
 echo "Setup check\n";
