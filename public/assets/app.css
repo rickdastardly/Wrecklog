@@ -982,3 +982,7 @@ body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25)
 .srvt{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;padding:12px}
 .srvt td.bad{color:var(--losst)}
 @media(max-width:900px){.srvg,.srvt{grid-template-columns:minmax(0,1fr)}}
+/* Site admin: the same side menu as a board's admin panel */
+.admb{min-width:0}.admt>.pn+.pn,.admt>div+.pn{margin-top:14px}
+.admt .admlook{margin-top:0}
+.bnav .chip{margin-left:6px;padding:0 6px;font-size:0.75rem}
