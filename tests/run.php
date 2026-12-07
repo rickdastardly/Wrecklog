@@ -989,6 +989,12 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Header and readability\n";
+ok(str_contains($css, '@media(min-width:601px){') && str_contains($css, ' .top .wrap{flex-wrap:nowrap}') && str_contains($css, ' .who .m{display:none}'), "the header stays one row on computers: the character chip no longer drops to a second line");
+ok(str_contains($js, '<div class="mhead"><b>${esc(ME.name)}</b>'), "the corporation moved from the header into the account menu");
+ok(str_contains($css, 'font:1rem/1.55 Barlow') && !preg_match('~(?<![\d.])0\.(625|6875|7188)rem~', $css) && str_contains($css, '@media(min-width:2400px){html{font-size:115.625%}'), 'text is a step larger, the smallest text is 0.75rem (12px), and big screens scale up');
+ok(str_contains(file_get_contents("$root/public/index.php"), "addEventListener('error',function(e){var t=e.target;if(!(t instanceof HTMLImageElement))return;"), "broken pictures are hidden from the page head, before the header's own icon loads");
+
 echo "Security\n";
 $apiRun = function (string $setup) use ($root) { return json_decode((string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg($setup . ' include "api.php";') . ' 2>/dev/null'), true); };
 $g = $apiRun('$_GET = ["a" => "board_create"]; $_SERVER["REQUEST_METHOD"] = "GET";');

@@ -39,10 +39,7 @@ const pic = {
   icon: (id, s = 64) => `${IMG}/types/${id}/icon?size=${s}`,
 };
 const im = (src, s, alt = '', cls = '') => `<img${cls ? ` class="${cls}"` : ''} src="${src}" width="${s}" height="${s}" alt="${esc(alt)}" loading="lazy" decoding="async">`;
-// a picture that fails to load hides quietly (one listener instead of inline onerror, which the page's security policy forbids);
-// the EVE login button falls back to a plain one
-addEventListener('error', e => { const t = e.target; if (!(t instanceof HTMLImageElement)) return;
-  if (t.dataset.fb) t.replaceWith(Object.assign(document.createElement('span'), {className: 'btn pri', textContent: t.dataset.fb})); else t.style.visibility = 'hidden'; }, true);
+// (pictures that fail to load are hidden by a listener in the page head, which also catches the header's own icon)
 // kill lists use CCP's in-game ship icons, as zKillboard does; renders are kept for the big cards and the kill page
 const shipImg = (id, s = 52) => id ? im(pic.icon(id, 64), s, '', 'th') : `<span class="th thg" style="width:${s}px;height:${s}px"></span>`;
 const ent = (r, kind) => r ? `<a href="#/${kind}/${r.id}">${esc(r.name)}</a>` : '';
@@ -1361,7 +1358,7 @@ function attHTML(k) {
     return `<div class="att"><div class="av">${a.char ? im(pic.character(a.char.id, 64), 44) : a.ship ? im(pic.icon(a.ship.id, 64), 44) : ''}${a.char && a.ship ? `<img class="sh" src="${pic.icon(a.ship.id, 32)}" alt="" loading="lazy">` : ''}</div>
     <div><div class="n">${nm}</div><div class="w">${org(a.corp, a.ally) || esc(a.faction?.name || '')}</div><div class="w">${a.ship ? esc(a.ship.name) : ''}${a.weapon && a.weapon.id !== a.ship?.id ? ' · ' + im(pic.icon(a.weapon.id, 32), 18) + esc(a.weapon.name) : ''}</div>
     <div class="tags" style="margin-top:4px">${a.fb ? '<span class="chip l">Final blow</span>' : ''}${a.dmg === top ? '<span class="chip">Top damage</span>' : ''}</div></div>
-    <div class="d"><span class="num">${n0(a.dmg)}</span><div class="sub num" style="font-size:0.7812rem">${(a.dmg / tot * 100).toFixed(1)}%</div><p><i style="width:${a.dmg / top * 100}%"></i></p></div></div>`;
+    <div class="d"><span class="num">${n0(a.dmg)}</span><div class="sub num" style="font-size:0.8438rem">${(a.dmg / tot * 100).toFixed(1)}%</div><p><i style="width:${a.dmg / top * 100}%"></i></p></div></div>`;
   }).join('');
 }
 function eft(k) {
@@ -1857,7 +1854,7 @@ function drawAcct() {
   if (HOSTED) { drawBoardAcct(a); return; }
   if (!ME) { a.innerHTML = ssoBtn(); return; }
   a.innerHTML = `<div class="menu"><button class="who btn" type="button" aria-expanded="false" style="padding:0 8px 0 0;min-height:40px">${im(pic.character(ME.id, 64), 34)}<span style="text-align:left"><span class="n" style="display:block">${esc(ME.name)}</span><span class="m">${esc(ME.corp?.name || '')}</span></span></button>
-   <div hidden><a href="#/me">My board${ME.alts ? ` · ${ME.alts + 1} characters` : ''}</a><a href="#/character/${ME.id}">${esc(ME.name)}'s page</a>${ME.corp && ME.corp.id >= 98000000 ? `<a href="#/corporation/${ME.corp.id}">Corp board</a>` : ''}${(ME.corps || []).filter(c => c.id !== ME.corp?.id).map(c => `<a href="#/corporation/${c.id}">${esc(c.name)}</a>`).join('')}${HOSTED_ON ? '<a href="#/getkb">Get a killboard</a>' : ''}<a href="#/watch">Watchlist</a><a href="#/campaigns">Campaigns</a><a href="#/me/characters">Characters</a><a href="#/add">Add a killmail</a>${ME.admin ? `<a href="#/admin">Site admin${ME.waiting ? ` <span class="admwait">${ME.waiting} waiting</span>` : ''}</a>` : ''}<div class="sep"></div>
+   <div hidden><div class="mhead"><b>${esc(ME.name)}</b><span>${esc(ME.corp?.name || '')}</span></div><a href="#/me">My board${ME.alts ? ` · ${ME.alts + 1} characters` : ''}</a><a href="#/character/${ME.id}">${esc(ME.name)}'s page</a>${ME.corp && ME.corp.id >= 98000000 ? `<a href="#/corporation/${ME.corp.id}">Corp board</a>` : ''}${(ME.corps || []).filter(c => c.id !== ME.corp?.id).map(c => `<a href="#/corporation/${c.id}">${esc(c.name)}</a>`).join('')}${HOSTED_ON ? '<a href="#/getkb">Get a killboard</a>' : ''}<a href="#/watch">Watchlist</a><a href="#/campaigns">Campaigns</a><a href="#/me/characters">Characters</a><a href="#/add">Add a killmail</a>${ME.admin ? `<a href="#/admin">Site admin${ME.waiting ? ` <span class="admwait">${ME.waiting} waiting</span>` : ''}</a>` : ''}<div class="sep"></div>
    <a href="login.php?as=pilot">${ME.sync ? 'Killmail sync is on' : 'Allow killmail sync'}</a><a href="login.php?as=director">Director: sync corp killmails</a><a href="login.php?alt=1">Add a character</a><div class="sep"></div>
    <form method="post" action="logout.php"><input type="hidden" name="csrf" value="${esc(CSRF)}"><button type="submit">Log out</button></form></div></div>`;
   const btn = $('.menu > button', a), box = $('.menu > div', a);
