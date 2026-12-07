@@ -989,6 +989,16 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Updating while jobs run (Windows locks a running script)\n";
+$stubsOk = true;
+foreach (['feed', 'history', 'sync', 'check', 'update', 'reset-owner'] as $j) {
+    $code = preg_replace('~/\*.*?\*/|//[^\n]*~s', '', file_get_contents("$root/cron/$j.php"));
+    if (trim(preg_replace('/\s+/', ' ', $code)) !== "<?php require __DIR__ . '/../src/jobs/$j.php';" || !is_file("$root/src/jobs/$j.php")) $stubsOk = false;
+}
+ok($stubsOk, 'each cron/ file only hands over to src/jobs/, so the running job never needs its own file replaced');
+$ust = file_get_contents("$root/src/update.php");
+ok(str_contains($ust, 'if (!copy("$src/$rel", "$to.upd"))') && str_contains($ust, 'while (!@rename("$to.upd", $to))') && str_contains($ust, "'stuck' => \$stuck"), 'updates copy every file first, then swap them in, retrying a busy file for a while; anything still busy is reported and can be installed again');
+
 echo "Speed and server statistics\n";
 if (db_is_sqlite()) {
     $other = new PDO((string)cfg('db_dsn')); $other->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $other->exec('PRAGMA busy_timeout = 5000');
@@ -1014,7 +1024,7 @@ ok(isset($mach['diskF'], $mach['diskT']) && (PHP_OS_FAMILY !== 'Linux' || isset(
 kv_set('srv_samples', []); srv_sample(); srv_sample();
 $as = admin_server();
 ok(count(kv_get('srv_samples')) === 1 && $as['now']['kills'] >= 0 && count($as['hours']) === 24 && ($as['hours'][23]['n'] ?? 0) >= 3 && $as['actions'] && isset($as['php']['version'], $as['db']['db'], $as['jobs']['feed']), 'Site admin › Server: a sample every 5 minutes, 24 hours of request timings, slowest requests, jobs, PHP and database');
-ok(str_contains(file_get_contents("$root/public/api.php"), "register_shutdown_function(fn() => req_log('api:'") && str_contains(file_get_contents("$root/cron/feed.php"), 'srv_sample()') && str_contains($js, "api('admin_server')"), 'requests are timed, the feed job samples the server, and the panel refreshes itself');
+ok(str_contains(file_get_contents("$root/public/api.php"), "register_shutdown_function(fn() => req_log('api:'") && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'srv_sample()') && str_contains($js, "api('admin_server')"), 'requests are timed, the feed job samples the server, and the panel refreshes itself');
 @unlink(srv_dir() . '/req-' . gmdate('YmdH') . '.tsv'); kv_set('srv_samples', []);
 
 echo "Kill page layout and the 3D wheel\n";
