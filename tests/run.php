@@ -1199,6 +1199,14 @@ unset($GLOBALS['WL_STAT_HOLD']);
 $ids = array_merge(range(7100000000, 7100000000 + count($tpl) - 1), range(7200000000, 7200000000 + count($tpl) - 1)); kill_delete($ids);
 ok(hist_par_workers() >= 2 && hist_par_workers() <= 8 && str_contains(file_get_contents("$root/src/jobs/history.php"), 'hist_run_par($until)'), 'while the site is down, the import runs with worker processes (2 to 8)');
 
+// during a downtime import the feed hands live kills to the history writer in files, so nothing else writes
+$lk = km_unpack(db_one('SELECT * FROM killmails ORDER BY id LIMIT 1')); $lk['killmail_id'] = 7300000001;
+@mkdir(WL_ROOT . '/data/history/live', 0775, true);
+file_put_contents(WL_ROOT . '/data/history/live/7300000001.json', json_encode(['killID' => 7300000001, 'killmail' => $lk, 'zkb' => ['hash' => str_repeat('a', 40), 'totalValue' => 1e6]]));
+ok(live_spool_drain(microtime(true) + 5) === 1 && db_val('SELECT id FROM killmails WHERE id = 7300000001') && !glob(WL_ROOT . '/data/history/live/*.json')
+    && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'redisq_spool(') && str_contains(file_get_contents("$root/src/histpar.php"), 'live_spool_drain('), 'live kills kept in files during a downtime import are stored by the writer, and by the feed after');
+kill_delete([7300000001]);
+
 echo "Site admin tabs\n";
 ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 
