@@ -12,7 +12,12 @@ function backup_dir(): string {
     $d = trim((string)cfg('backup_dir', ''));
     return rtrim($d !== '' ? $d : (realpath(WL_ROOT . '/data') ?: WL_ROOT . '/data') . DIRECTORY_SEPARATOR . 'backups', '/\\');
 }
-function backup_keep(): int { return max(1, min(60, (int)cfg('backup_keep', 7))); }
+/** How many to keep: backup_keep if set; otherwise 7, or 3 once the database passes 10 GB (a full history is tens of GB a copy). */
+function backup_keep(): int {
+    if (cfg('backup_keep') !== null) return max(1, min(60, (int)cfg('backup_keep')));
+    $f = db_is_sqlite() ? substr((string)cfg('db_dsn'), 7) : '';
+    return $f && is_file($f) && filesize($f) > 10 * 1073741824 ? 3 : 7;
+}
 function backup_on(): bool { return (bool)cfg('backups', true); }
 
 /** The backups there are, newest first: name, when, size in bytes. */
@@ -41,9 +46,10 @@ function backup_run(): array {
         if ($real && str_starts_with(strtolower(str_replace('\\', '/', realpath($dir) ?: $dir)), strtolower(str_replace('\\', '/', $real)))) throw new RuntimeException('The backup folder is inside public/, where anyone could download it. Pick another folder.');
         $sqlite = db_is_sqlite();
         $dbFile = $sqlite ? substr((string)cfg('db_dsn'), 7) : null;
-        $need = ($dbFile && is_file($dbFile) ? filesize($dbFile) : 0) * 1.1 + 50 * 1048576;
+        // room for the copy, and a tenth of the drive left over afterwards, so backups never fill the disk the site runs on
+        $need = ($dbFile && is_file($dbFile) ? filesize($dbFile) : 0) * 1.1 + max(50 * 1048576, (float)(@disk_total_space($dir) ?: 0) * 0.1);
         $free = @disk_free_space($dir);
-        if ($free !== false && $free < $need) throw new RuntimeException(sprintf('Not enough free space in %s: a backup needs about %.1f GB, there is %.1f GB.', $dir, $need / 1073741824, $free / 1073741824));
+        if ($free !== false && $free < $need) throw new RuntimeException(sprintf('Not enough free space in %s: a backup needs about %.1f GB (with a tenth of the drive kept free), there is %.1f GB. Keep fewer (backup_keep) or use another drive (backup_dir).', $dir, $need / 1073741824, $free / 1073741824));
         $name = 'wrecklog-' . gmdate('Y-m-d-Hi');
         $to = "$dir/$name";
         if (is_dir($to)) hist_rmdir($to);
