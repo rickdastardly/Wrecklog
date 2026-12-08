@@ -62,10 +62,10 @@ return [
     // public GitHub repo (owner/name) offered for people who want to host their own copy
     'public_repo' => '',
     // Nightly backups (README, "Backups"): where they go (empty = data/backups; another drive is better, e.g. 'D:\backup\wrecklog'),
-    // how many to keep, and the hour (EVE time) they're made
+    // how many to keep (empty = 7, or 3 once the database passes 10 GB), and the hour (EVE time) they're made
     'backups' => true,
     'backup_dir' => '',
-    'backup_keep' => 7,
+    'backup_keep' => null,
     'backup_hour' => 4,
 
     // Updates from GitHub: your repo as "owner/name" (empty = off), its branch, and a token only if the repo is private

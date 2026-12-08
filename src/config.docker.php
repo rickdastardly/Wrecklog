@@ -28,7 +28,7 @@ return [
     'public_repo' => $e('PUBLIC_REPO', ''),
     'backups' => $e('BACKUPS', 'true') === 'true',
     'backup_dir' => $e('BACKUP_DIR', ''),
-    'backup_keep' => (int)$e('BACKUP_KEEP', '7'),
+    'backup_keep' => $e('BACKUP_KEEP', '') === '' ? null : (int)$e('BACKUP_KEEP', ''),
     'backup_hour' => (int)$e('BACKUP_HOUR', '4'),
     'update_repo' => $e('UPDATE_REPO', ''),
     'update_branch' => $e('UPDATE_BRANCH', 'main'),
