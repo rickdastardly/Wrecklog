@@ -44,6 +44,7 @@ function admin_status(): array {
             'admin' => site_owner_id() ? (int)$u['character_id'] === site_owner_id() : (bool)$u['is_admin'], 'sync' => !empty($u['refresh']), 'last' => (int)$u['last_login']], $users),
         'log' => $log, 'ownerLocked' => site_owner_id() > 0,
         'history' => hist_status(),
+        'backup' => backup_status(),
         'update' => upd_check(),
     ];
 }

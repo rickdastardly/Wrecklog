@@ -439,6 +439,16 @@ Past months are worked out once and kept; the current month refreshes every ten 
 
 Hosted boards can also post the report to their Discord channel: tick **Monthly report** under their admin panel › Discord. It goes out in the first days of each month, covering the month just finished.
 
+## Backups
+
+Every night (at 04:00 EVE time unless you set `backup_hour`) the sync job makes a backup in its own dated folder:
+
+- `database.sqlite`: a copy of the database taken while the site keeps running (SQLite's `VACUUM INTO`), checked before it counts
+- `config.php` (and `.env` if there is one): your settings, which hold your secrets, so keep backups somewhere private
+- `logos/` and `backgrounds/`: boards' uploaded logos and backgrounds, and the ship cut-outs
+
+The newest 7 are kept (`backup_keep`). By default they go to `data/backups`, on the same drive as the site; to survive a failed drive, set `backup_dir` to a folder on another one, for example `'backup_dir' => 'D:\backup\wrecklog'`. Wrecklog refuses any folder inside `public/`, where the web server would hand the files out. Site admin › Backups shows the backups, the free space where they go, and a **Back up now** button; it also explains how to restore one. Turn them off with `'backups' => false`. On MySQL, back the database up with `mysqldump`; the settings and uploads are still copied.
+
 ## Server statistics
 
 Site admin opens with a **Server** panel that updates itself while it's open:

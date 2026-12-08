@@ -61,6 +61,13 @@ return [
     'cf_api_token' => '',
     // public GitHub repo (owner/name) offered for people who want to host their own copy
     'public_repo' => '',
+    // Nightly backups (README, "Backups"): where they go (empty = data/backups; another drive is better, e.g. 'D:\backup\wrecklog'),
+    // how many to keep, and the hour (EVE time) they're made
+    'backups' => true,
+    'backup_dir' => '',
+    'backup_keep' => 7,
+    'backup_hour' => 4,
+
     // Updates from GitHub: your repo as "owner/name" (empty = off), its branch, and a token only if the repo is private
     // (a fine-grained token with read access to Contents). Admins then see what's new and can update from Site admin.
     'update_repo' => '',

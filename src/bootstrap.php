@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.41.0';
+const WL_VERSION = '1.42.0';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -45,6 +45,7 @@ require __DIR__ . '/scan.php';
 require __DIR__ . '/fitsave.php';
 require __DIR__ . '/cloudflare.php';
 require __DIR__ . '/serverstats.php';
+require __DIR__ . '/backup.php';
 
 function wl_log(string $msg): void {
     $line = gmdate('Y-m-d H:i:s') . ' ' . $msg . "\n";

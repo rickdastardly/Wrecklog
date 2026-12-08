@@ -1030,6 +1030,24 @@ $cfWas = kv_get('cfsetup'); kv_set('cfsetup', ['ok' => true, 'at' => time(), 'do
 ok(cf_token() !== '' || (cfg('hosted_domain', '') !== '' || site_domain() === 'example.test'), 'hosted boards keep their domain after the Cloudflare token is deleted');
 kv_set('cfsetup', $cfWas);
 
+echo "Backups\n";
+$GLOBALS['WL_CFG']['backup_dir'] = WL_ROOT . '/data/_bk'; exec('rm -rf ' . escapeshellarg(WL_ROOT . '/data/_bk'));
+$b1 = backup_run();
+$bdir = WL_ROOT . '/data/_bk/' . ($b1['name'] ?? 'x');
+$copy = is_file("$bdir/database.sqlite") ? new PDO('sqlite:' . "$bdir/database.sqlite") : null;
+ok($b1['ok'] && $copy && (int)$copy->query('SELECT COUNT(*) FROM killmails')->fetchColumn() === (int)db_val('SELECT COUNT(*) FROM killmails') && is_file("$bdir/done.txt") && is_file("$bdir/config.php"),
+    'a backup holds a checked copy of the database, the settings, and is marked finished'); $copy = null;
+@mkdir(WL_ROOT . '/data/_bk/wrecklog-2020-01-01-0400'); file_put_contents(WL_ROOT . '/data/_bk/wrecklog-2020-01-01-0400/done.txt', 'x');
+$GLOBALS['WL_CFG']['backup_keep'] = 1; $b2 = backup_run();
+ok($b2['ok'] && $b2['removed'] >= 1 && count(backup_list()) === 1 && !is_dir(WL_ROOT . '/data/_bk/wrecklog-2020-01-01-0400'), 'only the newest backups are kept');
+$GLOBALS['WL_CFG']['backup_dir'] = WL_ROOT . '/public/_bk'; $b3 = backup_run();
+ok(!$b3['ok'] && str_contains($b3['error'], 'inside public/') && !is_dir(WL_ROOT . '/public/_bk/' . 'x'), 'backups are never put where the web server hands out files'); exec('rm -rf ' . escapeshellarg(WL_ROOT . '/public/_bk'));
+$GLOBALS['WL_CFG']['backup_dir'] = WL_ROOT . '/data/_bk'; $GLOBALS['WL_CFG']['backup_keep'] = 7;
+kv_set('backup_last', ['ok' => true, 'at' => time()]); kv_set('backup_req', time()); $before = count(backup_list());
+backup_auto(); ok((int)kv_get('backup_req') === 0 && kv_get('backup_last')['ok'] && count(backup_list()) >= $before, 'Back up now in Site admin is picked up by the sync job');
+$bs = backup_status(); ok($bs['on'] && $bs['list'] && isset($bs['dir'], $bs['keep'], $bs['hour']) && str_contains(file_get_contents("$root/src/jobs/sync.php"), 'backup_auto();') && str_contains(file_get_contents("$root/public/assets/app.js"), "['backups', 'Backups']"), 'Site admin has a Backups tab');
+exec('rm -rf ' . escapeshellarg(WL_ROOT . '/data/_bk')); unset($GLOBALS['WL_CFG']['backup_dir'], $GLOBALS['WL_CFG']['backup_keep']);
+
 echo "Speed on a big database\n";
 kv_set('late_ix', []);
 $nIx = db_late_indexes();
@@ -1099,7 +1117,7 @@ ok(list_filter_sql('sc:12;DROP') === '' && list_filter_sql('sc:963') === ' AND k
 ok(str_contains($js, "g.onkeydown = e => {") && str_contains($js, 'data-sg="${r.gid}" data-side="kills"') && str_contains($js, '<div id="calday"></div>') && str_contains($js, 'if (c - lastCol >= 3 && c <= 50)'), 'calendar days open with a click or the keyboard; month names never overlap; Summary rows, killed and lost numbers are buttons');
 
 echo "Site admin tabs\n";
-ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
+ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 
 echo "Updating while jobs run (Windows locks a running script)\n";
 $stubsOk = true;
