@@ -1166,6 +1166,13 @@ usleep(60000); touch($pm); $want = db_prio_wanted();
 usleep(60000); touch($pm, time() - 60); clearstatcache(); $stale = db_prio_wanted();
 @unlink($pm); usleep(60000);
 ok($want && !$stale && !db_prio_wanted(), "other jobs see the mark; one left over from a stopped feed is ignored");
+// a slow page makes background jobs ease off; the write-ahead log is checkpointed and started over between transactions
+$sf = WL_ROOT . '/data/stats/slow'; @unlink($sf);
+$rt = $_SERVER['REQUEST_TIME_FLOAT'] ?? null; $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 2; req_log('api:test'); $_SERVER['REQUEST_TIME_FLOAT'] = $rt; clearstatcache();
+$slowMarked = is_file($sf); @unlink($sf);
+$dbSrc = file_get_contents("$root/src/db.php");
+ok($slowMarked && str_contains($dbSrc, "\$slow ? max(\$ms, 1000)") && str_contains($dbSrc, 'PRAGMA wal_checkpoint(') && str_contains($dbSrc, 'journal_size_limit') && str_contains($dbSrc, "db_wal_tend();\n    usleep("), 'a slow page eases background jobs; the write-ahead log is kept small');
+db_wal_tend(true); ok(true, 'tending the write-ahead log runs cleanly');
 $histFeed = file_get_contents("$root/src/jobs/feed.php");
 ok(str_contains($histFeed, "\$GLOBALS['WL_PRIO'] = true") && str_contains(file_get_contents("$root/src/esi.php"), "db_batch(function () use (\$res)"), 'the feed job takes priority; names are saved in one go');
 ok(str_contains($hist, '$slice = $fast ? 1.0 : 0.25; $pause = $fast ? 10 : 40;') && str_contains($hist, '> $slice || ($el > .02 && db_prio_wanted())) { stat_flush(); db_commit(); db_yield($pause); db_begin();') && str_contains(file_get_contents("$root/src/db.php"), "PRAGMA mmap_size"), 'the history import commits every quarter second and pauses, so pages get their turn; reads use memory-mapped pages');
