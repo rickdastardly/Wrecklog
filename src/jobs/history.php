@@ -22,9 +22,13 @@ if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['c
     // waiting for pages, a big database cache (import_cache_mb, 1 GB by default) and more days downloading ahead
     $GLOBALS['WL_HIST_FAST'] = true; $GLOBALS['WL_HIST_MAX'] = true;
     if (db_is_sqlite()) db()->exec('PRAGMA cache_size = -' . (hist_cache_mb() * 1024));   // a fifth of the machine's memory, unless import_cache_mb says otherwise
+    // and its saves and checkpoints don't wait for the disk to confirm each write: the operating system writes them
+    // out moments later. (If Windows crashed or the power failed mid-import, the database could be damaged and would
+    // have to be restored from a backup; a PHP error or a stopped job can't do that.)
+    if (db_is_sqlite()) db()->exec('PRAGMA synchronous = OFF');
     // with several worker processes preparing days (src/histpar.php), this one only writes; import_workers 1 turns that off
     $until = microtime(true) + max(5, (int)(getenv('WL_HIST_SECS') ?: 3300));
-    hist_par_hold_indexes();
+    hist_par_release_indexes();   // the page indexes stay: without them the site hung for the owner during the import
     $s = function_exists('proc_open') && (int)cfg('import_workers', 0) !== 1 ? hist_run_par($until) : hist_run($until);
 } elseif (!empty($before['fast']) && !$before['paused'] && $before['enabled'] && !hist_status()['complete']) {
     // fast import: keep going for 10 minutes at a time (the runs started meanwhile see the lock and leave), give the
