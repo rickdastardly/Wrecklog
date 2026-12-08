@@ -61,8 +61,8 @@ foreach (['curl', 'openssl', 'mbstring'] as $e) $line(extension_loaded($e) ? 'OK
 $drv = db()->getAttribute(PDO::ATTR_DRIVER_NAME);
 $line('OK', 'Database', $drv . ', schema ' . (string)db_val("SELECT v FROM kv WHERE k = 'schema'"));
 if (hist_state()['enabled']) {
-    $x = hist_extractor();
-    $line($x ? 'OK' : 'FIX', 'Unpacking the history archives', $x ?: 'neither PHP bz2 nor tar works', $x ? '' : 'Turn on extension=bz2 in php.ini, or install tar.');
+    $x = hist_can_pipe() ? (extension_loaded('bz2') ? 'read straight from the archive (PHP bz2)' : 'read straight from the archive (bzip2)') : hist_extractor();
+    $line($x ? 'OK' : 'FIX', 'Reading the history archives', $x ?: 'neither PHP bz2 nor tar works', $x ? '' : 'Turn on extension=bz2 in php.ini, or install tar.');
 }
 $line(extension_loaded('Zend OPcache') && ini_get('opcache.enable') ? 'OK' : 'NOTE', 'OPcache', extension_loaded('Zend OPcache') ? (ini_get('opcache.enable') ? 'on' : 'off') : 'not loaded',
     extension_loaded('Zend OPcache') && ini_get('opcache.enable') ? '' : 'Pages are faster with zend_extension=opcache and opcache.enable=1 in php.ini (this is the command-line PHP; the web PHP may differ).');
@@ -112,7 +112,10 @@ if (!$offline) {
     }
     if (cf_token() !== '') {
         try {
-            $v = cf_api('GET', '/user/tokens/verify');
+            // a token made under My Profile is checked at /user; one made under the account (Account API tokens)
+            // can't use that, so seeing the zones is the test for it
+            try { $v = cf_api('GET', '/user/tokens/verify'); }
+            catch (Throwable $e) { $zs = cf_api('GET', '/zones?per_page=5'); if (!$zs) throw new RuntimeException('Cloudflare: the token works but can\'t see any zone'); $v = ['status' => 'valid (account token)']; }
             $cs = kv_get('cfsetup');
             $line('OK', 'Cloudflare token', ($v['status'] ?? 'valid') . ($cs && $cs['ok'] ? '; hosted boards are set up, so you can now delete the token' : '; the sync job sets up hosted boards within 15 minutes'));
         } catch (Throwable $e) { $line('FIX', 'Cloudflare token', $e->getMessage(), 'It needs Zone:Zone Read, Zone:DNS Edit and Account:Cloudflare Tunnel Edit.'); }
