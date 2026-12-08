@@ -158,7 +158,9 @@ function hist_par_apply(array $c): int {
     $ids = array_map(fn($r) => (int)$r[0], $c['rows']);
     $have = [];
     foreach (array_chunk($ids, 900) as $ch) foreach (db_all('SELECT id FROM killmails WHERE id IN (' . implode(',', $ch) . ')') as $r) $have[(int)$r['id']] = 1;
+    $T = &$GLOBALS['WL_PAR_T']; $T ??= []; $tt = microtime(true);
     db_begin();
+    $T['lock'] = ($T['lock'] ?? 0) + microtime(true) - $tt; $tt = microtime(true);
     try {
         $raw = [];
         $pk = $p->prepare('INSERT INTO packs (data) VALUES (?)');
@@ -183,8 +185,11 @@ function hist_par_apply(array $c): int {
             if (++$k === 300) $put();
         }
         $put();
+        $T['rows'] = ($T['rows'] ?? 0) + microtime(true) - $tt; $tt = microtime(true);
         hist_par_stat($c['stat']);
+        $T['stats'] = ($T['stats'] ?? 0) + microtime(true) - $tt; $tt = microtime(true);
         db_commit();
+        $T['commit'] = ($T['commit'] ?? 0) + microtime(true) - $tt;
     } catch (Throwable $e) { db_rollback(); throw $e; }
     return $n;
 }
@@ -299,11 +304,20 @@ function hist_run_par(float $until): array {
             $chunks = array_filter(glob("$dir/$day.0*") ?: [], fn($f) => preg_match('/\.\d{4}$/', $f));
             sort($chunks);
             foreach ($chunks as $f) {
+                $ta = microtime(true);
                 $c = @unserialize((string)file_get_contents($f));
                 if (!is_array($c)) continue;
-                $s['kills'] += hist_par_apply($c);
+                $tr = microtime(true) - $ta;
+                $GLOBALS['WL_PAR_T'] = [];
+                $got = hist_par_apply($c);
+                $s['kills'] += $got;
                 @unlink($f); $did = true;
+                $ty = microtime(true);
                 db_yield(0);   // the live feed goes first
+                // where the writer's time goes, for each chunk (workers.log)
+                $T = $GLOBALS['WL_PAR_T'];
+                @file_put_contents("$dir/workers.log", gmdate('H:i:s') . sprintf(" wrote %s: %d kills in %.1f s (read %.1f, wait for lock %.1f, rows %.1f, counts %d in %.1f, commit %.1f, then feed and log %.1f)\n",
+                    basename($f), $got, microtime(true) - $ta, $tr, $T['lock'] ?? 0, $T['rows'] ?? 0, count($c['stat']), $T['stats'] ?? 0, $T['commit'] ?? 0, microtime(true) - $ty), FILE_APPEND);
                 if (time() - $saved >= 5) { $saved = time(); hist_par_rate($s, $t0, $k0); hist_save($s); }
                 if (microtime(true) >= $until) break 2;
             }
