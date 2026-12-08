@@ -21,10 +21,9 @@ function db(): PDO {
         $pdo->exec('PRAGMA cache_size = ' . (PHP_SAPI === 'cli' ? -65536 : -16384));
         $pdo->exec('PRAGMA temp_store = MEMORY');
         $pdo->exec('PRAGMA journal_size_limit = 16777216');   // when the write-ahead log starts over, its file shrinks back to 16 MB
-        // Downtime import: no checkpoint after every save. A checkpoint copies every page the save touched from the
-        // write-ahead log into the database, in random order, and waits for the disk; the importer's saves touch the
-        // same index pages over and over, so letting the log grow to a couple of GB and copying it in now and then
-        // (db_wal_tend) writes each page once instead of once per save. On a slow disk that was most of the time.
+        // Downtime import: no checkpoint after every save; the importer makes them itself (db_wal_tend) once the log
+        // passes 128 MB, without waiting for the disk (history job, synchronous OFF). Not bigger: every read looks
+        // a page up in the log first, and a log of gigabytes made both the import and the pages slower as it grew.
         if (PHP_SAPI === 'cli' && function_exists('dt_import') && dt_import()) $pdo->exec('PRAGMA wal_autocheckpoint = 0');
     }
     db_migrate($pdo);
@@ -198,8 +197,8 @@ function db_wal_tend(bool $now = false): void {
     $f = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')) . '-wal';
     clearstatcache(true, $f);
     $w = (int)@filesize($f);
-    $big = !empty($GLOBALS['WL_HIST_MAX']) && dt_import();   // downtime import: checkpoints are saved up (see db())
-    if ($w < ($big ? 2147483648 : 67108864)) return;
+    $big = !empty($GLOBALS['WL_HIST_MAX']) && dt_import();   // downtime import: checkpoints are made here, not after every save (see db())
+    if ($w < ($big ? 134217728 : 67108864)) return;
     static $quiet = 0, $sum = ['n' => 0, 'big' => 0, 'long' => 0.0, 'since' => 0];
     $p = db(); $t = microtime(true); $mode = $w > 536870912 ? 'TRUNCATE' : 'RESTART'; $r = null; $err = '';
     try {
