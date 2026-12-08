@@ -20,7 +20,7 @@ function db(): PDO {
         $pdo->exec('PRAGMA mmap_size = 268435456');
         $pdo->exec('PRAGMA cache_size = ' . (PHP_SAPI === 'cli' ? -65536 : -16384));
         $pdo->exec('PRAGMA temp_store = MEMORY');
-        $pdo->exec('PRAGMA journal_size_limit = 67108864');   // after a checkpoint the write-ahead log shrinks back to 64 MB
+        $pdo->exec('PRAGMA journal_size_limit = 16777216');   // when the write-ahead log starts over, its file shrinks back to 16 MB
     }
     db_migrate($pdo);
     return $pdo;
@@ -137,7 +137,9 @@ function db_yield(int $ms = 40): void {
         $seen = microtime(true);
         $f = WL_ROOT . '/data/stats/live'; clearstatcache(true, $f); $busy = @filemtime($f) >= time() - 3;
         // a page took over 1.2 s in the last 15 s (req_log): give the machine back, about half the time, until pages are quick again
-        $f = WL_ROOT . '/data/stats/slow'; clearstatcache(true, $f); $slow = @filemtime($f) >= time() - 15;
+        $f = WL_ROOT . '/data/stats/slow'; clearstatcache(true, $f); $was = $slow; $slow = @filemtime($f) >= time() - 15;
+        if ($slow && !$was) srv_note('Pages slow (' . trim((string)@file_get_contents($f)) . ' ms): background import eased off to about half speed');
+        elseif ($was && !$slow) srv_note('Pages quick again: background import back to full speed');
     }
     db_wal_tend();
     usleep(($slow ? max($ms, 1000) : ($busy ? max($ms, 150) : $ms)) * 1000);
@@ -156,12 +158,35 @@ function db_wal_tend(bool $now = false): void {
     clearstatcache(true, $f);
     $w = (int)@filesize($f);
     if ($w < 67108864) return;
-    $p = db();
+    static $quiet = 0, $sum = ['n' => 0, 'big' => 0, 'long' => 0.0, 'since' => 0];
+    $p = db(); $t = microtime(true); $mode = $w > 536870912 ? 'TRUNCATE' : 'RESTART'; $r = null; $err = '';
     try {
         $p->exec('PRAGMA busy_timeout = 2000');
-        $p->query('PRAGMA wal_checkpoint(' . ($w > 536870912 ? 'TRUNCATE' : 'RESTART') . ')')->fetchAll();
-    } catch (Throwable $e) {}
+        $r = $p->query("PRAGMA wal_checkpoint($mode)")->fetch(PDO::FETCH_NUM);
+    } catch (Throwable $e) { $err = $e->getMessage(); }
     finally { $p->exec('PRAGMA busy_timeout = 60000'); }
+    // written down in the server log (srv_note). Nothing is lost: everything in the log is now in the database itself.
+    // Big or slow ones get a line each; the everyday ones (every 10 s or so during an import) a line per 10 minutes.
+    $mb = fn($b) => $b >= 1073741824 ? round($b / 1073741824, 2) . ' GB' : round($b / 1048576) . ' MB';
+    $took = microtime(true) - $t;
+    if ($r && !(int)$r[0]) {
+        if ($w > 536870912 || $took > 2) srv_note(sprintf('Write-ahead log at %s: copied into the database and started over (%.1f s)', $mb($w), $took));
+        else {
+            if (!$sum['since']) {
+                $sum['since'] = time();
+                static $hooked = false;   // a job that ends before the 10 minutes are up still writes its line
+                if (!$hooked) { $hooked = true; register_shutdown_function(function () use (&$sum, $mb) {
+                    if ($sum['n']) srv_note(sprintf('Write-ahead log started over %d times in the last %d min (largest %s, longest %.1f s)', $sum['n'], max(1, round((time() - $sum['since']) / 60)), $mb($sum['big']), $sum['long']));
+                }); }
+            }
+            $sum['n']++; $sum['big'] = max($sum['big'], $w); $sum['long'] = max($sum['long'], $took);
+        }
+        if ($sum['n'] && time() - $sum['since'] >= 600) {
+            srv_note(sprintf('Write-ahead log started over %d times in the last %d min (largest %s, longest %.1f s)', $sum['n'], round((time() - $sum['since']) / 60), $mb($sum['big']), $sum['long']));
+            $sum = ['n' => 0, 'big' => 0, 'long' => 0.0, 'since' => 0];
+        }
+    }
+    elseif (time() - $quiet > 300) { $quiet = time(); srv_note('Write-ahead log at ' . $mb($w) . ': pages were still reading, so it couldn\'t start over yet; trying again every 10 s' . ($err ? " ($err)" : '')); }
 }
 /** Pages say they're here, for db_yield. Touched at most once a second. */
 function db_page_live(): void {

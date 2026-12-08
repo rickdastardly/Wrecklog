@@ -17,7 +17,7 @@ function req_log(string $what): void {
     $what = substr(preg_replace('/[^\w:]/', '', $what), 0, 28);
     $dir = srv_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
-    if ($ms > 1200) { $sf = "$dir/slow"; if (@filemtime($sf) < time()) @touch($sf); }   // background jobs ease off (db_yield)
+    if ($ms > 1200) { $sf = "$dir/slow"; if (@filemtime($sf) < time()) @file_put_contents($sf, "$what " . (int)round($ms)); }   // background jobs ease off (db_yield)
     @file_put_contents("$dir/req-" . gmdate('YmdH') . '.tsv',
         time() . "\t$what\t" . (int)round($ms) . "\t" . (int)(http_response_code() ?: 200) . "\t" . (int)($GLOBALS['WL_SOFT_SKIPS'] ?? 0) . "\n", FILE_APPEND | LOCK_EX);
 }

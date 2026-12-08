@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.43.1';
+const WL_VERSION = '1.43.2';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -47,6 +47,16 @@ require __DIR__ . '/cloudflare.php';
 require __DIR__ . '/serverstats.php';
 require __DIR__ . '/backup.php';
 
+/**
+ * The server log: data/logs/server-<year>-<month>.log, a line for each thing the server did on its own to stay quick
+ * (write-ahead log checkpoints, easing off an import while pages were slow). A new file each month; none are deleted.
+ */
+function srv_note(string $msg): void {
+    $d = WL_ROOT . '/data/logs';
+    if (!is_dir($d)) @mkdir($d, 0775, true);
+    @file_put_contents("$d/server-" . gmdate('Y-m') . '.log', gmdate('Y-m-d H:i:s') . " $msg\n", FILE_APPEND | LOCK_EX);
+}
+function srv_note_file(): string { return WL_ROOT . '/data/logs/server-' . gmdate('Y-m') . '.log'; }
 function wl_log(string $msg): void {
     $line = gmdate('Y-m-d H:i:s') . ' ' . $msg . "\n";
     @file_put_contents(WL_ROOT . '/data/wrecklog.log', $line, FILE_APPEND);
