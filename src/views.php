@@ -782,14 +782,41 @@ function km_best(string $where, array $args, string $order, int $limit): array {
 }
 
 /* ---------- front page ---------- */
+/**
+ * The front page is never worked out while someone waits for it: the feed job builds it every minute, in the
+ * background (front_refresh), into a file, and a visit only reads that file. Only the very first visit, before
+ * there's a file, builds it on the spot. (Worked out on the page, it could take a minute on a big database with the
+ * history import busy, and the page gave up: "The server sent something unexpected".)
+ */
+function front_file(): string { return WL_ROOT . '/data/cache/front.json.gz'; }
+function front_read(): ?array {
+    $raw = @file_get_contents(front_file());
+    $d = $raw !== false ? json_decode((string)@gzdecode($raw), true) : null;
+    return is_array($d) && isset($d['d']) ? $d : null;
+}
+function front_write(array $d, int $totalAt): void {
+    $f = front_file();
+    if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true);
+    $tmp = "$f." . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, gzencode(json_encode(['at' => time(), 'totalAt' => $totalAt, 'd' => $d], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 3)) !== false) @rename($tmp, $f) || @unlink($tmp);
+}
 function front(?array $u): array {
-    $c = kv_get('front_cache');
-    if ($c && $c['at'] > time() - 90) return $c['d'];
-    $d = front_build();
-    kv_set('front_cache', ['at' => time(), 'd' => $d]);
+    if ($c = front_read()) return $c['d'];
+    $d = front_build(null);
+    front_write($d, time());
     return $d;
 }
-function front_build(): array {
+/** From the feed job: the front page again, if it's more than 50 seconds old. Reads only; nothing is saved in the database. */
+function front_refresh(bool $force = false): bool {
+    $c = front_read();
+    if (!$force && $c && $c['at'] > time() - 50) return false;
+    // the number of killmails stored is a count of every row: again every 30 minutes, not every minute
+    $keep = $c && ($c['totalAt'] ?? 0) > time() - 1800 && isset($c['d']['total']) ? (int)$c['d']['total'] : null;
+    $d = front_build($keep);
+    front_write($d, $keep === null ? time() : (int)$c['totalAt']);
+    return true;
+}
+function front_build(?int $total = null): array {
     $day = time() - 86400;
     $tot = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ?', [$day]);
     // the day before, to compare with: only kills that came in live, on both days. The history import fills in whole past
@@ -816,7 +843,7 @@ function front_build(): array {
         'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk'], 'liveKills' => (int)$live['n'], 'liveIsk' => (float)$live['isk']],
         'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
         'otd' => on_this_day(),
-        'total' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1'),
+        'total' => $total ?? (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1'),
         'big' => kill_rows($big), 'bigStruct' => kill_rows($bigS), 'comments' => comments_recent(), 'now' => now_panel(),
         'drops' => array_map(fn($r, $k) => $r + ['dropped' => (float)$k['dropped']], kill_rows($drops), $drops),
         'tops' => tops(null, null, $days, false), 'days' => $days,
@@ -842,7 +869,7 @@ function on_this_day(): array {
         $k = km_best('public = 1 AND npc = 0 AND t >= ? AND t < ?', [$a, $a + 86400], 'value DESC', 1)[0] ?? null;
         if ($k) $out[] = ['year' => $y - $back, 'kill' => kill_rows([$k])[0]];
     }
-    kv_set('otd', ['k' => $key, 'd' => $out]);
+    if (!dt_import()) db_soft(fn() => kv_set('otd', ['k' => $key, 'd' => $out]));
     return $out;
 }
 

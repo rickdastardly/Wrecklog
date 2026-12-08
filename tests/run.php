@@ -1131,6 +1131,8 @@ ok(kv_get('since:100') === null && kv_get('since:' . $sv['from']) !== null && st
 $pw = pilot_week(825291091);
 ok(isset($pw['now']['k'], $pw['now']['l'], $pw['now']['ik'], $pw['before']['k']) && array_key_exists('best', $pw), "a pilot's week against the week before, with their best kill");
 kv_set('otd', ['k' => 'otd:2000-01-01', 'd' => [['year' => 1999]]]);
+@unlink(front_file()); $fr1 = front(null); $fr2 = front_read();
+ok(is_array($fr2) && $fr2['d'] == $fr1 && !front_refresh() && front_refresh(true) && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'front_refresh()'), 'the front page is read from a file the feed job keeps fresh, never worked out while someone waits (after the first time)');
 ok(on_this_day() !== [['year' => 1999]] && kv_get('otd')['k'] === 'otd:' . gmdate('Y-m-d'), 'on this day is worked out again each day');
 $api = file_get_contents("$root/public/api.php");
 ok(str_contains($api, "case 'my_week':\n            if (!\$u) fail('Log in first.', 401);") && str_contains($api, "'since', 'my_week'"), 'your week is only for the pilot logged in; both are plain reads');
@@ -1196,6 +1198,20 @@ foreach ($tpl as $i => $k) {
 ok($cmp, 'and the mails themselves, their packed bodies and their index rows are the same');
 ok(hist_par_apply($ch) === 0 && count(hist_work_chunk($mk(7200000000))['rows']) === 0, 'a chunk written twice, or a day read again, adds nothing twice');
 unset($GLOBALS['WL_STAT_HOLD']);
+// during a downtime import the pilot rows wait in inv_hold, and go into place at the end
+$nInv = fn($base) => (int)db_val('SELECT COUNT(*) FROM inv WHERE kid BETWEEN ? AND ?', [$base, $base + 99]);
+$want = $nInv(7200000000);
+@unlink(dt_file()); dt_plan(0, null, '', true); $GLOBALS['WL_HIST_MAX'] = true;
+$GLOBALS['WL_PRICE_MAP'] = []; $chH = hist_work_chunk($mk(7400000000)); $chS = hist_work_chunk($mk(7500000000)); unset($GLOBALS['WL_PRICE_MAP'], $GLOBALS['WL_STAT_HOLD']);
+$nH = hist_par_apply($chH);
+ok($nH === count($tpl) && $nInv(7400000000) === 0 && inv_hold_count() === $want && db_val('SELECT 1 FROM killmails WHERE id = 7400000000'), 'during a downtime import the pilot rows go onto the end of inv_hold, not into inv');
+ok(inv_hold_merge(true) && !inv_hold_exists() && $nInv(7400000000) === $want && $nInv(7200000000) === $want
+    && str_contains((string)db_val("SELECT sql FROM sqlite_master WHERE name = 'inv'"), 'WITHOUT ROWID'), 'at the end they\'re merged into a new inv, in order, with the old rows kept');
+hist_par_apply($chS); unset($GLOBALS['WL_HIST_MAX']); dt_end('test'); @unlink(dt_file());
+ok(inv_hold_count() === $want && !inv_hold_merge(false, 0) && inv_hold_merge(false, 0) && !inv_hold_exists() && $nInv(7500000000) === $want, 'if the downtime ends first they go in a slice at a time');
+$hj = file_get_contents("$root/src/jobs/history.php");
+ok(str_contains($hj, 'inv_hold_merge(true)') && str_contains($hj, "hist_status()['complete'] && !inv_hold_exists()) dt_end("), 'the site stays down until they\'re in place');
+kill_delete(array_merge(range(7400000000, 7400000000 + count($tpl) - 1), range(7500000000, 7500000000 + count($tpl) - 1)));
 $ids = array_merge(range(7100000000, 7100000000 + count($tpl) - 1), range(7200000000, 7200000000 + count($tpl) - 1)); kill_delete($ids);
 ok(hist_par_workers() >= 2 && hist_par_workers() <= 8 && str_contains(file_get_contents("$root/src/jobs/history.php"), 'hist_run_par($until)'), 'while the site is down, the import runs with worker processes (2 to 8)');
 
