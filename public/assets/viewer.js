@@ -88,26 +88,42 @@ function loop(t){requestAnimationFrame(loop);if(!active||!R)return;
 
 function attach(el){host=el;el.prepend(R.domElement);if(ro){ro.disconnect();ro.observe(el)}size()}
 /* a still of a hull on a transparent background, for page backdrops: drawn once in the site admin's browser and stored on
-   the server, so ships sit in whatever scene a board picks instead of in a square of CCP's render backdrop. Lit from the
-   upper right, where the built-in scenes are brightest */
+   the server, so ships sit in whatever scene a board picks instead of in a square of CCP's render backdrop.
+   The camera stands off the hull's beam, a little ahead and above, so a long hull (a titan) is seen along its full
+   length instead of end-on, with the bow toward the left: the middle of the page. Lit from the upper right */
 async function bake(id,px=1400){
  const r=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})
  r.setPixelRatio(1);r.setSize(px,px,false);r.setClearColor(0x000000,0)
  r.outputColorSpace=THREE.SRGBColorSpace;r.toneMapping=THREE.ACESFilmicToneMapping;r.toneMappingExposure=1.18
  const sc=new THREE.Scene(),pm=new THREE.PMREMGenerator(r)
  sc.environment=pm.fromScene(new RoomEnvironment(),.04).texture;sc.environmentIntensity=.5
- const key=new THREE.DirectionalLight(0xfff2e0,2.6);key.position.set(9,9,5);sc.add(key)
+ const key=new THREE.DirectionalLight(0xfff2e0,2.6);key.position.set(9,9,-2);sc.add(key)
  const rim=new THREE.DirectionalLight(0x9fd0ff,2.0);rim.position.set(-8,4,-9);sc.add(rim)
  const fill=new THREE.DirectionalLight(0x8a7a9a,.45);fill.position.set(-4,-6,6);sc.add(fill)
  sc.add(new THREE.AmbientLight(0x303a46,.5))
  const gltf=await loader.loadAsync(`${document.body.dataset.assets||''}model.php?id=${id}`)
  const root=gltf.scene;polish(root,r);root.updateMatrixWorld(true)
- const box=new THREE.Box3().setFromObject(root),sz=box.getSize(V(0,0,0)),c=box.getCenter(V(0,0,0)),k=L/Math.max(sz.x,sz.y,sz.z)
+ // hulls run along z (bow toward +z); one modelled along x is turned to match
+ let sz=new THREE.Box3().setFromObject(root).getSize(V(0,0,0))
+ if(sz.x>sz.z*1.2){root.rotation.y=-Math.PI/2;root.updateMatrixWorld(true)}
+ const box=new THREE.Box3().setFromObject(root),c=box.getCenter(V(0,0,0));sz=box.getSize(V(0,0,0));const k=L/Math.max(sz.x,sz.y,sz.z)
  root.scale.multiplyScalar(k);root.position.sub(c).multiplyScalar(k);sc.add(root);root.updateMatrixWorld(true)
  root.traverse(o=>{if(o.isMesh)o.frustumCulled=false})
- const sph=new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere())
- const cm=new THREE.PerspectiveCamera(28,1,.02,800),dir=V(1.12,.42,1.24).normalize()
- cm.position.copy(dir.multiplyScalar(sph.radius/Math.sin(14*Math.PI/180)*1.02));cm.lookAt(0,0,0)
+ // points on the hull, to frame it tightly from wherever the camera stands
+ const pts=[];root.traverse(o=>{const a=o.isMesh&&o.geometry&&o.geometry.attributes.position;if(!a)return
+  const st=Math.max(1,Math.floor(a.count/3000));for(let i=0;i<a.count;i+=st)pts.push(V(0,0,0).fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld))})
+ const fov=26,T=Math.tan(fov/2*Math.PI/180)*.9,cm=new THREE.PerspectiveCamera(fov,1,.02,800),dir=V(1,.34,.42).normalize()
+ const look=V(0,0,0),place=d=>{cm.position.copy(look).addScaledVector(dir,d);cm.lookAt(look);cm.updateMatrixWorld(true)}
+ const fit=()=>{let need=0,x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;const d0=cm.position.distanceTo(look),inv=cm.matrixWorldInverse
+  for(const p of pts){const q=p.clone().applyMatrix4(inv),dep=-q.z;need=Math.max(need,Math.abs(q.x)/T-dep+d0,Math.abs(q.y)/T-dep+d0)
+   const sx=q.x/dep,sy=q.y/dep;x0=Math.min(x0,sx);x1=Math.max(x1,sx);y0=Math.min(y0,sy);y1=Math.max(y1,sy)}
+  return{need,cx:(x0+x1)/2,cy:(y0+y1)/2}}
+ place(L*4)
+ for(let i=0;i<3&&pts.length;i++){const d=cm.position.distanceTo(look),f=fit()
+  // move the aim point across so the hull sits in the middle of the frame, then step back just far enough to fit it
+  const rt=V(1,0,0).applyQuaternion(cm.quaternion),up=V(0,1,0).applyQuaternion(cm.quaternion)
+  look.addScaledVector(rt,f.cx*d).addScaledVector(up,f.cy*d);place(d);place(Math.max(L*.6,fit().need))}
+ if(!pts.length){const sph=new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());place(sph.radius/Math.sin(13*Math.PI/180))}
  r.render(sc,cm)
  const url=r.domElement.toDataURL('image/png')
  pm.dispose();r.dispose();r.forceContextLoss?.()

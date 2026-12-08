@@ -53,7 +53,7 @@ const HOSTED = document.body.dataset.site ? JSON.parse(document.body.dataset.sit
 /* Reads that don't change from one second to the next are kept for a short while (seconds), so going back to a page,
    or opening one a panel already asked for, is instant instead of another trip to the server. Any change (POST) or
    history pull empties it. */
-const API_TTL = {front: 15, kill: 60, entity: 30, intel: 60, entity_kills: 30, months: 120, leaderboard: 60, entity_tops: 60, summary: 120, facts: 120,
+const API_TTL = {front: 15, since: 60, my_week: 60, kill: 60, entity: 30, intel: 60, entity_kills: 30, months: 120, leaderboard: 60, entity_tops: 60, summary: 120, facts: 120,
   calendar: 120, statbox: 60, campaigns: 30, campaign: 30, camp_kills: 30, wars: 60, war: 60, war_kills: 60, entity_wars: 60, compare: 60, trophies: 120,
   ranks: 60, battles: 30, battle: 30, where: 60, report: 120, search: 60, item: 120, fits: 120};
 const apiCache = new Map();
@@ -123,7 +123,7 @@ function killList(host, fetcher, opts = {}) {
   $$('[data-f]', host).forEach(b => b.onclick = () => { filter = b.dataset.f; $$('[data-f]', host).forEach(x => x.setAttribute('aria-pressed', x === b)); load(true); });
   $('button', more).onclick = () => load(false);
   load(true);
-  return {reload: () => load(true), prepend: rows => { list.querySelector('.empty')?.remove(); rows.reverse().forEach(r => { if (!$(`[data-id="${r.id}"]`, list)) { const head = list.firstElementChild?.classList.contains('dayh') ? list.firstElementChild : null; if (head) head.insertAdjacentHTML('afterend', krow(r)); else list.insertAdjacentHTML('afterbegin', krow(r)); $(`[data-id="${r.id}"]`, list)?.classList.add('new'); } }); }, filter: () => filter};
+  return {reload: () => load(true), prepend: rows => { let added = 0; list.querySelector('.empty')?.remove(); rows.reverse().forEach(r => { if (!$(`[data-id="${r.id}"]`, list)) { added++; const head = list.firstElementChild?.classList.contains('dayh') ? list.firstElementChild : null; if (head) head.insertAdjacentHTML('afterend', krow(r)); else list.insertAdjacentHTML('afterbegin', krow(r)); $(`[data-id="${r.id}"]`, list)?.classList.add('new'); } }); return added; }, filter: () => filter};
 }
 
 /* a link to pass on: phones get their share sheet (Discord, messages…), everything else copies it */
@@ -530,14 +530,16 @@ function lookPreview(L) {
   // which asked for assets/assets/bg/… and left the background black until a reload
   const abs = p => new URL(base + p, location.href).href;
   const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg?r=3`)}')`;
-  b.classList.remove('has-bg', 'bg-ship', 'bg-cut');
+  b.classList.remove('has-bg', 'bg-ship', 'bg-cut', 'bg-ship2', 'bg-cut2');
   if (g.kind !== 'none') {
     b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
     if (g.kind === 'scene') set('--bgimg', scene(g.id));
     if (g.kind === 'ship') { b.classList.add('bg-ship'); set('--bgimg', scene(g.scene)); set('--bgtint', BG_TINTS[g.scene] || '#8fb8d8');
-      const cv = SHIP_CUT[g.id];
-      if (cv) { b.classList.add('bg-cut'); set('--bgship', `url('${abs(`bg.php?f=ship-${+g.id}.webp&v=${encodeURIComponent(cv)}`)}')`); }
-      else set('--bgship', `url('${pic.render(g.id, 1024)}')`); }
+      // SHIP_CUT holds "file&v=version" for each ship whose cut-out has been drawn
+      const shipUrl = id => SHIP_CUT[id] ? `url('${abs(`bg.php?f=${SHIP_CUT[id]}`)}')` : `url('${pic.render(id, 1024)}')`;
+      if (SHIP_CUT[g.id]) b.classList.add('bg-cut');
+      set('--bgship', shipUrl(g.id));
+      if (g.id2 && +g.id2 !== +g.id) { b.classList.add('bg-ship2'); if (SHIP_CUT[g.id2]) b.classList.add('bg-cut2'); set('--bgship2', shipUrl(g.id2)); } }
     if (g.kind === 'upload') set('--bgimg', `url('${abs(`bg.php?f=${encodeURIComponent(g.file)}`)}')`);
   }
 }
@@ -579,7 +581,10 @@ function lookEditor(host, d, save, upload, cutter) {
       <div class="ph">Background</div><div class="bpad">
       <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg?r=3" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
-      ${g.kind === 'ship' ? `<p class="hint">${cutter ? 'Ship' : "Ship, from CCP's image server"}</p><p class="hint cutm" role="status"></p><div class="bgs ships">${d.ships.map(sh => `<label class="bgt"><input type="radio" name="ship" value="${sh.id}" ${+g.id === sh.id ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt=""><span>${esc(sh.name)}</span></label>`).join('')}</div>` : ''}
+      ${g.kind === 'ship' ? `<p class="hint">${cutter ? 'Ship' : "Ship, from CCP's image server"}</p><p class="hint">Pick one ship, or two to have them face each other across the page. The first sits on the right, the second on the left.</p><p class="hint cutm" role="status"></p>
+        ${[...new Set(d.ships.map(sh => sh.group || ''))].map(grp => `${grp ? `<h4 class="bgg">${esc(grp)}</h4>` : ''}<div class="bgs ships">${d.ships.filter(sh => (sh.group || '') === grp).map(sh => { const at = +g.id === sh.id ? 'Right' : +g.id2 === sh.id ? 'Left' : '';
+          return `<label class="bgt${at ? ' on' : ''}"><input type="checkbox" name="ship" value="${sh.id}" ${at ? 'checked' : ''}><img src="${pic.render(sh.id, 256)}" width="120" height="120" alt="" loading="lazy"><span>${esc(sh.name)}</span>${at ? `<b class="bgpos">${at}</b>` : ''}</label>`; }).join('')}</div>`).join('')}
+        ${g.id2 ? '<p><button type="button" class="btn swap">Swap sides</button></p>' : ''}` : ''}
       ${g.kind === 'upload' ? `<div class="bgup">${g.file ? `<img src="${base}bg.php?f=${encodeURIComponent(g.file)}" alt="Your background" width="240" height="135">` : ''}<div><p class="hint">An EVE screenshot or wallpaper: JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB.</p>
         <label class="btn pri up">${g.file ? 'Upload a different picture' : 'Upload a picture'}<input type="file" name="bgfile" accept="image/jpeg,image/png,image/webp" hidden></label> <span class="msg upm" role="status"></span></div></div>` : ''}
       ${g.kind !== 'none' ? `<label>How dark behind the panels <span class="hint">${g.dim}%</span><input type="range" name="dim" min="30" max="92" step="2" value="${g.dim}"></label>` : ''}
@@ -595,13 +600,20 @@ function lookEditor(host, d, save, upload, cutter) {
       if (k === 'ship' && !d.ships.some(x => x.id === +L.bg.id)) L.bg.id = String(d.ships[0].id);
       if (k !== 'upload' || L.bg.file) lookPreview(L); draw(); });
     $$('input[name=scene]', f).forEach(r => r.onchange = () => { if (L.bg.kind === 'scene') L.bg.id = r.value; else L.bg.scene = r.value; lookPreview(L); });
-    $$('input[name=ship]', f).forEach(r => r.onchange = () => { L.bg.id = r.value; lookPreview(L); });
+    // one or two ships: ticking a third replaces the one on the left; the right-hand ship can't be unticked while it's the only one
+    $$('input[name=ship]', f).forEach(r => r.onchange = () => { const v = r.value, B = L.bg;
+      if (r.checked) B.id2 = v;
+      else if (+v === +B.id2) B.id2 = '';
+      else if (B.id2) { B.id = B.id2; B.id2 = ''; }
+      else { r.checked = true; return; }
+      lookPreview(L); draw(); });
+    if ($('.swap', f)) $('.swap', f).onclick = () => { const B = L.bg; [B.id, B.id2] = [B.id2, B.id]; lookPreview(L); draw(); };
     if (f.dim) f.dim.oninput = () => { L.bg.dim = +f.dim.value; $('.hint', f.dim.parentElement).textContent = f.dim.value + '%'; lookPreview(L); };
     if (f.bgfile) f.bgfile.onchange = () => { const file = f.bgfile.files[0], m = $('.upm', f); if (!file) return;
       if (file.size > 6291456) { m.textContent = 'That file is over 6 MB.'; return; }
       const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { const nl = await upload(rd.result); L.bg = nl.bg; lookPreview(L); boardLook = null; lookShare(L); draw(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
     f.onsubmit = async e => { e.preventDefault(); const m = $('.row .msg', f); m.textContent = 'Saving…';
-      const body = {theme: L.theme, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, scene: L.bg.scene, dim: L.bg.dim}};
+      const body = {theme: L.theme, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, id2: L.bg.id2 || '', scene: L.bg.scene, dim: L.bg.dim}};
       if (L.theme === 'custom') body.custom = L.custom;
       // keep the look from the moment Save is pressed, so leaving before the answer comes back doesn't undo it
       const was = boardLook; boardLook = null;
@@ -615,11 +627,12 @@ function lookEditor(host, d, save, upload, cutter) {
     const note = t => { const m = $('.cutm', host); if (m) m.textContent = t; };
     try { await loadViewer(); } catch (e) { return; }
     if (!window.SV || !window.SV.bake) return;
-    const todo = d.ships.filter(sh => !sh.cut);
+    // the ships in use first, so the preview turns into the cut-out soonest
+    const todo = d.ships.filter(sh => !sh.cut).sort((a, b) => [+L.bg.id, +L.bg.id2].includes(b.id) - [+L.bg.id, +L.bg.id2].includes(a.id));
     for (const [i, sh] of todo.entries()) {
       if (!host.isConnected) return;
       note(`Preparing ship backdrops from their 3D models: ${i + 1} of ${todo.length}…`);
-      try { const png = await window.SV.bake(sh.id, 1400); const r = await cutter(sh.id, png); (r.ships || []).forEach(x => { if (x.cut) { SHIP_CUT[x.id] = x.cut; sh.cut = x.cut; } }); if (L.bg.kind === 'ship' && +L.bg.id === sh.id) lookPreview(L); }
+      try { const png = await window.SV.bake(sh.id, 1400); const r = await cutter(sh.id, png); (r.ships || []).forEach(x => { if (x.cut) { SHIP_CUT[x.id] = x.cut; sh.cut = x.cut; } }); if (L.bg.kind === 'ship' && (+L.bg.id === sh.id || +L.bg.id2 === sh.id)) lookPreview(L); }
       catch (e) { /* no 3D model for this hull: it keeps CCP's render */ }
     }
     note('');
@@ -938,8 +951,7 @@ async function viewFront() {
       return `<a class="trow tb" href="#/${k}/${r.id}" style="--w:${(r.n / rows[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(r.name)}${kind === 'system' ? ` <span class="sub">${esc(r.region)}</span>` : ''}</span><span class="c num">${n0(r.n)}</span></a>`;
     }).join('') : '<p class="empty">Nothing yet.</p>'}</div>`;
   main().innerHTML = `<div class="wrap">
-   ${HOSTED ? hostedHero(d) : `<div class="fhead"><div><h1>Latest kills</h1><div class="sub">Live from zKillboard. Search anyone to see their kills and intel, watch the people you care about, and log in to start your own board or your corp's.</div></div>
-    <div class="tick"><div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span></div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span></div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div></div></div>`}
+   ${HOSTED ? hostedHero(d) : frontHero(d)}
    ${!ME && !HOSTED ? `<div class="pn cta"><p><b style="color:var(--hi)">Your own killboard, and your corp's.</b> Log in with EVE Online, start a board, and ${esc(SITE)} pulls your history from zKillboard and keeps it current. Boards can be public or members-only, with private notes on every kill.</p>${ssoBtn()}</div>` : ''}
    ${(d.big.length || d.bigStruct.length) && secOn('biggest') ? `<section class="pn mv" aria-label="Most valuable kills"><div class="ph">${HOSTED ? 'Biggest kills' : 'Most valuable'}<span class="sub mvp">${d.days ? 'last ' + per : 'all stored'}</span><span class="sp"></span>
      <span class="seg" role="group" aria-label="Ships or structures">${d.big.length ? '<button class="btn" data-bk="big" aria-pressed="true">Ships</button>' : ''}${d.bigStruct.length ? `<button class="btn" data-bk="bigStruct" aria-pressed="${!d.big.length}">Structures</button>` : ''}</span>
@@ -948,7 +960,7 @@ async function viewFront() {
    ${d.now && secOn('now') ? nowHTML(d.now) : ''}
    ${HOSTED && secOn('record') ? '<div class="pn hrec"><div class="ph">Record</div><div id="statbox"></div></div>' : ''}
    <div class="fgrid"><div id="feed"></div>
-    <div class="side">${HOSTED ? hostedSide(d, topBox) : `${topBox('Top pilots', d.tops.characters, 'character')}${topBox('Top corporations', d.tops.corporations, 'corporation')}${topBox('Top alliances', d.tops.alliances, 'alliance')}${topBox('Top ships', d.tops.ships, 'ship')}${topBox('Top systems', d.tops.systems, 'system')}
+    <div class="side">${HOSTED ? hostedSide(d, topBox) : `${ME ? '<div id="myweek"></div>' : ''}${frontTops(d, per)}${otdHTML(d.otd)}
      ${d.comments && d.comments.length ? `<div class="pn"><div class="ph">Latest comments</div>${d.comments.map(c => `<a class="lcm" href="#/kill/${c.kill}">${im(pic.icon(c.ship.id, 64), 32)}<div><div class="s"><b>${esc(c.by.name)}</b> on ${esc(c.ship.name)} · ${ago(c.t)}</div><div class="b">${esc(c.body)}</div></div></a>`).join('')}</div>` : ''}
      ${d.drops.length ? `<div class="pn"><div class="ph">Biggest drops<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div>${d.drops.map((k, i) => `<a class="trow" href="#/kill/${k.id}"><span class="r">${i + 1}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || k.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--killt)">${isk(k.dropped)}</span></a>`).join('')}</div>` : ''}
      ${d.boards.length ? `<div class="pn"><div class="ph">Boards on ${esc(SITE)}</div>${d.boards.map(b => `<a class="trow" href="#/${b.kind}/${b.id}"><span></span>${im(pic[b.kind](b.id, 64), 32)}<span class="nm">${esc(b.name)}</span><span class="r">${b.kind === 'character' ? 'Pilot' : 'Corp'}</span></a>`).join('')}</div>` : ''}`}
@@ -973,8 +985,83 @@ async function viewFront() {
   bigk(d.big.length ? 'big' : 'bigStruct');
   const L = killList($('#feed'), (before, f) => api('feed', {before, f}).then(r => r.kills), {filter: HOSTED ? ({nonpc: 'pvp', big: 'big'}[HOSTED.feed] || '') : '', title: HOSTED ? 'Kills and losses' : 'Kill feed', extra: '<span class="live"><i></i>Live</span>', empty: HOSTED ? 'No kills or losses stored yet. The history import fills this in as it reaches them.' : 'No public kills stored yet. Start a board and the history arrives within a few minutes.'});
   if (HOSTED) { if (secOn('record')) api('statbox', {kind: HOSTED.kind, id: HOSTED.id}).then(drawStatBox).catch(() => {}); api('facts', {kind: HOSTED.kind, id: HOSTED.id}).then(drawFacts).catch(() => {}); }
+  if (!HOSTED) { frontTopsWire(d); sinceVisit(); if (ME) myWeek(); }
   clearInterval(livePoll);
-  livePoll = setInterval(async () => { if (document.hidden || !$('#feed')) return; try { const r = await api('feed', {f: L.filter()}); L.prepend(r.kills.slice(0, 20)); } catch (e) {} }, 30000);
+  // new kills drop into the feed every 30 seconds; while the tab is in the background they're counted in its title instead
+  let unseen = 0, polls = 0;
+  const title = () => { const t = document.title.replace(/^\(\d+\+?\) /, ''); document.title = unseen ? `(${unseen > 99 ? '99+' : unseen}) ${t}` : t; };
+  const poll = async () => { if (!$('#feed')) return; try { const r = await api('feed', {f: L.filter()}); const n = L.prepend(r.kills.slice(0, 20)); if (document.hidden) { unseen += n; title(); } } catch (e) {} };
+  livePoll = setInterval(() => { polls++; if (!document.hidden || polls % 2 === 0) poll(); }, 30000);
+  document.addEventListener('visibilitychange', function seen() { if (!$('#feed')) { document.removeEventListener('visibilitychange', seen); unseen = 0; title(); return; } if (!document.hidden) { unseen = 0; title(); } });
+}
+
+/* the front page's opening: the day in numbers with how it compares to the day before, and the kill of the day */
+function frontHero(d) {
+  const delta = (a, b) => { if (!a || !b) return ''; const p = (a - b) / b * 100; if (Math.abs(p) < 1) return '<em class="dl">Same as the day before</em>';
+    return `<em class="dl ${p > 0 ? 'up' : 'dn'}"><span aria-hidden="true">${p > 0 ? '▲' : '▼'}</span> <span>${Math.abs(p) >= 100 ? n0(Math.round(Math.abs(p))) : Math.abs(p).toFixed(0)}% ${p > 0 ? 'up on the day before' : 'down on the day before'}</span></em>`; };
+  const k = d.kotd;
+  return `<section class="fhero">
+    <div class="fhl"><h1>Latest kills</h1><p class="sub">Live from zKillboard. Search anyone to see their kills and intel, watch the people you care about, and log in to start your own board or your corp's.</p>
+     <div class="tick"><div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span>${delta(d.day.kills, d.prev && d.prev.kills)}</div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span>${delta(d.day.isk, d.prev && d.prev.isk)}</div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div></div>
+     <div id="since" role="status"></div></div>
+    ${k ? `<a class="kotd t${tierOf(k.value)}" href="#/kill/${k.id}" aria-label="${k.today ? 'Kill of the day' : 'Biggest kill lately'}: ${esc(k.ship.name)}, ${isk(k.value)} ISK">
+     <span class="kol">${k.today ? 'Kill of the day' : 'Biggest kill lately'}</span>
+     <span class="koi"><img src="${pic.render(k.ship.id, 512)}" width="512" height="512" alt="" decoding="async"></span>
+     <span class="kot"><b class="num kov">${isk(k.value)} <small>ISK</small></b><span class="kon">${esc(k.ship.name)}</span>
+      <span class="kow">${k.v.char ? esc(k.v.char.name) : esc(k.v.corp?.name || '')}${k.v.char && k.v.corp ? ` <span class="sub">${esc(k.v.corp.name)}</span>` : ''}</span>
+      <span class="kox">${k.sys ? `<span class="sec" style="color:${secC(k.sys.sec)}">${secT(k.sys.sec)}</span> <span translate="no">${esc(k.sys.name)}</span> · ` : ''}<span>${k.n === 1 ? 'Solo' : `${n0(k.n)} pilots`}</span> · <span>${ago(k.t)}</span></span></span></a>` : ''}
+   </section>`;
+}
+/* the top lists, in one panel with a tab per list instead of five panels stacked down the side */
+const FTOPS = [['characters', 'Pilots', 'character', 'Top pilots'], ['corporations', 'Corporations', 'corporation', 'Top corporations'], ['alliances', 'Alliances', 'alliance', 'Top alliances'], ['ships', 'Ships', 'ship', 'Top ships'], ['systems', 'Systems', 'system', 'Top systems']];
+function frontTops(d, per) {
+  const have = FTOPS.filter(([k]) => d.tops[k] && d.tops[k].length);
+  if (!have.length) return '';
+  return `<div class="pn ftop"><div class="ph">Top<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div><div class="seg ftabs" role="tablist" aria-label="Top lists">${have.map(([k, l, , t], i) => `<button class="btn" role="tab" id="ft-${k}" aria-controls="ftl" aria-selected="${!i}" data-ft="${k}" title="${t}">${l}</button>`).join('')}</div><div id="ftl" role="tabpanel"></div></div>`;
+}
+function frontTopsWire(d) {
+  const box = $('#ftl'); if (!box) return;
+  const show = key => { const [, , kind] = FTOPS.find(t => t[0] === key), rows = d.tops[key] || [];
+    box.setAttribute('aria-labelledby', 'ft-' + key);
+    box.innerHTML = rows.map((r, i) => { const k = kind === 'ship' || kind === 'system' ? kind : catKind(r.cat || kind);
+      const img = kind === 'ship' ? im(pic.icon(r.id, 64), 32) : kind === 'system' ? `<span style="width:32px;text-align:center" class="sec"><span style="color:${secC(r.sec)}">${secT(r.sec)}</span></span>` : im(pic[k] ? pic[k](r.id, 64) : '', 32);
+      return `<a class="trow tb" href="#/${k}/${r.id}" style="--w:${(r.n / rows[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(r.name)}${kind === 'system' ? ` <span class="sub">${esc(r.region)}</span>` : ''}</span><span class="c num">${n0(r.n)}</span></a>`; }).join('');
+    $$('[data-ft]').forEach(b => b.setAttribute('aria-selected', b.dataset.ft === key)); };
+  $$('[data-ft]').forEach(b => { b.onclick = () => show(b.dataset.ft);
+    b.onkeydown = e => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const all = $$('[data-ft]'), i = all.indexOf(b), n = all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]; n.focus(); n.click(); }; });
+  show($('[data-ft]').dataset.ft);
+}
+/* on this day in earlier years: the biggest kill stored for today's date */
+function otdHTML(list) {
+  if (!list || !list.length) return '';
+  return `<div class="pn otd"><div class="ph">On this day</div>${list.map(({year, kill: k}) => `<a class="trow" href="#/kill/${k.id}"><span class="r num">${year}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || k.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--gold)">${isk(k.value)}</span></a>`).join('')}</div>`;
+}
+/* since your last visit: this browser remembers when it last opened the front page (nothing is sent but that time) */
+async function sinceVisit() {
+  let last = 0; const now = Math.floor(Date.now() / 1000);
+  try { last = +localStorage.getItem('wl-last') || 0; localStorage.setItem('wl-last', now); } catch (e) { return; }
+  const box = $('#since'); if (!box || !last || now - last < 900) return;
+  try {
+    const r = await api('since', {t: last}); if (!r || !r.n || !$('#since')) return;
+    const capped = r.from > last + 60;
+    box.innerHTML = `<div class="since"><b>${capped ? 'In the last 3 days' : 'Since your last visit'}</b>${capped ? '' : `<span class="sub">${ago(last)}</span>`}
+      <span><b class="num">${n0(r.n)}</b> <span>kills</span></span><span><b class="num" style="color:var(--gold)">${isk(r.isk)}</b> <span>ISK destroyed</span></span>
+      ${r.top ? `<a href="#/kill/${r.top.id}"><span>Biggest kill</span> <span translate="no">${esc(r.top.ship.name)}</span> <span class="num">${isk(r.top.value)}</span></a>` : ''}<button class="x" type="button" aria-label="Dismiss">×</button></div>`;
+    $('.x', box).onclick = () => { box.innerHTML = ''; };
+  } catch (e) {}
+}
+/* your week: the logged-in pilot's last 7 days, against the 7 before */
+async function myWeek() {
+  const box = $('#myweek'); if (!box) return;
+  let w; try { w = await api('my_week'); } catch (e) { return; }
+  if (!$('#myweek')) return;
+  const a = w.now, b = w.before, eff = a.ik + a.il ? a.ik / (a.ik + a.il) * 100 : null;
+  const tr = (x, y) => x === y || (!x && !y) ? '' : `<em class="dl ${x > y ? 'up' : 'dn'}" title="The week before: ${n0(y)}"><span aria-hidden="true">${x > y ? '▲' : '▼'}</span> ${n0(Math.abs(x - y))}</em>`;
+  box.innerHTML = `<div class="pn myw"><div class="ph">Your week<span class="sp"></span><a class="phl" href="#/character/${ME.id}">Your board</a></div>
+    ${a.k + a.l ? `<div class="mywg"><div><b class="num" style="color:var(--killt)">${n0(a.k)}</b><span>Kills</span>${tr(a.k, b.k)}</div><div><b class="num" style="color:var(--losst)">${n0(a.l)}</b><span>Losses</span></div>
+      <div><b class="num" style="color:var(--gold)">${isk(a.ik)}</b><span>ISK destroyed</span></div><div><b class="num">${eff === null ? '–' : eff.toFixed(0) + '%'}</b><span>Efficiency</span></div></div>
+      ${w.best ? `<a class="trow" href="#/kill/${w.best.id}"><span class="r">Best</span>${im(pic.icon(w.best.ship.id, 64), 32)}<span class="nm">${esc(w.best.ship.name)} <span class="sub">${esc(w.best.v.char?.name || w.best.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--gold)">${isk(w.best.value)}</span></a>` : ''}`
+    : '<p class="empty">No kills or losses in the last 7 days.</p>'}</div>`;
 }
 
 /* ---------- entity pages ---------- */
@@ -1946,11 +2033,11 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
 }
 
 /* The main site's icon (Site admin): an uploaded picture, or Wrecklog's own wreck-with-loot. Shows at once in the header and the tab. */
-const BICO_SVG = '<svg class="bico" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg>';
+const BICO_SVG = '<svg class="bico" width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg>';
 const BICO_FAV = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z' fill='none' stroke='%23c8d0d7' stroke-width='2.4' stroke-linejoin='round'/%3E%3Crect x='11' y='14' width='10' height='9' fill='%235fb4d6'/%3E%3C/svg%3E";
 function iconShow(url, small) {
   const b = $('.top .brand:not(.hb)'), old = b && $('.bico', b);
-  if (old) old.outerHTML = url ? `<img class="bico${small ? ' px' : ''}" src="${esc(url)}" width="26" height="26" alt="">` : BICO_SVG;
+  if (old) old.outerHTML = url ? `<img class="bico${small ? ' px' : ''}" src="${esc(url)}" width="40" height="40" alt="">` : BICO_SVG;
   const f = document.querySelector('link[rel=icon]'); if (f) f.href = url || BICO_FAV;
   const a = document.querySelector('link[rel=apple-touch-icon]'); if (a) a.href = url || 'assets/icons/apple-180.png';
 }
@@ -1958,7 +2045,7 @@ function iconEditor(host, url, small, from) {
   if (!host) return;
   const upl = from === 'upload';
   host.innerHTML = `<div class="pn icof"><div class="ph">Site icon</div><div class="bpad icorow">
-    <span class="icoprev">${url ? `<img class="${small ? 'px' : ''}" src="${esc(url)}" width="64" height="64" alt="Your icon">` : BICO_SVG.replace('width="26" height="26"', 'width="64" height="64"')}</span>
+    <span class="icoprev">${url ? `<img class="${small ? 'px' : ''}" src="${esc(url)}" width="64" height="64" alt="Your icon">` : BICO_SVG.replace('width="40" height="40"', 'width="64" height="64"')}</span>
     <div><p class="hint">Shown next to the site's name, in browser tabs and on phones' home screens. ${upl ? 'Your uploaded icon.' : from === 'repo' ? "This site's default icon, from <code>public/assets/icons/site-icon.png</code> in the code." : "Wrecklog's own: a wreck with loot in it."} PNG, JPEG or WebP, square, 12 to 1024 pixels, up to 1 MB. A transparent background looks best; small icons are kept sharp.</p>
     <div class="row"><label class="btn pri up">${upl ? 'Upload a different icon' : 'Upload an icon'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${upl ? ` <button class="btn" type="button" data-icoreset>Remove the upload</button>` : ''} <span class="msg" role="status"></span></div></div></div></div>`;
   const m = $('.msg', host), done = r => { iconShow(r.icon, r.iconSmall); iconEditor(host, r.icon, r.iconSmall, r.iconFrom); $('.msg', host).textContent = 'Saved. Visitors see it now.'; };

@@ -995,6 +995,27 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+echo "Front page: reasons to come back\n";
+$fb = front_build();
+$topT = (int)db_val('SELECT MAX(t) FROM killmails WHERE public = 1 AND npc = 0');
+ok(isset($fb['prev']['kills'], $fb['prev']['isk']) && array_key_exists('kotd', $fb) && is_array($fb['otd']), 'the front page has the day before to compare with, a kill of the day and on-this-day');
+ok($fb['kotd'] === null || (isset($fb['kotd']['ship']['id'], $fb['kotd']['value']) && is_bool($fb['kotd']['today'])), 'the kill of the day says whether it really is from today, or the best of a quiet spell');
+$sv = since_visit($topT - 30);
+$sv2 = since_visit(1);
+ok($sv['n'] >= 1 && $sv['top'] && $sv['from'] <= $topT && $sv2['from'] >= time() - 3 * 86400 - 60 && is_array(kv_get('since:' . $sv['from'])), 'since your last visit: kills, ISK and the biggest, at most 3 days back, kept for a minute');
+db_upsert('kv', ['k' => 'since:100', 'v' => '{}'], ['k']); since_prune();
+ok(kv_get('since:100') === null && kv_get('since:' . $sv['from']) !== null && str_contains(file_get_contents("$root/src/jobs/sync.php"), 'since_prune();'), 'old answers are pruned by the sync job');
+$pw = pilot_week(825291091);
+ok(isset($pw['now']['k'], $pw['now']['l'], $pw['now']['ik'], $pw['before']['k']) && array_key_exists('best', $pw), "a pilot's week against the week before, with their best kill");
+kv_set('otd', ['k' => 'otd:2000-01-01', 'd' => [['year' => 1999]]]);
+ok(on_this_day() !== [['year' => 1999]] && kv_get('otd')['k'] === 'otd:' . gmdate('Y-m-d'), 'on this day is worked out again each day');
+$api = file_get_contents("$root/public/api.php");
+ok(str_contains($api, "case 'my_week':\n            if (!\$u) fail('Log in first.', 401);") && str_contains($api, "'since', 'my_week'"), 'your week is only for the pilot logged in; both are plain reads');
+ok(str_contains($js, 'function frontHero(d)') && str_contains($js, "localStorage.setItem('wl-last', now)") && str_contains($js, "document.title = unseen ?") && str_contains($js, 'return added; }'), 'the opening, since-your-last-visit and a count of new kills in a background tab\'s title');
+ok(str_contains($js, 'role="tablist" aria-label="Top lists"') && str_contains($js, "e.key !== 'ArrowRight' && e.key !== 'ArrowLeft'"), 'the five top lists share one panel with keyboard tabs');
+ok(str_contains($css, '.top .srch{flex:0 1 230px;max-width:300px;min-width:150px}') && str_contains($css, '.nav{flex:1 .01 auto;'), 'the search box narrows before the menu has to scroll');
+ok(str_contains($css, '.bico{flex:none;display:block;width:40px;height:40px}') && str_contains(file_get_contents("$root/public/index.php"), 'width="40" height="40"'), 'a larger site icon in the header');
+
 echo "Activity calendar and Summary, clickable\n";
 $dayT = (int)db_val('SELECT MAX(t) FROM killmails WHERE npc = 0 AND public = 1'); $dayD = intdiv($dayT, 86400);
 $dayCid = (int)db_val('SELECT v_char FROM killmails WHERE t = ? AND v_char IS NOT NULL', [$dayT]);
@@ -1058,7 +1079,7 @@ echo "Backgrounds\n";
 $missingBg = array_filter(array_keys(BG_SCENES), fn($k) => !is_file("$root/public/assets/bg/$k.jpg") || !is_file("$root/public/assets/bg/$k-t.jpg") || !isset(BG_TINT[$k]));
 ok(count(BG_SCENES) >= 8 && !$missingBg, count(BG_SCENES) . ' built-in scenes, each with its picture, thumbnail and light colour' . ($missingBg ? ': missing ' . implode(', ', $missingBg) : ''));
 ok(str_contains(look_bg_urls(['bg' => ['kind' => 'scene', 'id' => 'deep-space']])['scene'], '.jpg?r=' . BG_REV), 'scene addresses carry a revision, so redrawn scenes reach browsers and Cloudflare');
-@unlink(WL_ROOT . '/data/backgrounds/ship-23773.webp');
+@unlink(WL_ROOT . '/data/backgrounds/ship-23773-' . SHIP_BAKE . '.webp');
 $raw = look_bg_urls(['bg' => ['kind' => 'ship', 'id' => '23773', 'scene' => 'crimson-rift']]);
 ok(str_contains($raw['ship'], 'images.evetech.net/types/23773/render') && empty($raw['cut']) && $raw['tint'] === BG_TINT['crimson-rift'] && str_contains($css, 'body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply'), "without a cut-out a backdrop ship is CCP's render, multiplied into the scene");
 $flat = imagecreatetruecolor(600, 600); ob_start(); imagepng($flat); $flatPng = 'data:image/png;base64,' . base64_encode(ob_get_clean());
@@ -1067,11 +1088,23 @@ $e2 = ''; try { ship_cut_save(587, $flatPng); } catch (RuntimeException $e) { $e
 ok($e1 === 'The picture has no transparent background.' && $e2 === 'Not one of the backdrop ships.', 'a cut-out must be a clear-background PNG of one of the listed ships');
 $clearIm = imagecreatetruecolor(600, 600); imagesavealpha($clearIm, true); imagealphablending($clearIm, false); imagefill($clearIm, 0, 0, imagecolorallocatealpha($clearIm, 0, 0, 0, 127));
 imagefilledrectangle($clearIm, 200, 250, 420, 330, imagecolorallocatealpha($clearIm, 160, 170, 180, 0)); ob_start(); imagepng($clearIm); $clearPng = 'data:image/png;base64,' . base64_encode(ob_get_clean());
+file_put_contents(WL_ROOT . '/data/backgrounds/ship-23773.webp', 'old');   // drawn the old way, before 1.37
 ship_cut_save(23773, $clearPng);
 $cutU = look_bg_urls(['bg' => ['kind' => 'ship', 'id' => '23773', 'scene' => 'crimson-rift']]);
 $lb = look_body(['theme' => 'wrecklog', 'accent' => '', 'custom' => [], 'bg' => ['kind' => 'ship', 'id' => '23773', 'scene' => 'crimson-rift', 'dim' => 60, 'file' => '']]);
-ok(is_file(WL_ROOT . '/data/backgrounds/ship-23773.webp') && !empty($cutU['cut']) && str_contains($cutU['ship'], 'bg.php?f=ship-23773.webp&v=') && str_contains($lb['class'], 'bg-cut') && str_contains($lb['style'], '--bgtint:' . BG_TINT['crimson-rift']), 'a cut-out is kept as WebP and used instead, lit in the scene\'s colour');
-@unlink(WL_ROOT . '/data/backgrounds/ship-23773.webp');
+ok(is_file(WL_ROOT . '/data/backgrounds/ship-23773-' . SHIP_BAKE . '.webp') && !is_file(WL_ROOT . '/data/backgrounds/ship-23773.webp') && !empty($cutU['cut']) && str_contains($cutU['ship'], 'bg.php?f=ship-23773-' . SHIP_BAKE . '.webp&v=') && str_contains($lb['class'], 'bg-cut') && str_contains($lb['style'], '--bgtint:' . BG_TINT['crimson-rift']), 'a cut-out is kept as WebP and used instead, lit in the scene\'s colour, and one drawn the old way is removed');
+$two = look_body(look_norm(['bg' => ['kind' => 'ship', 'id' => '23773', 'id2' => '23913', 'scene' => 'deep-space', 'dim' => 60]]));
+ok(str_contains($two['class'], 'bg-cut') && str_contains($two['class'], 'bg-ship2') && !str_contains($two['class'], 'bg-cut2') && str_contains($two['style'], "--bgship2:url('https://images.evetech.net/types/23913/render")
+    && str_contains($css, 'body.bg-ship2 #bgl{display:block') && str_contains($css, 'transform:scaleX(-1)') && str_contains(file_get_contents("$root/public/index.php"), '<div id="bgl" aria-hidden="true"></div>'), 'a second ship sits on the left, turned to face the first');
+$same = look_norm(['bg' => ['kind' => 'ship', 'id' => '23773', 'id2' => '23773']]); $bad = look_norm(['bg' => ['kind' => 'ship', 'id' => '23773', 'id2' => '587']]);
+[$l2, $ch2] = look_apply(look_norm([]), ['bg' => ['kind' => 'ship', 'id' => '22852', 'id2' => '17920', 'scene' => 'crimson-rift']]);
+$e3 = ''; try { look_apply(look_norm([]), ['bg' => ['kind' => 'ship', 'id' => '22852', 'id2' => '587']]); } catch (RuntimeException $e) { $e3 = $e->getMessage(); }
+ok($same['bg']['id2'] === '' && $bad['bg']['id2'] === '' && $l2['bg']['id2'] === '17920' && in_array('background to the Hel and Bhaalgorn', $ch2, true) && $e3 === 'Pick one of the listed ships.', 'the second ship must be a different listed ship');
+$names = array_values(BG_SHIPS);
+ok(count(BG_SHIPS) >= 20 && !array_diff(['Nyx', 'Aeon', 'Hel', 'Wyvern', 'Revenant', 'Vanquisher', 'Komodo', 'Molok', 'Vindicator', 'Bhaalgorn', 'Rattlesnake', 'Barghest', 'Nestor', 'Leshak', 'Marshal'], $names)
+    && count(look_options()['ships']) === count(BG_SHIPS) && look_options()['ships'][0]['group'] === 'Titans', count(BG_SHIPS) . ' backdrop ships in three groups: titans, supercarriers and pirate battleships');
+ok(str_contains($vj, 'dir=V(1,.34,.42)') && str_contains($vj, 'root.rotation.y=-Math.PI/2') && str_contains($vj, 'place(Math.max(L*.6,fit().need))'), 'cut-outs are drawn from off the beam, along the whole hull, framed tightly');
+@unlink(WL_ROOT . '/data/backgrounds/ship-23773-' . SHIP_BAKE . '.webp');
 ok(str_contains(file_get_contents("$root/public/assets/viewer.js"), 'async function bake(id,px=1400)') && str_contains($js, "(id, png) => post('admin_look', {cut: {id, data: png}})"), "Site admin's browser draws missing cut-outs from the 3D models and stores them");
 
 echo "Pilots on a kill\n";

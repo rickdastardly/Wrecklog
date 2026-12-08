@@ -672,7 +672,7 @@ body.bg-ship::after{top:-6vh;right:-2vw;width:min(58vw,940px);aspect-ratio:1;bac
 .bgk{display:flex;gap:6px;flex-wrap:wrap}.bgk .btn{cursor:pointer}.bgk .btn input{position:absolute;opacity:0;pointer-events:none}
 .bgk .btn:has(input:checked){border-color:var(--ac);color:var(--hi);background:color-mix(in srgb,var(--ac) 14%,var(--pb))}.bgk .btn:has(input:focus-visible){outline:2px solid var(--ac);outline-offset:2px}
 .bgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.bgs.ships{grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}
-.bgt{display:grid!important;gap:4px;padding:4px;border:1px solid var(--ln);background:var(--in);cursor:pointer;font-weight:500;font-size:0.875rem}
+.bgt{position:relative;display:grid!important;gap:4px;padding:4px;border:1px solid var(--ln);background:var(--in);cursor:pointer;font-weight:500;font-size:0.875rem}
 .bgt input{position:absolute;opacity:0;pointer-events:none}.bgt img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}.bgs.ships .bgt img{aspect-ratio:1}
 .bgt:has(input:checked){border-color:var(--ac);box-shadow:inset 0 0 0 1px var(--ac)}.bgt:has(input:focus-visible){outline:2px solid var(--ac);outline-offset:2px}.bgt span{padding:0 4px 2px}
 .bgup{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.bgup img{width:240px;height:135px;object-fit:cover;border:1px solid var(--ln2)}
@@ -682,7 +682,9 @@ body.has-bg .pn{background:color-mix(in srgb,var(--pa) 74%,transparent);-webkit-
 body.has-bg .top{background:color-mix(in srgb,var(--bg) 78%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 body.has-bg .krow,body.has-bg .mvc{background-color:color-mix(in srgb,var(--deep) 70%,transparent)}
 .lookf{max-width:none!important;padding:0!important;gap:0!important}
-@media(min-width:1000px){.lookf .themes{grid-template-columns:repeat(5,minmax(0,1fr))}.lookf .bgs{grid-template-columns:repeat(6,minmax(0,1fr))}.lookf .bgs.ships{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(min-width:1000px){.lookf .themes{grid-template-columns:repeat(5,minmax(0,1fr))}.lookf .bgs{grid-template-columns:repeat(6,minmax(0,1fr))}.lookf .bgs.ships{grid-template-columns:repeat(7,minmax(0,1fr))}}
+.bgg{margin:14px 0 6px;font:600 0.875rem/1.2 Barlow,sans-serif;color:var(--dim)}
+.bgpos{position:absolute;top:8px;left:8px;padding:2px 7px;background:var(--ac);color:var(--bg);font:700 0.75rem/1.3 Barlow,sans-serif}
 .cwarn{margin:0;color:#ffb199;font-weight:500}.cwarn:empty{display:none}
 body.has-bg .hhero{background:linear-gradient(100deg,color-mix(in srgb,var(--pa) 82%,transparent) 0%,color-mix(in srgb,var(--pa) 62%,transparent) 60%,color-mix(in srgb,var(--pa) 40%,transparent) 100%);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 /* ---------- reports ---------- */
@@ -855,7 +857,9 @@ a.fcr{color:var(--ink);padding:6px 14px}a.fcr:hover{background:var(--hv);text-de
 .dspd select{min-height:40px;width:100%;max-width:320px;background:var(--in);border:1px solid var(--ln2);color:var(--hi);padding:0 10px;font:1rem Barlow,sans-serif;color-scheme:dark}
 .dspd select:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
 /* the icon next to the site's name */
-.brand .bico{flex:none;display:block}
+.brand .bico{flex:none;display:block;width:40px;height:40px}
+.brand{gap:11px}.hb img{width:40px;height:40px}
+@media(max-width:600px){.bico,.hb img{width:34px;height:34px}}
 img.bico{object-fit:contain}
 .icof{margin-bottom:14px}.icorow{display:flex;gap:16px;align-items:center}
 .icoprev{flex:none;display:grid;place-items:center;width:84px;height:84px;border:1px solid var(--ln2);background:var(--in);color:var(--hi)}
@@ -897,10 +901,11 @@ h1[tabindex="-1"]:focus,main[tabindex="-1"]:focus{outline:none}
 /* the header stays one row on computers: the menu scrolls sideways if it must, and your character sits at the end */
 @media(min-width:601px){
  .top .wrap{flex-wrap:nowrap}
- .nav{flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+ .nav{flex:1 .01 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
  .nav::-webkit-scrollbar{display:none}
  .nav a{flex:none}
- .top .srch{flex:0 1 230px;max-width:300px}
+ /* the search box gives up its width first, down to a usable size; only then does the menu start to scroll */
+ .top .srch{flex:0 1 230px;max-width:300px;min-width:150px}
  .clock{margin-left:0;white-space:nowrap;flex:none}
  .dspbtn,#acct{flex:none}
  .who .m{display:none}
@@ -955,6 +960,22 @@ html.rm body.bg-cut::after{transition:none}
 /* until a cut-out exists, CCP's render is multiplied into the scene: its pale backdrop all but disappears and the hull
    reads as a dark shape against the nebula, instead of a bright square */
 body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25) contrast(1.1) saturate(.6)}
+/* a second backdrop ship on the left, turned to face the first across the page: a little smaller and further off, so
+   the two read as a scene with depth rather than a mirror image. Too crowded on a phone, so it stays on wider screens */
+#bgl{display:none}
+body.bg-ship2 #bgl{display:block;position:fixed;z-index:-1;pointer-events:none;left:-5vw;bottom:-9vh;width:min(44vw,720px);aspect-ratio:1;transform:scaleX(-1);
+ background:var(--bgship2) center/contain no-repeat;opacity:clamp(.3,calc(1.32 - var(--bgd)),.85);
+ -webkit-mask-image:radial-gradient(closest-side,#000 34%,rgba(0,0,0,.55) 62%,transparent 88%);mask-image:radial-gradient(closest-side,#000 34%,rgba(0,0,0,.55) 62%,transparent 88%);mix-blend-mode:multiply;filter:brightness(1.2) contrast(1.1) saturate(.55)}
+body.bg-cut2 #bgl{mix-blend-mode:normal;background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 16%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 16%,#000)),
+ linear-gradient(215deg,color-mix(in srgb,var(--bgtint,#8fb8d8) 60%,#fff) 0%,transparent 50%),
+ linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 42%,#fff),color-mix(in srgb,var(--bgtint,#8fb8d8) 42%,#fff)),
+ linear-gradient(35deg,rgba(0,0,0,.7) 0%,transparent 60%),var(--bgship2) center/contain no-repeat;
+ background-blend-mode:screen,soft-light,multiply,multiply,normal;
+ -webkit-mask:var(--bgship2) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);-webkit-mask-composite:source-in;
+ mask:var(--bgship2) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);mask-composite:intersect;
+ filter:saturate(.85) brightness(.72) contrast(1.1) blur(.4px);opacity:clamp(.42,calc(1.5 - var(--bgd)),.92)}
+@media(max-width:900px){body.bg-ship2 #bgl{display:none}}
+@media print{#bgl{display:none!important}}
 /* kill page: two independent columns, so the items list starts right under the fitting wheel however tall the facts are.
    On narrow screens the columns dissolve and the panels go fitting, facts, items, the rest */
 .kcol{display:grid;gap:14px;align-content:start;min-width:0}
@@ -1034,3 +1055,47 @@ html.rm .updpb i,html.rm .updpb.wait i{transition:none;animation:none}
 .srow button:disabled{cursor:default}
 .srow.on{background:var(--hv);box-shadow:inset 2px 0 0 var(--ac)}
 .srow button.nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ---------- front page opening: the day in numbers, and the kill of the day ---------- */
+.fhero{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,480px);gap:18px;align-items:stretch;margin:20px 0 14px}
+.fhl{display:flex;flex-direction:column;justify-content:center;gap:10px;min-width:0}
+.fhl h1{font-size:clamp(1.75rem,4vw,2.625rem);margin:0}
+.fhl .sub{margin:0;max-width:62ch}
+.fhl .tick{margin-top:4px;gap:10px 30px}
+.tick div{display:grid;align-content:start}
+.dl{font-style:normal;font-size:0.8125rem;color:var(--dim);white-space:nowrap}
+.dl.up{color:var(--killt)}.dl.dn{color:var(--losst)}
+.kotd{--tc:var(--ac);position:relative;display:grid;grid-template-columns:minmax(0,1fr) 46%;align-items:center;min-height:210px;padding:18px 0 18px 20px;overflow:hidden;color:var(--ink);text-decoration:none;
+ border:1px solid var(--ln);border-left:3px solid var(--tc);background:radial-gradient(120% 140% at 88% 50%,color-mix(in srgb,var(--tc) 16%,transparent),transparent 62%),color-mix(in srgb,var(--pa) 88%,transparent)}
+.kotd.t2{--tc:var(--gold)}.kotd.t3{--tc:#ff8a4c}
+.kotd:hover,.kotd:focus-visible{border-color:var(--tc);text-decoration:none}
+.kol{position:absolute;top:12px;left:20px;font:600 0.8125rem/1 "Saira Semi Condensed",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--tc)}
+.koi{grid-column:2;grid-row:1;align-self:stretch;display:grid;place-items:center;margin:-18px 0 -18px 0;
+ -webkit-mask-image:radial-gradient(closest-side,#000 48%,rgba(0,0,0,.5) 72%,transparent 96%);mask-image:radial-gradient(closest-side,#000 48%,rgba(0,0,0,.5) 72%,transparent 96%)}
+.koi img{width:118%;max-width:none;height:auto;aspect-ratio:1;object-fit:cover;transition:transform .5s ease}
+.kotd:hover .koi img{transform:scale(1.04)}
+.kot{grid-column:1;grid-row:1;display:grid;gap:3px;padding-top:16px;min-width:0;position:relative;z-index:1}
+.kov{font:700 clamp(1.75rem,3vw,2.375rem)/1 "Saira Semi Condensed",sans-serif;color:var(--hi)}.kov small{font-size:.5em;font-weight:600;color:var(--dim)}
+.kotd.t2 .kov{color:var(--gold)}.kotd.t3 .kov{color:#ffab70;text-shadow:0 0 18px #ff8a4c55}
+.kon{font:600 1.25rem/1.2 "Saira Semi Condensed",sans-serif;color:var(--hi);margin-top:4px}
+.kow{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kow .sub{font-weight:400}
+.kox{font-size:0.875rem;color:var(--dim)}
+html.rm .koi img{transition:none}
+/* since your last visit */
+.since{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 10px 8px 12px;border:1px solid var(--ln2);border-left:3px solid var(--ac);background:color-mix(in srgb,var(--ac) 9%,var(--pa));font-size:0.9375rem}
+.since b{color:var(--hi)}.since a{font-weight:500}
+.since .x{margin-left:auto;min-width:32px;min-height:32px;border:0;background:none;color:var(--dim);font-size:1.25rem;line-height:1;cursor:pointer}.since .x:hover{color:var(--hi)}
+/* the top lists in one panel */
+.ftop .ftabs{margin:0;padding:8px 10px;border-bottom:1px solid var(--ln)}
+.ftop .ftabs .btn{min-height:30px;padding:3px 10px;font-size:0.8438rem}
+.ftop .ftabs .btn[aria-selected="true"]{border-color:var(--ac);color:var(--hi);background:color-mix(in srgb,var(--ac) 16%,var(--pa))}
+#ftl{min-height:120px}
+/* your week, on this day */
+.otd .trow,.myw .trow{grid-template-columns:40px 32px minmax(0,1fr) auto}
+.myw .trow .r{font-size:0.75rem;text-transform:uppercase;letter-spacing:.04em}
+.phl{text-transform:none;letter-spacing:0;font:500 0.8438rem Barlow,sans-serif}
+.mywg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px}
+.mywg div{display:grid;align-content:start}.mywg b{font:600 1.25rem/1.1 "Saira Semi Condensed",sans-serif}.mywg span{font-size:0.8125rem;color:var(--dim)}
+.myw .empty{padding:12px;margin:0}
+@media(max-width:1000px){.fhero{grid-template-columns:minmax(0,1fr)}.kotd{min-height:180px}}
+@media(max-width:600px){.kotd{grid-template-columns:minmax(0,1fr) 40%;padding-left:14px}.kol{left:14px}.kon{font-size:1.0625rem}.mywg{grid-template-columns:repeat(2,minmax(0,1fr))}}
+html.hc .kotd{background:var(--pa)}
