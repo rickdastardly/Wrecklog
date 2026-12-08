@@ -13,7 +13,7 @@ if (dt_import()) {
     upd_run_pending();
     $n = live_spool((int)($argv[1] ?? 55) - 8);
     if ($n) wl_log("feed: $n live kills handed to the history writer");
-    try { front_refresh(); } catch (Throwable $e) { wl_log('front page: ' . $e->getMessage()); }   // for the owner (reads only)
+    front_refresh_start();   // for the owner (reads only, in its own process)
     exit(0);
 }
 live_spool_drain(microtime(true) + 20);   // any left from a downtime import
@@ -34,7 +34,7 @@ foreach (db_all('SELECT tag FROM pulls WHERE done = 0 ORDER BY requested DESC LI
 $n = queue_drain($start + min(20, $budget / 2));
 $live = (cfg('store_all', true) || db_val('SELECT COUNT(*) FROM boards') || db_val('SELECT COUNT(*) FROM watches')) ? live_listen((int)max(10, $budget - (microtime(true) - $start) - 8)) : 0;
 $n += queue_drain($start + $budget);
-try { front_refresh(); } catch (Throwable $e) { wl_log('front page: ' . $e->getMessage()); }   // the front page is read from a file this keeps fresh
+front_refresh_start();   // the front page is read from a file this keeps fresh (built in its own process)
 try { srv_sample(); } catch (Throwable $e) { wl_log('server sample: ' . $e->getMessage()); }   // Site admin › Server, every 5 minutes
 $alerts = alerts_run();
 $pushed = push_run();

@@ -1,0 +1,9 @@
+<?php
+// Started by the feed job: builds the front page into data/cache/front.json.gz (front_refresh), in its own process so
+// the feed never waits for it. One at a time.
+require __DIR__ . '/../bootstrap.php';
+if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
+$lock = fopen(WL_ROOT . '/data/front.lock', 'c');
+if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
+@set_time_limit(600);
+try { front_refresh(in_array('--now', $argv, true)); } catch (Throwable $e) { wl_log('front page: ' . $e->getMessage()); }
