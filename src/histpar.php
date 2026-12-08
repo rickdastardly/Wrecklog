@@ -332,7 +332,11 @@ function hist_warm_start(): void {
 function hist_ckpt_file(): string { return hist_par_dir() . '/checkpointer'; }
 function hist_ckpt_alive(): bool { clearstatcache(true, hist_ckpt_file()); return @filemtime(hist_ckpt_file()) >= time() - 30; }
 function hist_ckpt_start(float $until): void {
-    if (!db_is_sqlite() || hist_ckpt_alive()) return;
+    if (!db_is_sqlite()) return;
+    // running already? Its lock says so (a stopped one's heartbeat file can still look fresh)
+    $lk = @fopen(hist_par_dir() . '/checkpointer.lock', 'c');
+    if ($lk && !flock($lk, LOCK_EX | LOCK_NB)) { fclose($lk); return; }
+    if ($lk) { flock($lk, LOCK_UN); fclose($lk); }
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null'; $log = hist_par_dir() . '/workers.log';
     $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/histwork.php', '--ckpt', (string)(int)($until + 30)], [0 => ['file', $null, 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, WL_ROOT);
     if (is_resource($p)) $GLOBALS['WL_CKPT'] = $p;   // left to run; it ends by itself
@@ -342,31 +346,34 @@ function hist_ckpt_run(int $until): void {
     if (!flock($lk, LOCK_EX | LOCK_NB)) return;   // one at a time
     $p = db();
     $p->exec('PRAGMA synchronous = OFF');   // like the writer: the operating system writes it out moments later
-    $p->exec('PRAGMA busy_timeout = 0');
+    $p->exec('PRAGMA busy_timeout = 0');    // never waits: anything in the way, it tries again half a second later
     $wal = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')) . '-wal';
-    $n = 0; $pages = 0; $took = 0.0; $since = time(); $chk = 0; $resets = 0; $failed = 0;
+    $n = 0; $took = 0.0; $since = time(); $chk = 0; $resets = 0; $failed = 0; $big = 0;
     echo gmdate('H:i:s'), " checkpointer started\n";
     while (time() < $until) {
         @touch(hist_ckpt_file());
         if (time() - $chk >= 10) { $chk = time(); dt_get(true); if (!dt_import()) break; }
         clearstatcache(true, $wal);
-        $w = (int)@filesize($wal);
+        $w = (int)@filesize($wal); $big = max($big, $w);
         if ($w > 33554432) {
             $t = microtime(true);
-            try { $r = $p->query('PRAGMA wal_checkpoint(PASSIVE)')->fetch(PDO::FETCH_NUM); $n++; $pages += (int)($r[2] ?? 0); } catch (Throwable $e) {}
+            $r = null;
+            try { $r = $p->query('PRAGMA wal_checkpoint(PASSIVE)')->fetch(PDO::FETCH_NUM); $n++; } catch (Throwable $e) {}
             @touch(hist_ckpt_file());
-            // the log only starts over once all of it is in the database: past 768 MB, copy the little that's left and
-            // start it over. That holds the writer up for a moment (it waits for the writer's current chunk to end)
-            if ($w > 805306368) {
-                $p->exec('PRAGMA busy_timeout = 8000');
+            // the log only starts over once all of it is in the database and nothing is reading it: past 768 MB, once
+            // it's all copied, try (a moment's wait at most: it holds the writer up while it waits)
+            if ($w > 805306368 && $r && (int)$r[0] === 0 && (int)$r[1] === (int)$r[2]) {
+                $p->exec('PRAGMA busy_timeout = 1000');
                 try { $r = $p->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetch(PDO::FETCH_NUM); if ((int)$r[0]) $failed++; else $resets++; } catch (Throwable $e) { $failed++; }
                 $p->exec('PRAGMA busy_timeout = 0');
             }
             $took += microtime(true) - $t;
         }
         if (time() - $since >= 600) {
-            echo gmdate('H:i:s'), sprintf(" checkpointer: %d checkpoints in the last %d min, %.0f MB copied in %.0f s, log started over %d times (%d tries had to wait)\n", $n, round((time() - $since) / 60), $pages * 4096 / 1048576, $took, $resets, $failed);
-            $n = 0; $pages = 0; $took = 0.0; $since = time(); $resets = 0; $failed = 0;
+            clearstatcache(true, $wal);
+            echo gmdate('H:i:s'), sprintf(" checkpointer: %d checkpoints in the last %d min (%.0f s), log started over %d times, %d tries found it still being read; log now %.0f MB, largest %.0f MB\n",
+                $n, round((time() - $since) / 60), $took, $resets, $failed, (int)@filesize($wal) / 1048576, $big / 1048576);
+            $n = 0; $took = 0.0; $since = time(); $resets = 0; $failed = 0; $big = 0;
         }
         usleep(500000);
     }

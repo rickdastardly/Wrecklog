@@ -216,7 +216,7 @@ function db_wal_tend(bool $now = false): void {
     $p = db(); $t = microtime(true); $r = null; $err = '';
     $mode = $big ? ($ck || $w > 1073741824 ? 'TRUNCATE' : 'PASSIVE') : ($w > 536870912 ? 'TRUNCATE' : 'RESTART');
     try {
-        $p->exec('PRAGMA busy_timeout = ' . ($big ? ($mode === 'PASSIVE' ? 0 : 3000) : 2000));
+        $p->exec('PRAGMA busy_timeout = ' . ($big ? 0 : 2000));   // the import never waits for this: if it can't now, it tries again in 10 s
         $r = $p->query("PRAGMA wal_checkpoint($mode)")->fetch(PDO::FETCH_NUM);
     } catch (Throwable $e) { $err = $e->getMessage(); }
     finally { $p->exec('PRAGMA busy_timeout = 60000'); }
