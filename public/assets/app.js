@@ -1090,7 +1090,7 @@ async function viewEntity(kind, id, tab) {
      <div class="aff">${e.chars.map(c => `<a href="#/character/${c.id}">${im(pic.character(c.id, 64), 32)}${esc(c.name)}</a>`).join('')}</div><div id="cal" class="hcal"></div></div>
     <div class="act"><span class="badge priv">Only you see this view</span><a class="btn" href="login.php?alt=1">Add a character</a></div></div>` : '';
   main().innerHTML = `<div class="wrap">
-   ${head}${acct ? '' : `<section class="pn ehead eh2" style="--mark:url(${e.ally ? pic.alliance(e.ally.id, 256) : e.corp ? pic.corporation(e.corp.id, 256) : pic[kind](id, 256)})">${im(pic[kind](id, 256), 128, '', 'pic')}
+   ${head}${acct ? '' : `<section class="pn ehead eh2"${(m => m ? ` style="--mark:url(${m})"` : '')(e.ally ? pic.alliance(e.ally.id, 256) : e.corp ? pic.corporation(e.corp.id, 256) : kind === 'character' ? '' : pic[kind](id, 256))}>${im(pic[kind](id, 256), 128, '', 'pic')}
     <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}${e.members ? ` · ${n0(e.members)} members` : ''} ${vis}</div><h1>${esc(e.name)}</h1>
      <div class="aff">${e.corp ? `<a href="#/corporation/${e.corp.id}">${im(pic.corporation(e.corp.id, 64), 32)}${esc(e.corp.name)}</a>` : ''}${e.ally ? `<a href="#/alliance/${e.ally.id}">${im(pic.alliance(e.ally.id, 64), 32)}${esc(e.ally.name)}</a>` : ''}</div>
      ${b && b.blurb ? `<p style="margin:10px 0 0;max-width:70ch">${esc(b.blurb)}</p>` : ''}

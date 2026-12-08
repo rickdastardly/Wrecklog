@@ -1176,6 +1176,10 @@ dt_end('test');
 ok(!dt_active() && !is_file(dt_file()), 'ending downtime brings the site back');
 @unlink(WL_ROOT . '/data/stats/history.json');
 
+$vk = km_unpack(db_one("SELECT * FROM killmails WHERE v_char IS NOT NULL AND v_corp IS NOT NULL ORDER BY id DESC LIMIT 1"));
+$va = aff_from_kills('character', (int)$vk['victim']['character_id']);
+ok($va[0] > 0 && str_contains(file_get_contents("$root/src/views.php"), "aff_from_kills(\$kind, \$id)") && str_contains(file_get_contents("$root/public/assets/app.js"), "kind === 'character' ? '' : pic[kind](id, 256)"),
+    'a pilot ESI says nothing about still shows a corp (from their newest kill here), and their page never uses their own portrait as the background mark');
 echo "History import in parallel\n";
 // the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same
 $tpl = array_map(fn($r) => km_unpack($r), db_all('SELECT * FROM killmails WHERE id < 900000000 ORDER BY id LIMIT 40'));
