@@ -17,6 +17,7 @@ function req_log(string $what): void {
     $what = substr(preg_replace('/[^\w:]/', '', $what), 0, 28);
     $dir = srv_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    if ($ms > 1200) { $sf = "$dir/slow"; if (@filemtime($sf) < time()) @touch($sf); }   // background jobs ease off (db_yield)
     @file_put_contents("$dir/req-" . gmdate('YmdH') . '.tsv',
         time() . "\t$what\t" . (int)round($ms) . "\t" . (int)(http_response_code() ?: 200) . "\t" . (int)($GLOBALS['WL_SOFT_SKIPS'] ?? 0) . "\n", FILE_APPEND | LOCK_EX);
 }
@@ -88,7 +89,7 @@ function srv_prune(): void {
         fseek($h, -1048576, SEEK_END); $keep = (string)fread($h, 1048576); fclose($h);
         @file_put_contents($lf, substr($keep, (int)strpos($keep, "\n") + 1));
     }
-    if (db_is_sqlite() && srv_db_size()['wal'] > 256 * 1048576) { try { db()->exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch (Throwable $e) {} }
+    db_wal_tend(true);
 }
 
 /* ---------- live numbers while someone has the Server panel open ---------- */

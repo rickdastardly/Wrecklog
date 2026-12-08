@@ -20,6 +20,7 @@ function db(): PDO {
         $pdo->exec('PRAGMA mmap_size = 268435456');
         $pdo->exec('PRAGMA cache_size = ' . (PHP_SAPI === 'cli' ? -65536 : -16384));
         $pdo->exec('PRAGMA temp_store = MEMORY');
+        $pdo->exec('PRAGMA journal_size_limit = 67108864');   // after a checkpoint the write-ahead log shrinks back to 64 MB
     }
     db_migrate($pdo);
     return $pdo;
@@ -131,9 +132,36 @@ function db_yield(int $ms = 40): void {
     // page waiting to save gets in: SQLite's waiting writers look again only every 100 ms or so
     // the live feed wants to write: stay out until it has (15 s at most)
     if (db_prio_wanted()) { $end = microtime(true) + 15; do usleep(20000); while (db_prio_wanted() && microtime(true) < $end); }
-    static $seen = 0, $busy = false;
-    if (microtime(true) - $seen > 1) { $seen = microtime(true); $f = WL_ROOT . '/data/stats/live'; clearstatcache(true, $f); $busy = @filemtime($f) >= time() - 3; }
-    usleep(($busy ? max($ms, 150) : $ms) * 1000);
+    static $seen = 0, $busy = false, $slow = false;
+    if (microtime(true) - $seen > 1) {
+        $seen = microtime(true);
+        $f = WL_ROOT . '/data/stats/live'; clearstatcache(true, $f); $busy = @filemtime($f) >= time() - 3;
+        // a page took over 1.2 s in the last 15 s (req_log): give the machine back, about half the time, until pages are quick again
+        $f = WL_ROOT . '/data/stats/slow'; clearstatcache(true, $f); $slow = @filemtime($f) >= time() - 15;
+    }
+    db_wal_tend();
+    usleep(($slow ? max($ms, 1000) : ($busy ? max($ms, 150) : $ms)) * 1000);
+}
+/*
+ * SQLite's write-ahead log (wrecklog.sqlite-wal) holds new writes until a checkpoint copies them into the database. The
+ * automatic checkpoints can't start the log over while anyone is reading, and on a busy board someone always is, so
+ * during a big import it grows by gigabytes and every read gets slower. Background jobs call this between transactions:
+ * past 64 MB it waits (2 s at most) for the readers of the moment to finish, copies the log in and starts it over.
+ */
+function db_wal_tend(bool $now = false): void {
+    static $at = 0.0;
+    if (PHP_SAPI !== 'cli' || !db_is_sqlite() || db_in_tx() || (!$now && microtime(true) - $at < 10)) return;
+    $at = microtime(true);
+    $f = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')) . '-wal';
+    clearstatcache(true, $f);
+    $w = (int)@filesize($f);
+    if ($w < 67108864) return;
+    $p = db();
+    try {
+        $p->exec('PRAGMA busy_timeout = 2000');
+        $p->query('PRAGMA wal_checkpoint(' . ($w > 536870912 ? 'TRUNCATE' : 'RESTART') . ')')->fetchAll();
+    } catch (Throwable $e) {}
+    finally { $p->exec('PRAGMA busy_timeout = 60000'); }
 }
 /** Pages say they're here, for db_yield. Touched at most once a second. */
 function db_page_live(): void {
