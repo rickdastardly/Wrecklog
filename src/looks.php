@@ -142,7 +142,7 @@ function look_bg_urls(array $look): array {
         'ship' => ['scene' => $base . 'assets/bg/' . $b['scene'] . '.jpg?r=' . BG_REV, 'tint' => BG_TINT[$b['scene']] ?? '#8fb8d8']
             + (($cut = ship_cut((int)$b['id'])) ? ['ship' => $base . 'bg.php?f=' . $cut['file'] . '&v=' . $cut['v'], 'cut' => true]
                 : ['ship' => 'https://images.evetech.net/types/' . (int)$b['id'] . '/render?size=1024'])
-            + ($b['id2'] !== '' ? (($cut = ship_cut((int)$b['id2'])) ? ['ship2' => $base . 'bg.php?f=' . $cut['file'] . '&v=' . $cut['v'], 'cut2' => true]
+            + (($b['id2'] ?? '') !== '' ? (($cut = ship_cut((int)$b['id2'])) ? ['ship2' => $base . 'bg.php?f=' . $cut['file'] . '&v=' . $cut['v'], 'cut2' => true]
                 : ['ship2' => 'https://images.evetech.net/types/' . (int)$b['id2'] . '/render?size=1024']) : []),
         'upload' => ['scene' => $base . 'bg.php?f=' . rawurlencode($b['file'])],
         default => [],

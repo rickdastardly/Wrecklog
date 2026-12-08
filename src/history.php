@@ -119,7 +119,8 @@ function hist_insert(array $kms): int {
     db_begin(); $t0 = microtime(true);
     try {
         foreach ($kms as $km) {
-            if (microtime(true) - $t0 > $slice) { stat_flush(); db_commit(); db_yield($pause); db_begin(); $t0 = microtime(true); }
+            // end the slice on time, or early when the live feed is waiting to save a kill
+            if (($el = microtime(true) - $t0) > $slice || ($el > .02 && db_prio_wanted())) { stat_flush(); db_commit(); db_yield($pause); db_begin(); $t0 = microtime(true); }
             $id = (int)$km['killmail_id'];
             if (isset($have[$id]) || empty($km['victim']) || empty($km['killmail_time'])) continue;
             $att = $km['attackers'] ?? [];
@@ -129,7 +130,13 @@ function hist_insert(array $kms): int {
                 'points' => 0, 'solo' => $players === 1 ? 1 : 0, 'npc' => $players === 0 ? 1 : 0, 'public' => 1, 'src' => 'everef', 'keep' => 1])) $n++;
         }
         // whole days arrive at once, so pack them straight away
-        pack_ids(array_map(fn($k) => (int)$k['killmail_id'], array_filter($kms, fn($k) => !isset($have[(int)$k['killmail_id']]))));
+        // (a few packs at a time, in the same slices: a whole day packed at once would hold the write lock for seconds)
+        $new = array_map(fn($k) => (int)$k['killmail_id'], array_filter($kms, fn($k) => !isset($have[(int)$k['killmail_id']])));
+        sort($new);
+        foreach (array_chunk($new, PACK_SIZE * 4) as $ch) {
+            if (($el = microtime(true) - $t0) > $slice || ($el > .02 && db_prio_wanted())) { stat_flush(); db_commit(); db_yield($pause); db_begin(); $t0 = microtime(true); }
+            pack_ids($ch);
+        }
         stat_flush();
         db_commit();
     } catch (Throwable $e) { db_rollback(); throw $e; }

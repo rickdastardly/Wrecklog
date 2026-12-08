@@ -22,7 +22,7 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
 - **Public or members-only.** A members-only board hides its notes, battle write-ups and privately synced mails from outsiders. Kills that are already public on zKillboard stay visible, as they are everywhere else.
 - **Private ESI sync.** A pilot can allow killmail access, and a director can allow corporation killmail access. Mails that never reach zKillboard are then read from ESI every 15 minutes and valued from CCP's market prices.
 - **Kill pages** show:
-  - the fitting wheel laid out like the in-game fitting window
+  - the fitting wheel laid out like the in-game fitting window; on a pod it holds the implants instead: attribute enhancers (slots 1–5) along the top, hardwirings (slots 6–10) along the bottom
   - a 3D hull you can rotate and zoom, with weapon slots that fly the camera to the hardpoints
   - hull base stats and resists
   - items with values, and attackers with damage
@@ -144,7 +144,7 @@ PHP needs the `curl`, `openssl`, `pdo_sqlite` (or `pdo_mysql`) and `mbstring` ex
 `cron/history.php` downloads one day of killmails at a time from EVE Ref (`data.everef.net/killmails`). It starts with yesterday and works back to `history_from` (2007-12-05 by default), so recent years are there first. The site admin page shows its progress and has Pause and "Import back to" controls.
 
 - **How long:** it depends mostly on the disk. The admin page shows the pace in killmails a minute and how long the rest will take at that pace.
-- **Fast import:** Site admin › History import › **Import faster** lets the job work for 10 minutes at a time instead of about 40 seconds a minute, in bigger batches, with 256 MB of database cache. Pages still load meanwhile; saving something can take a moment longer. **Back to steady** returns to the normal pace. Over SSH you can also run it by hand for an hour at a time with `php cron/history.php 3600`.
+- **Fast import:** Site admin › History import › **Import faster** lets the job work for 10 minutes at a time instead of about 40 seconds a minute, in bigger batches, with 256 MB of database cache. Pages still load meanwhile; saving something can take a moment longer. **Back to steady** returns to the normal pace. Live kills always come first: while the feed job is saving a kill, the import finishes its current row, steps aside and carries on once the kill is in (usually within a tenth of a second), so the newest kills keep arriving during an import. Over SSH you can also run it by hand for an hour at a time with `php cron/history.php 3600`.
 - **Downloads ahead:** the next two days download while the current one is being stored.
 - **On Windows:** Microsoft Defender scans every file Wrecklog writes, including the database. Excluding the data folder speeds the import up noticeably: `Add-MpPreference -ExclusionPath "C:\wrecklog\data"` in an administrator PowerShell. Only do this if nothing else puts files in that folder.
 - **Rankings after upgrading to 1.7.0:** kills stored before 1.7.0 are counted into the rankings by the same job, a little each minute alongside the import. Until it finishes, pages say how far it has got.

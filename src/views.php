@@ -415,6 +415,9 @@ function kill_page(int $id, ?array $u): ?array {
     $walk($v['items'] ?? [], null);
     // the victim's items need their meta group (Tech II, Faction, ...) for the tags on the fit; types stored before 1.29 get it now
     types_need($types); types_meta(array_map(fn($f) => (int)$f[0]['item_type_id'], $flat), microtime(true) + 4);
+    // implants need their slot number (1-10), kept since 1.43: fetch it now for implants stored before
+    $imps = array_map(fn($f) => (int)$f[0]['item_type_id'], array_filter($flat, fn($f) => !$f[1] && (int)$f[0]['flag'] === 89));
+    if ($imps) types_meta($imps, microtime(true) + 4, '"d2"');
     $nm = names_map($ids); $tm = types_map($types); $sys = system_info((int)$km['solar_system_id']);
     prices_refresh();
 
@@ -424,6 +427,7 @@ function kill_page(int $id, ?array $u): ?array {
         $flag = (int)$it['flag'];
         $slot = $parent ? 'cargo' : slot_of($flag);
         $ix = isset(SLOT_FLAGS[$slot]) ? $flag - SLOT_FLAGS[$slot][0] : null;
+        if ($slot === 'implant' && ($is = (int)($t['a'][331] ?? 0)) >= 1 && $is <= 10) $ix = $is - 1;   // implant slot 1-10, as 0-9
         $items[] = ['id' => $tid, 'name' => $t['n'], 'group' => $t['g'], 'cat' => $t['c'], 'flag' => $flag, 'slot' => $slot, 'ix' => $ix,
             'qx' => (int)($it['quantity_destroyed'] ?? 0), 'qd' => (int)($it['quantity_dropped'] ?? 0), 'bpc' => ($it['singleton'] ?? 0) == 2,
             'price' => ($it['singleton'] ?? 0) == 2 ? 0.01 : price_of($tid), 'charge' => $t['c'] === 8, 'in' => $parent ? ($tm[$parent]['n'] ?? '') : null,

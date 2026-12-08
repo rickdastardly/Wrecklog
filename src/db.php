@@ -32,7 +32,8 @@ function db(): PDO {
 function db_begin(): void {
     $p = db();
     if (!db_is_sqlite($p)) { $p->beginTransaction(); return; }
-    $p->exec('BEGIN IMMEDIATE');
+    db_prio_mark(true);
+    try { $p->exec('BEGIN IMMEDIATE'); } catch (Throwable $e) { db_prio_mark(false); throw $e; }
     $GLOBALS['WL_TX'] = true;
 }
 function db_commit(): void {
@@ -40,12 +41,44 @@ function db_commit(): void {
     if (!db_is_sqlite($p)) { $p->commit(); return; }
     $p->exec('COMMIT');
     $GLOBALS['WL_TX'] = false;
+    db_prio_mark(false);
 }
 function db_rollback(): void {
     $p = db();
     if (!db_is_sqlite($p)) { if ($p->inTransaction()) $p->rollBack(); return; }
-    if (!empty($GLOBALS['WL_TX'])) { try { $p->exec('ROLLBACK'); } catch (Throwable $e) {} }
+    if (!empty($GLOBALS['WL_TX'])) { try { $p->exec('ROLLBACK'); } catch (Throwable $e) {} db_prio_mark(false); }
     $GLOBALS['WL_TX'] = false;
+}
+/*
+ * Live kills come first. SQLite lets one job write at a time, and a job waiting for its turn only looks again every
+ * 100 ms or so, so a history import that pauses for a few ms between long transactions can keep the live feed waiting
+ * for minutes. So the feed job (WL_PRIO) leaves a mark (data/stats/prio) while it waits for or holds the write lock;
+ * other jobs check for it between rows, commit early and stay out of the way until it's gone (db_yield).
+ */
+function db_prio_mark(bool $on): void {
+    static $depth = 0;
+    if (empty($GLOBALS['WL_PRIO'])) return;
+    $f = WL_ROOT . '/data/stats/prio';
+    if ($on) { if ($depth++ === 0) { if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true); @touch($f); } }
+    elseif ($depth > 0 && --$depth === 0) @unlink($f);
+}
+/** Run $f with the live feed's mark up (for its writes outside a transaction). */
+function db_prio(callable $f) { db_prio_mark(true); try { return $f(); } finally { db_prio_mark(false); } }
+/** Is the live feed waiting to write? Looked at most every 50 ms; a mark older than 20 s is left over from a stopped job. */
+function db_prio_wanted(): bool {
+    static $at = 0.0, $v = false;
+    if (!empty($GLOBALS['WL_PRIO']) || PHP_SAPI !== 'cli') return false;
+    $t = microtime(true);
+    if ($t - $at < .05) return $v;
+    $at = $t; $f = WL_ROOT . '/data/stats/prio'; clearstatcache(true, $f);
+    $m = @filemtime($f);
+    return $v = $m !== false && $m >= time() - 20;
+}
+/** Several writes in one transaction from background jobs (one turn at the write lock); pages save as before. */
+function db_batch(callable $f): void {
+    if (PHP_SAPI !== 'cli' || !db_is_sqlite() || db_in_tx()) { $f(); return; }
+    db_begin();
+    try { $f(); db_commit(); } catch (Throwable $e) { db_rollback(); throw $e; }
 }
 function db_in_tx(): bool { return db_is_sqlite() ? !empty($GLOBALS['WL_TX']) : db()->inTransaction(); }
 function db_is_sqlite(?PDO $p = null): bool { return ($p ?? db())->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'; }
@@ -96,6 +129,8 @@ function db_yield(int $ms = 40): void {
     if (PHP_SAPI !== 'cli' || !db_is_sqlite()) return;
     // while people are using the site (a page asked for something in the last few seconds), pause long enough that a
     // page waiting to save gets in: SQLite's waiting writers look again only every 100 ms or so
+    // the live feed wants to write: stay out until it has (15 s at most)
+    if (db_prio_wanted()) { $end = microtime(true) + 15; do usleep(20000); while (db_prio_wanted() && microtime(true) < $end); }
     static $seen = 0, $busy = false;
     if (microtime(true) - $seen > 1) { $seen = microtime(true); $f = WL_ROOT . '/data/stats/live'; clearstatcache(true, $f); $busy = @filemtime($f) >= time() - 3; }
     usleep(($busy ? max($ms, 150) : $ms) * 1000);

@@ -7,6 +7,7 @@ $lock = fopen(WL_ROOT . '/data/feed.lock', 'c');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 kv_set('cron_feed_at', time());
 $start = microtime(true);
+$GLOBALS['WL_PRIO'] = true;   // live kills come first: a running history import steps aside while this saves (db_prio_mark)
 $budget = (int)($argv[1] ?? 55);
 
 // an admin pressed "Update now": install it first, then carry on (the new code runs from the next request)
