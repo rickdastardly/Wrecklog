@@ -61,11 +61,17 @@ function db_rollback(): void {
  * other jobs check for it between rows, commit early and stay out of the way until it's gone (db_yield).
  */
 function db_prio_mark(bool $on): void {
-    static $depth = 0;
     if (empty($GLOBALS['WL_PRIO'])) return;
+    $depth = &$GLOBALS['WL_PRIO_DEPTH']; $depth ??= 0;
     $f = WL_ROOT . '/data/stats/prio';
     if ($on) { if ($depth++ === 0) { if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true); @touch($f); } }
     elseif ($depth > 0 && --$depth === 0) @unlink($f);
+}
+/** A job that holds the mark for longer (the updater) keeps it fresh as it writes: a mark 20 s old counts as left over. */
+function db_prio_keep(): void {
+    static $at = 0;
+    if (empty($GLOBALS['WL_PRIO_DEPTH']) || time() - $at < 5) return;
+    $at = time(); @touch(WL_ROOT . '/data/stats/prio');
 }
 /** Run $f with the live feed's mark up (for its writes outside a transaction). */
 function db_prio(callable $f) { db_prio_mark(true); try { return $f(); } finally { db_prio_mark(false); } }
@@ -88,7 +94,7 @@ function db_batch(callable $f): void {
 function db_in_tx(): bool { return db_is_sqlite() ? !empty($GLOBALS['WL_TX']) : db()->inTransaction(); }
 function db_is_sqlite(?PDO $p = null): bool { return ($p ?? db())->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'; }
 
-function db_q(string $sql, array $args = []): PDOStatement { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); db_slow($sql, $t); return $s; }
+function db_q(string $sql, array $args = []): PDOStatement { db_prio_keep(); $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); db_slow($sql, $t); return $s; }
 function db_all(string $sql, array $args = []): array { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetchAll(); db_slow($sql, $t); return $r; }
 function db_one(string $sql, array $args = []): ?array { $r = db_all_first($sql, $args); return $r ?: null; }
 function db_val(string $sql, array $args = []) { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetchColumn(); db_slow($sql, $t); return $r === false ? null : $r; }
