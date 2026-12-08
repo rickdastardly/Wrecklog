@@ -14,69 +14,83 @@ const STAT_ITEM = 5;
 const STAT_KIND = ['character' => STAT_CHAR, 'corporation' => STAT_CORP, 'alliance' => STAT_ALLY, 'ship' => STAT_SHIP, 'system' => STAT_SYS];
 const STAT_COLS = ['k', 'ki', 'kp', 'ks', 'kf', 'l', 'li'];
 
-function stat_month(int $t): int { return (int)gmdate('Y', $t) * 12 + (int)gmdate('n', $t) - 1; }
+function stat_month(int $t): int {
+    static $memo = [];   // by day: an import asks for the same few days over and over
+    $d = intdiv($t, 86400);
+    if (count($memo) > 4000) $memo = [];
+    return $memo[$d] ??= (int)gmdate('Y', $t) * 12 + (int)gmdate('n', $t) - 1;
+}
 
 /** Count one mail into the buffer. $sign -1 takes it back out (when a mail is deleted). */
 function stat_add(array $km, array $m, int $sign = 1): void {
     global $STAT_BUF;
     if (!empty($m['npc']) || empty($m['public'])) return;
-    $t = strtotime($km['killmail_time']);
-    $p = stat_month($t);
+    $p = stat_month(strtotime($km['killmail_time']));
     $isk = (int)round((float)$m['value']) * $sign; $pts = (int)($m['points'] ?? 0) * $sign; $solo = !empty($m['solo']) ? $sign : 0;
-    $put = function (int $kind, int $eid, array $d) use (&$STAT_BUF, $p) {
-        if ($eid <= 0) return;
-        foreach ([$p, 0] as $pp) {
-            $key = "$pp:$kind:$eid";
-            $row = $STAT_BUF[$key] ?? [0, 0, 0, 0, 0, 0, 0];
-            foreach ($d as $i => $v) $row[$i] += $v;
-            $STAT_BUF[$key] = $row;
-        }
-    };
-    // attackers: each pilot, corp, alliance and ship type once per mail
-    $seen = [];
+    // this mail's counts first ("kind:eid" => the STAT_COLS), then into the buffer for its month and for all time
+    // (plain loops: an import counts millions of mails, and this was a quarter of its time)
+    $add = [];
+    // attackers: each pilot, corp, alliance and ship type once per mail; rats, sentries and structures don't score
     foreach ($km['attackers'] ?? [] as $a) {
+        if (empty($a['character_id'])) continue;
         $fb = !empty($a['final_blow']) ? $sign : 0;
-        foreach ([[STAT_CHAR, 'character_id'], [STAT_CORP, 'corporation_id'], [STAT_ALLY, 'alliance_id'], [STAT_SHIP, 'ship_type_id']] as [$kind, $col]) {
+        foreach ([STAT_CHAR => 'character_id', STAT_CORP => 'corporation_id', STAT_ALLY => 'alliance_id', STAT_SHIP => 'ship_type_id'] as $kind => $col) {
             $eid = (int)($a[$col] ?? 0);
             if ($eid <= 0) continue;
-            if (empty($a['character_id'])) continue;   // rats, sentries and structures don't score
             $key = "$kind:$eid";
-            if (isset($seen[$key])) { if ($fb && $kind !== STAT_SHIP) $put($kind, $eid, [4 => $fb]); continue; }
-            $seen[$key] = 1;
-            $put($kind, $eid, $kind === STAT_SHIP ? [0 => $sign, 1 => $isk] : [0 => $sign, 1 => $isk, 2 => $pts, 3 => $solo, 4 => $fb]);
+            if (isset($add[$key])) { if ($fb && $kind !== STAT_SHIP) $add[$key][4] += $fb; continue; }
+            $add[$key] = $kind === STAT_SHIP ? [$sign, $isk, 0, 0, 0, 0, 0] : [$sign, $isk, $pts, $solo, $fb, 0, 0];
         }
     }
     $v = $km['victim'];
-    foreach ([[STAT_CHAR, 'character_id'], [STAT_CORP, 'corporation_id'], [STAT_ALLY, 'alliance_id'], [STAT_SHIP, 'ship_type_id']] as [$kind, $col])
-        $put($kind, (int)($v[$col] ?? 0), [5 => $sign, 6 => $isk]);
-    $put(STAT_SYS, (int)$km['solar_system_id'], [0 => $sign, 1 => $isk]);
-    if ($sign > 0 || item_counted($m)) stat_items($km, $sign);
+    foreach ([STAT_CHAR => 'character_id', STAT_CORP => 'corporation_id', STAT_ALLY => 'alliance_id', STAT_SHIP => 'ship_type_id'] as $kind => $col) {
+        $eid = (int)($v[$col] ?? 0);
+        if ($eid <= 0) continue;
+        $key = "$kind:$eid";
+        $add[$key] ??= [0, 0, 0, 0, 0, 0, 0];
+        $add[$key][5] += $sign; $add[$key][6] += $isk;
+    }
+    if (($sys = (int)$km['solar_system_id']) > 0) $add[STAT_SYS . ":$sys"] = [$sign, $isk, 0, 0, 0, 0, 0];
+    stat_buf($p, $add);
+    if ($sign > 0 || item_counted($m)) stat_items($km, $sign, $p);
     if (count($STAT_BUF) > 20000 && !db_in_tx()) stat_flush();
+}
+/** Add a mail's counts ("kind:eid" => the 7 STAT_COLS) to the buffer, for month $p and for all time. */
+function stat_buf(int $p, array $add): void {
+    global $STAT_BUF;
+    foreach ($add as $key => $d) {
+        foreach ([$p, 0] as $pp) {
+            $k = "$pp:$key";
+            if (!isset($STAT_BUF[$k])) { $STAT_BUF[$k] = $d; continue; }
+            $r = &$STAT_BUF[$k];
+            $r[0] += $d[0]; $r[1] += $d[1]; $r[2] += $d[2]; $r[3] += $d[3]; $r[4] += $d[4]; $r[5] += $d[5]; $r[6] += $d[6];
+            unset($r);
+        }
+    }
 }
 
 /** Count a mail's items into the buffer: each type once per mail, with how many were destroyed and dropped. */
-function stat_items(array $km, int $sign): void {
-    global $STAT_BUF;
-    $p = stat_month(strtotime($km['killmail_time']));
+function stat_items(array $km, int $sign, ?int $p = null): void {
+    $p ??= stat_month(strtotime($km['killmail_time']));
     $q = [];
-    $walk = function (array $items) use (&$walk, &$q) {
-        foreach ($items as $i) {
-            $t = (int)($i['item_type_id'] ?? 0); if ($t <= 0) continue;
-            $q[$t][0] = ($q[$t][0] ?? 0) + (int)($i['quantity_destroyed'] ?? 0);
-            $q[$t][1] = ($q[$t][1] ?? 0) + (int)($i['quantity_dropped'] ?? 0);
-            if (!empty($i['items'])) $walk($i['items']);
-        }
-    };
-    $walk($km['victim']['items'] ?? []);
+    stat_items_walk($km['victim']['items'] ?? [], $q);
+    if (!$q) return;
     item_bf();   // make sure the backfill knows where live counting began
+    $add = [];
     foreach ($q as $t => [$qd, $qx]) {
         $pr = price_of($t);
-        foreach ([$p, 0] as $pp) {
-            $key = "$pp:" . STAT_ITEM . ":$t";
-            $row = $STAT_BUF[$key] ?? [0, 0, 0, 0, 0, 0, 0];
-            $row[0] += $sign; $row[1] += (int)round($pr * $qd) * $sign; $row[2] += $qd * $sign; $row[3] += $qx * $sign; $row[6] += (int)round($pr * $qx) * $sign;
-            $STAT_BUF[$key] = $row;
-        }
+        $add[STAT_ITEM . ":$t"] = [$sign, (int)round($pr * $qd) * $sign, $qd * $sign, $qx * $sign, 0, 0, (int)round($pr * $qx) * $sign];
+    }
+    stat_buf($p, $add);
+}
+function stat_items_walk(array $items, array &$q): void {
+    foreach ($items as $i) {
+        $t = (int)($i['item_type_id'] ?? 0);
+        if ($t <= 0) continue;
+        if (!isset($q[$t])) $q[$t] = [0, 0];
+        $q[$t][0] += (int)($i['quantity_destroyed'] ?? 0);
+        $q[$t][1] += (int)($i['quantity_dropped'] ?? 0);
+        if (!empty($i['items'])) stat_items_walk($i['items'], $q);
     }
 }
 /** Where item counting stands: items of mails stored before it began are counted by item_backfill(). */

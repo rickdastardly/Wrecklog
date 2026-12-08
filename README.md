@@ -144,6 +144,7 @@ PHP needs the `curl`, `openssl`, `pdo_sqlite` (or `pdo_mysql`) and `mbstring` ex
 `cron/history.php` downloads one day of killmails at a time from EVE Ref (`data.everef.net/killmails`). It starts with yesterday and works back to `history_from` (2007-12-05 by default), so recent years are there first. The site admin page shows its progress and has Pause and "Import back to" controls.
 
 - **How long:** it depends mostly on the disk. The admin page shows the pace in killmails a minute and how long the rest will take at that pace.
+- **Fastest:** take the site down for it (see [Downtime](#downtime)): the import then runs flat out with nobody waiting on the database.
 - **Fast import:** Site admin › History import › **Import faster** lets the job work for 10 minutes at a time instead of about 40 seconds a minute, in bigger batches, with 256 MB of database cache. Pages still load meanwhile; saving something can take a moment longer. **Back to steady** returns to the normal pace. Live kills always come first: while the feed job is saving a kill, the import finishes its current row, steps aside and carries on once the kill is in (usually within a tenth of a second), so the newest kills keep arriving during an import. If pages start taking over a second, the import eases off to about half speed until they're quick again, and it keeps SQLite's write-ahead log (`wrecklog.sqlite-wal`) under control: without that, a big import with people browsing can grow it by gigabytes and slow every page. Each time the server does either, it writes a line to the **server log**, `data/logs/server-<year>-<month>.log` (a new file each month, never deleted, never inside `public/`); Site admin › Log shows this month's. Starting the write-ahead log over loses nothing: everything in it is copied into the database first. Over SSH you can also run it by hand for an hour at a time with `php cron/history.php 3600`.
 - **Downloads ahead:** the next two days download while the current one is being stored.
 - **On Windows:** Microsoft Defender scans every file Wrecklog writes, including the database. Excluding the data folder speeds the import up noticeably: `Add-MpPreference -ExclusionPath "C:\wrecklog\data"` in an administrator PowerShell. Only do this if nothing else puts files in that folder.
@@ -392,6 +393,17 @@ On the fitting wheel and in the item list, module icons are shown whole, so CCP'
 ## Fit comparison on kill pages
 
 Under the items on a kill page, Wrecklog compares the fit with what other pilots fly on the same hull, once at least 8 losses of that hull are stored. It says whether the fit is standard, mostly standard, its own twist or unusual. It names a common fit when the fit matches one exactly, lists modules few pilots use on that hull, and lists modules most pilots fit that this one left out. **Common fits** links to the ship's page with the full breakdown.
+
+## Downtime
+
+Site admin › **Downtime** takes the killboard offline for a while, typically to import the whole killmail history in one go instead of sharing the server with visitors for days.
+
+- **Now or later.** Pick a start time (EVE time) and every page shows a notice until then. It lasts **until the history import is complete** (the site comes back by itself) or until a time you set.
+- **Visitors** get a maintenance page with the import's progress: a ruler of EVE's years filling back from today, killmails imported, the rate and the time left. It reads two small files and never the database, refreshes itself every 20 seconds and opens the killboard when it's back. The API, RSS and share links answer 503 meanwhile.
+- **You** still see the whole site while logged in as the site owner (`OWNER_ID`), with a notice that downtime is on. The maintenance page has a "Site admin? Log in" link.
+- **The import runs flat out** while the site is down: almost an hour per run, 2-second transactions without pauses (the live feed still goes first), a 1 GB database cache (`import_cache_mb` in src/config.php to change it), four days downloading ahead, and PHP's JIT. Backups and war syncs wait until it's over; live kills keep arriving from zKillboard.
+- **From the server:** `php cron/downtime.php on` (now, until the import is complete), `on --at "2026-12-08 19:00" --until "2026-12-09 07:00"`, `on --reason "…"`, `off`, `status`. Windows: `C:\php\php.exe cron\downtime.php on`.
+- Every start and end goes in the server log.
 
 ## Speed
 

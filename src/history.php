@@ -13,6 +13,8 @@ function hist_state(): array {
 }
 function hist_save(array $s): void {
     kv_set('hist', $s);
+    static $prog = 0;   // the downtime page's copy of the progress (dt_progress), every few seconds
+    if (time() - $prog >= 5) { $prog = time(); dt_progress($s); }
     // a long fast-import run still counts as the history job checking in
     static $beat = 0;
     if (PHP_SAPI === 'cli' && time() - $beat >= 30) { $beat = time(); kv_set('cron_history_at', $beat); }
@@ -96,10 +98,12 @@ function hist_can_pipe(): bool {
 
 /** Day counts from EVE Ref, cached for a day: ['20071205' => 107, ...] */
 function hist_totals(): array {
+    static $failed = 0;
     $c = kv_get('hist_totals');
     if ($c && $c['at'] > time() - 86400) return $c['d'];
+    if ($failed > time() - 600) return $c['d'] ?? [];   // EVE Ref didn't answer: ask again in 10 minutes, not for every day
     $j = http_json('GET', EVEREF . '/totals.json', [], null, 30);
-    if (!is_array($j)) return $c['d'] ?? [];
+    if (!is_array($j)) { $failed = time(); return $c['d'] ?? []; }
     kv_set('hist_totals', ['at' => time(), 'd' => $j]);
     return $j;
 }
@@ -116,26 +120,32 @@ function hist_insert(array $kms): int {
     // a second at a time and barely pauses: the site's pages still read freely, and saves wait their turn
     $fast = !empty($GLOBALS['WL_HIST_FAST']);
     $slice = $fast ? 1.0 : 0.25; $pause = $fast ? 10 : 40;
+    if (!empty($GLOBALS['WL_HIST_MAX'])) { $slice = 2.0; $pause = 0; }   // downtime: nobody is waiting (bar the live feed, which still goes first)
+    $level = $fast ? 6 : 9;   // packs: level 6 is about as small and a good deal quicker
     db_begin(); $t0 = microtime(true);
     try {
+        // whole days arrive at once, so mails go in already packed, 32 to a pack in id order: no deflating each mail on
+        // its own and then reading it back to pack it (that was a third of the work)
+        $todo = [];
         foreach ($kms as $km) {
+            $id = (int)$km['killmail_id'];
+            if (!isset($have[$id]) && !empty($km['victim']) && !empty($km['killmail_time'])) $todo[$id] = $km;
+        }
+        ksort($todo);
+        foreach (array_chunk($todo, PACK_SIZE, true) as $chunk) {
             // end the slice on time, or early when the live feed is waiting to save a kill
             if (($el = microtime(true) - $t0) > $slice || ($el > .02 && db_prio_wanted())) { stat_flush(); db_commit(); db_yield($pause); db_begin(); $t0 = microtime(true); }
-            $id = (int)$km['killmail_id'];
-            if (isset($have[$id]) || empty($km['victim']) || empty($km['killmail_time'])) continue;
-            $att = $km['attackers'] ?? [];
-            $players = count(array_filter($att, fn($a) => !empty($a['character_id'])));
-            [$hull, $fit, $drop, $dest] = km_value($km);
-            if (km_put($km, ['hash' => (string)($km['_hash'] ?? ''), 'value' => $drop + $dest, 'fitted' => $fit, 'dropped' => $drop, 'destroyed' => $dest,
-                'points' => 0, 'solo' => $players === 1 ? 1 : 0, 'npc' => $players === 0 ? 1 : 0, 'public' => 1, 'src' => 'everef', 'keep' => 1])) $n++;
-        }
-        // whole days arrive at once, so pack them straight away
-        // (a few packs at a time, in the same slices: a whole day packed at once would hold the write lock for seconds)
-        $new = array_map(fn($k) => (int)$k['killmail_id'], array_filter($kms, fn($k) => !isset($have[(int)$k['killmail_id']])));
-        sort($new);
-        foreach (array_chunk($new, PACK_SIZE * 4) as $ch) {
-            if (($el = microtime(true) - $t0) > $slice || ($el > .02 && db_prio_wanted())) { stat_flush(); db_commit(); db_yield($pause); db_begin(); $t0 = microtime(true); }
-            pack_ids($ch);
+            $raws = count($chunk) > 1 ? pack_bodies(array_map('km_pack_body', array_values($chunk)), $level) : [null];
+            $i = 0;
+            foreach ($chunk as $km) {
+                $raw = $raws[$i++];
+                $players = 0; foreach ($km['attackers'] ?? [] as $a) if (!empty($a['character_id'])) $players++;
+                [$hull, $fit, $drop, $dest] = km_value($km);
+                $m = ['hash' => (string)($km['_hash'] ?? ''), 'value' => $drop + $dest, 'fitted' => $fit, 'dropped' => $drop, 'destroyed' => $dest,
+                    'points' => 0, 'solo' => $players === 1 ? 1 : 0, 'npc' => $players === 0 ? 1 : 0, 'public' => 1, 'src' => 'everef', 'keep' => 1];
+                if ($raw !== null) $m['raw'] = $raw;
+                if (km_put($km, $m)) $n++;
+            }
         }
         stat_flush();
         db_commit();
@@ -155,7 +165,7 @@ function hist_run(float $until): array {
     @mkdir($tmp, 0775, true);
     $s['cursor'] ??= gmdate('Y-m-d', time() - 86400);
     $s['pos'] ??= 0;
-    $batchN = !empty($s['fast']) ? 400 : 200;
+    $batchN = !empty($GLOBALS['WL_HIST_MAX']) ? 2000 : (!empty($s['fast']) ? 400 : 200);
     $t0 = microtime(true); $k0 = $s['kills'];
     while (microtime(true) < $until) {
         $day = $s['cursor'];
@@ -164,7 +174,7 @@ function hist_run(float $until): array {
         $key = str_replace('-', '', $day);
         if ($totals && $key <= max(array_keys($totals)) && empty($totals[$key])) { $s = hist_advance($s, $day, 0); hist_save($s); continue; }   // no kills that day
         // the next few days download while this one is stored
-        hist_prefetch($tmp, hist_next_days($day, $s['from'], $totals, 2));
+        hist_prefetch($tmp, hist_next_days($day, $s['from'], $totals, !empty($GLOBALS['WL_HIST_MAX']) ? 4 : 2));
         $dir = "$tmp/$day";
         if ($stream && is_dir($dir)) hist_rmdir($dir);   // half-unpacked by an older version: read the archive again instead
         if ($stream || !is_dir($dir)) {

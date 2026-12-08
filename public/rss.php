@@ -2,6 +2,7 @@
 /* RSS feeds of public kills: rss.php (everything), rss.php?kind=character&id=123 (also corporation, alliance,
    system, region, ship), and &side=kills or &side=losses for pilots, corps and alliances. */
 require __DIR__ . '/boot.php';
+dt_gate('other');
 header('Content-Type: application/rss+xml; charset=utf-8');
 header('Cache-Control: public, max-age=120');
 header('Vary: Host');

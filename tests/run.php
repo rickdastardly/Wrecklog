@@ -1151,8 +1151,31 @@ ok(!$gid || ($gk && count(array_filter($gk, fn($k) => (int)db_val('SELECT group_
 ok(list_filter_sql('sc:12;DROP') === '' && list_filter_sql('sc:963') === ' AND k.ship_type_id IN (SELECT id FROM types WHERE group_id = 963)' && str_contains(list_filter_sql('g5'), 'n_att BETWEEN 5 AND 9'), 'only a number is accepted for a class, and gang-size filters still work');
 ok(str_contains($js, "g.onkeydown = e => {") && str_contains($js, 'data-sg="${r.gid}" data-side="kills"') && str_contains($js, '<div id="calday"></div>') && str_contains($js, 'if (c - lastCol >= 3 && c <= 50)'), 'calendar days open with a click or the keyboard; month names never overlap; Summary rows, killed and lost numbers are buttons');
 
+echo "Downtime\n";
+dt_end('test'); @unlink(dt_file());
+$e1 = ''; try { dt_plan(time() + 3600, time() + 600, '', true); } catch (RuntimeException $e) { $e1 = $e->getMessage(); }
+$e2 = ''; try { dt_plan(0, null, '', false); } catch (RuntimeException $e) { $e2 = $e->getMessage(); }
+ok($e1 !== '' && $e2 !== '' && !is_file(dt_file()), 'downtime needs an end after its start, and an end time when the import isn\'t running');
+dt_plan(time() + 7200, time() + 9 * 3600, 'Importing', true);
+$st = dt_status();
+ok(!dt_active() && !dt_import() && $st['planned'] && !$st['down'] && $st['reason'] === 'Importing', 'planned downtime is shown as planned and doesn\'t start early');
+dt_plan(0, null, '', true);
+ok(dt_active() && dt_import() && dt_status()['down'] && dt_status()['end'] === null, 'downtime can start now and last until the import is complete');
+$hs = hist_state(); $hs['rate'] = 2500.0; $hs['kills'] = 1000; $hs['oldest'] = '2016-03-14'; dt_progress($hs);
+$st = dt_status(); $pg = dt_page(dt_get(), $st, 'N0NCE');
+ok(($st['history']['oldest'] ?? '') === '2016-03-14' && str_contains($pg, '<script nonce="N0NCE">') && str_contains($pg, "fetch('api.php?a=downtime'") && str_contains($pg, 'login.php?next=') && !str_contains($pg, '<script>'),
+    'the maintenance page shows the import\'s progress from a small file, checks back every 20 seconds and has a way in for the owner');
+ok(!dt_owner(), 'nobody gets past it from the command line or without a session');
+$hj = file_get_contents("$root/src/jobs/history.php"); $sj = file_get_contents("$root/src/jobs/sync.php");
+ok(str_contains($hj, "dt_end('the history import is complete')") && str_contains($hj, "\$GLOBALS['WL_HIST_MAX'] = true") && str_contains($sj, 'if (!dt_import()) backup_auto();') && str_contains($sj, 'dt_import() ? [') ,
+    'while it\'s down the import runs flat out, backups and war syncs wait, and the site comes back by itself when the import is done');
+foreach (['index.php' => "dt_gate('page')", 'api.php' => "dt_gate('api')", 'rss.php' => "dt_gate('other')", 'share.php' => "dt_gate('other')"] as $f => $g) ok(str_contains(file_get_contents("$root/public/$f"), $g), "$f is behind the downtime gate");
+dt_end('test');
+ok(!dt_active() && !is_file(dt_file()), 'ending downtime brings the site back');
+@unlink(WL_ROOT . '/data/stats/history.json');
+
 echo "Site admin tabs\n";
-ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
+ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 
 echo "Updating while jobs run (Windows locks a running script)\n";
 $stubsOk = true;

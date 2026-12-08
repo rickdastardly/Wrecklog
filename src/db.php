@@ -166,6 +166,8 @@ function db_yield(int $ms = 40): void {
     // page waiting to save gets in: SQLite's waiting writers look again only every 100 ms or so
     // the live feed wants to write: stay out until it has (15 s at most)
     if (db_prio_wanted()) { $end = microtime(true) + 15; do usleep(20000); while (db_prio_wanted() && microtime(true) < $end); }
+    // downtime import (WL_HIST_MAX): visitors are on the maintenance page, so no easing off for pages
+    if (!empty($GLOBALS['WL_HIST_MAX'])) { db_wal_tend(); if ($ms > 0) usleep($ms * 1000); return; }
     static $seen = 0, $busy = false, $slow = false;
     if (microtime(true) - $seen > 1) {
         $seen = microtime(true);

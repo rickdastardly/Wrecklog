@@ -4,13 +4,26 @@
 // For a faster first import over SSH, give it longer:  php cron/history.php 3600
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
+// downtime with the import (Site admin › Downtime): nobody is browsing, so run flat out. PHP's JIT makes the packing
+// and counting about a tenth quicker; if it isn't on, run again with it (once; carry on here if that can't start)
+if (dt_import() && !getenv('WL_JIT') && function_exists('proc_open') && !(function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false))) {
+    $cmd = [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=tracing', '-d', 'opcache.jit_buffer_size=128M', $_SERVER['argv'][0] ?? __FILE__, ...array_slice($argv, 1)];
+    $p = @proc_open($cmd, [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null, getenv() + ['WL_JIT' => '1']);
+    if (is_resource($p)) exit(proc_close($p));
+}
 $lock = fopen(WL_ROOT . '/data/history.lock', 'c');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 kv_set('cron_history_at', time());
 @set_time_limit(0);
 $budget = max(10, (int)($argv[1] ?? 50));
 $before = hist_state();
-if (!empty($before['fast']) && !$before['paused'] && $before['enabled'] && !hist_status()['complete']) {
+if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['complete']) {
+    // flat out: almost an hour at a time (the runs started meanwhile see the lock and leave), longer transactions, no
+    // waiting for pages, a big database cache (import_cache_mb, 1 GB by default) and more days downloading ahead
+    $GLOBALS['WL_HIST_FAST'] = true; $GLOBALS['WL_HIST_MAX'] = true;
+    if (db_is_sqlite()) db()->exec('PRAGMA cache_size = -' . (max(256, (int)cfg('import_cache_mb', 1024)) * 1024));
+    $s = hist_run(microtime(true) + max(5, (int)(getenv('WL_HIST_SECS') ?: 3300)));
+} elseif (!empty($before['fast']) && !$before['paused'] && $before['enabled'] && !hist_status()['complete']) {
     // fast import: keep going for 10 minutes at a time (the runs started meanwhile see the lock and leave), give the
     // database a bigger memory cache, and leave the catch-up counting for later
     $GLOBALS['WL_HIST_FAST'] = true;
@@ -25,5 +38,8 @@ if (!empty($before['fast']) && !$before['paused'] && $before['enabled'] && !hist
     // and the items of mails stored before item pages, for those pages
     item_backfill(microtime(true) + max(3, $budget * 0.15));
 }
+// downtime "until the import is complete": that's now
+$dt = dt_get();
+if ($dt && $dt['end'] === null && (int)$dt['start'] <= time() && hist_status()['complete']) dt_end('the history import is complete');
 if ($s['kills'] > $before['kills']) wl_log('history: ' . ($s['kills'] - $before['kills']) . ' kills stored, now back to ' . ($s['oldest'] ?? '?'));
-if (PHP_SAPI === 'cli' && in_array('-v', $argv, true)) echo json_encode(hist_status(), JSON_PRETTY_PRINT), "\n";
+if (PHP_SAPI === 'cli' && in_array('-v', $argv, true)) echo json_encode(hist_status() + ['flatOut' => !empty($GLOBALS['WL_HIST_MAX']), 'jit' => function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false)], JSON_PRETTY_PRINT), "\n";

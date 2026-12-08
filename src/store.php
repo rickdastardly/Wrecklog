@@ -23,6 +23,12 @@ function unzz(int $n): int { return ($n & 1) ? -(($n + 1) >> 1) : $n >> 1; }
 
 /* ---------- packing ---------- */
 function km_pack(array $km): string {
+    $b = km_pack_body($km);
+    $z = gzdeflate($b, 9);
+    return strlen($z) < strlen($b) ? "\x01" . $z : "\x02" . $b;
+}
+/** The packed body before deflating (km_body gives it back). A history import packs 32 at a time straight away. */
+function km_pack_body(array $km): string {
     $v = $km['victim'];
     $att = $km['attackers'] ?? [];
     // every id the attackers use, sorted, so the deltas are small
@@ -46,8 +52,16 @@ function km_pack(array $km): string {
         if (!empty($a['final_blow'])) $mask |= 64;
         $b .= chr($mask) . $refs . vint((int)($a['damage_done'] ?? 0)) . vint(zz((int)round(((float)($a['security_status'] ?? 0)) * 10)));
     }
-    $z = gzdeflate($b, 9);
-    return strlen($z) < strlen($b) ? "\x01" . $z : "\x02" . $b;
+    return $b;
+}
+/** Store bodies (km_pack_body) as one pack; returns each one's raw value, in order. */
+function pack_bodies(array $bodies, int $level = 9): array {
+    $data = gzdeflate(vint(count($bodies)) . implode('', array_map(fn($b) => vint(strlen($b)), $bodies)) . implode('', $bodies), $level);
+    db_q('INSERT INTO packs (data) VALUES (?)', [$data]);
+    $pid = (int)db()->lastInsertId();
+    $out = [];
+    foreach (array_keys($bodies) as $i) $out[] = "\x03" . vint($pid) . vint($i);
+    return $out;
 }
 function km_pack_items(array $items): string {
     $s = vint(count($items));
@@ -309,7 +323,7 @@ function km_put(array $km, array $m): bool {
         'damage' => (int)($v['damage_taken'] ?? 0), 'value' => round((float)$m['value']), 'fitted' => round((float)$m['fitted']), 'dropped' => round((float)$m['dropped']), 'destroyed' => round((float)$m['destroyed']),
         'points' => (int)($m['points'] ?? 0), 'solo' => (int)$m['solo'], 'npc' => (int)$m['npc'], 'n_att' => count($att),
         'fb_char' => $fb['character_id'] ?? null, 'fb_corp' => $fb['corporation_id'] ?? null, 'fb_ally' => $fb['alliance_id'] ?? null, 'fb_ship' => $fb['ship_type_id'] ?? null,
-        'public' => (int)$m['public'], 'src' => $m['src'], 'location_id' => $m['location'] ?? null, 'raw' => km_pack($km), 'added' => time(), 'keep' => (int)$m['keep'],
+        'public' => (int)$m['public'], 'src' => $m['src'], 'location_id' => $m['location'] ?? null, 'raw' => $m['raw'] ?? km_pack($km), 'added' => time(), 'keep' => (int)$m['keep'],
     ]);
     if (!$ok) return false;
     $rows = inv_rows($km);

@@ -1199,3 +1199,9 @@ html.hc .krow:hover{outline:2px solid var(--hi);outline-offset:-2px}
 @keyframes ldgo{from{transform:scaleX(.05)}to{transform:scaleX(.92)}}
 .skel{animation:skin .2s .3s both}@keyframes skin{from{opacity:0}to{opacity:1}}
 html.rm #ldbar.on{animation:none;transform:scaleX(.6)}html.rm .skel{animation:none}
+
+/* downtime notice under the header: planned (everyone) or on (the owner, who can still see the site) */
+.dtbar{background:color-mix(in srgb,var(--gold) 14%,var(--bg));border-bottom:1px solid color-mix(in srgb,var(--gold) 45%,var(--bg));color:var(--hi);font-size:.95rem}
+.dtbar .wrap{padding-block:9px}.dtbar a{color:var(--hi);text-decoration:underline}
+.dtbar.on{background:color-mix(in srgb,var(--loss) 16%,var(--bg));border-color:color-mix(in srgb,var(--loss) 50%,var(--bg))}
+#dtf .radio{margin-bottom:12px}#dtf .chk{display:flex;gap:8px;align-items:center;margin:4px 0 12px}

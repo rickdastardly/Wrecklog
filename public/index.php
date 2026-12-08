@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/boot.php';
+dt_gate('page');   // downtime: visitors get the status page, nothing else runs
 session_boot();
 register_shutdown_function(fn() => req_log('page'));
 $site = htmlspecialchars(site_name());
@@ -77,7 +78,7 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
 <script type="importmap" nonce="<?= $nonce ?>">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
 <body data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
-<div id="bgl" aria-hidden="true"></div><a class="skip" href="#main">Skip to content</a>
+<div id="bgl" aria-hidden="true"></div><?php if ($dtd = dt_get()): /* planned downtime, or the owner looking round during it: app.js shows a notice */ ?><script type="application/json" id="wldt" nonce="<?= $nonce ?>"><?= json_encode(['start' => (int)$dtd['start'], 'end' => $dtd['end'], 'reason' => $dtd['reason'], 'import' => !empty($dtd['import']), 'down' => dt_active()], JSON_HEX_TAG | JSON_HEX_AMP) ?></script><?php endif ?><a class="skip" href="#main">Skip to content</a>
 <header class="top">
  <div class="wrap">
   <?php if ($hp): ?><a class="brand hb" href="#/" translate="no"><img src="<?= htmlspecialchars((string)$logo) ?>" width="40" height="40" alt=""><span><?= $site ?><small>on <?= $brand ?></small></span></a><?php else: ?><a class="brand" href="#/" translate="no"><?php if ($icon): ?><img class="bico<?= main_icon_small() ? ' px' : '' ?>" src="<?= htmlspecialchars($icon) ?>" width="40" height="40" alt=""><?php else: ?><svg class="bico" width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="11" y="14" width="10" height="9" style="fill:var(--ac)"/></svg><?php endif ?><?= $site ?></a><?php endif ?>
