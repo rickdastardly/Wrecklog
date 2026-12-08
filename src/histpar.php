@@ -218,7 +218,9 @@ function hist_warm(): void {
     echo gmdate('H:i:s'), sprintf(" database read into memory: %.1f GB in %.0f s\n", $n / 1073741824, microtime(true) - $t);
 }
 function hist_warm_start(): void {
-    if (!db_is_sqlite() || (int)kv_get('hist_warm_at', 0) > time() - 6 * 3600) return;
+    // every time a run starts (at most every 10 minutes): Windows drops files from memory when it needs the room,
+    // and on spinning disks a database read back a page at a time is the slowest thing the import can do
+    if (!db_is_sqlite() || (int)kv_get('hist_warm_at', 0) > time() - 600) return;
     $size = (int)@filesize(preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')));
     $ram = sys_ram_mb();
     $log = hist_par_dir() . '/workers.log';
