@@ -1911,7 +1911,7 @@ function updProgHTML(st) {
    <div class="pbar updpb${p.step === 'queued' ? ' wait' : ''}"><i style="width:${p.step === 'queued' ? Math.min(100, waited / 60 * 100) : pct}%"></i></div>
    <ol class="updsteps">${UPD_STEP_L.map(([k, l], i) => { const f = i < cur ? 1 : i === cur ? (k === 'queued' ? Math.min(.99, waited / 60) : p.frac || 0) : 0;
      return `<li class="${i < cur ? 'y' : i === cur ? 'on' : ''}"><span aria-hidden="true">${i < cur ? '✓' : i === cur ? '●' : '○'}</span>${l}<b class="num">${i < cur ? '100%' : i === cur ? Math.round(f * 100) + '%' : ''}</b></li>`; }).join('')}</ol>
-   ${quiet ? `<p class="sub" style="margin:6px 0 0">No progress for ${Math.round(st.now - p.at)} seconds. A slow file can hold it up for a while; if it stays like this for several minutes, check the log.</p>` : ''}`;
+   ${quiet ? `<p class="sub" style="margin:6px 0 0">No progress for ${st.now - p.at >= 120 ? Math.round((st.now - p.at) / 60) + ' minutes' : Math.round(st.now - p.at) + ' seconds'}. Antivirus scanning can hold a step up for a while.${st.running ? ` If the job stopped, it starts again by itself ${Math.max(0, Math.ceil((st.running + 600 - st.now) / 60))} minutes from now.` : ''} The <a href="#/admin/log">log</a> says more.</p>` : ''}`;
 }
 /* While an update installs, one poller keeps everything showing it in step: the bar along the top of every page, the
    progress block in Site admin › Updates and the Updates entry in the Site admin menu. */
