@@ -1023,6 +1023,9 @@ $css = file_get_contents("$root/public/assets/app.css");
 ok(!str_contains($css, 'html{scroll-padding-top') && str_contains($css, 'body *{scroll-margin-top:72px}') && str_contains($css, '.top,.top *{scroll-margin-top:0}'), "typing in the header's search box doesn't scroll the page (no scroll-padding on the page, which Chrome applies to the text caret)");
 ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button class="mvarr r"') && str_contains($css, '.mvarr:disabled{opacity:0;pointer-events:none}') && str_contains($css, 'scroll-padding-inline:12px'), 'most valuable: arrows at either end of the row, each hidden at its end');
 
+$upd = file_get_contents("$root/src/update.php");
+ok(str_contains($upd, "register_shutdown_function(function () {\n        if (empty(\$GLOBALS['WL_UPD_LIVE'])) return;") && str_contains($upd, "\$GLOBALS['WL_UPD_LIVE'] = false;"), 'an update that dies part way says so, instead of sitting on one step');
+
 echo "Front page: reasons to come back\n";
 $fb = front_build();
 $topT = (int)db_val('SELECT MAX(t) FROM killmails WHERE public = 1 AND npc = 0');

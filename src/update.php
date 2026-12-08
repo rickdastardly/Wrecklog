@@ -108,6 +108,18 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
     $sha ??= $s['head']['sha'] ?? null;
     if (!$sha || !preg_match('/^[0-9a-f]{40}$/', $sha)) throw new RuntimeException('No commit to update to; check for updates first.');
     $s['running'] = time(); kv_set('update', $s);
+    // if PHP itself stops part way (out of memory, a crash in the archive reader), say so instead of leaving the
+    // progress bar on the same step until the 10-minute retry
+    $GLOBALS['WL_UPD_LIVE'] = true;
+    register_shutdown_function(function () {
+        if (empty($GLOBALS['WL_UPD_LIVE'])) return;
+        $e = error_get_last();
+        $s = kv_get('update', []);
+        $s['running'] = null; $s['requested'] = null;
+        $s['last'] = ['ok' => false, 'at' => time(), 'error' => 'The update stopped part way' . ($e ? ': ' . $e['message'] : '') . '. Nothing was changed yet if it stopped before "Installing files". Press Update now to try again.'];
+        kv_set('update', $s);
+        wl_log('update stopped: ' . ($e['message'] ?? 'no error given'));
+    });
     $work = "$root/data/update";
     hist_rmdir($work);
     @mkdir($work, 0775, true);
@@ -119,9 +131,11 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         if (!$tgz || strlen($tgz) < 100) throw new RuntimeException('Could not download the update from GitHub.');
         // a name per commit: PHP's archive reader remembers archives by path within one run
         kv_set('update_size', strlen($tgz));
-        upd_prog('unpack', 0, 'Unpacking', true);
-        file_put_contents("$work/$sha.tar.gz", $tgz);
+        upd_prog('unpack', 0, sprintf('Unpacking %.1f MB', strlen($tgz) / 1048576), true);
+        if (file_put_contents("$work/$sha.tar.gz", $tgz) !== strlen($tgz)) throw new RuntimeException('Could not save the download in data/update (disk full, or no permission?).');
+        $tu = microtime(true);
         (new PharData("$work/$sha.tar.gz"))->extractTo("$work/x", null, true);
+        if (microtime(true) - $tu > 20) wl_log(sprintf('update: unpacking took %.0f s (antivirus scanning?)', microtime(true) - $tu));
         upd_prog('unpack', 1, 'Unpacked', true);
         // the repo may hold the site at its top, or inside one folder
         $src = null;
@@ -185,6 +199,7 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         wl_log('update failed: ' . $e->getMessage());
         return $s['last'];
     } finally {
+        $GLOBALS['WL_UPD_LIVE'] = false;
         hist_rmdir($work);
     }
 }
