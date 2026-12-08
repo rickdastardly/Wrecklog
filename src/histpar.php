@@ -138,6 +138,13 @@ function hist_work_chunk(array $kms): array {
         $packs[] = [$data, array_keys($group), $data === null ? km_pack(reset($group)) : null];
     }
     $stat = $STAT_BUF; $STAT_BUF = [];
+    // in the order they're kept on disk (inv by pilot or corp, stat by month, kind and id): the writer then goes through
+    // each table front to back once, instead of jumping all over a database much bigger than memory. Sorting is the
+    // workers' job: they have CPU to spare, the writer doesn't
+    $tri = []; for ($i = 0, $m = count($inv); $i < $m; $i += 3) $tri[] = [$inv[$i], $inv[$i + 1], $inv[$i + 2]];
+    usort($tri, fn($a, $b) => $a[0] <=> $b[0] ?: $a[1] <=> $b[1] ?: $a[2] <=> $b[2]);
+    $inv = []; foreach ($tri as $t) { $inv[] = $t[0]; $inv[] = $t[1]; $inv[] = $t[2]; }
+    ksort($stat, SORT_NATURAL);
     return ['packs' => $packs, 'rows' => $rows, 'inv' => $inv, 'stat' => $stat];
 }
 
@@ -209,9 +216,13 @@ function hist_warm_start(): void {
     if (!db_is_sqlite() || (int)kv_get('hist_warm_at', 0) > time() - 6 * 3600) return;
     $size = (int)@filesize(preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')));
     $ram = sys_ram_mb();
-    if ($ram && $size / 1048576 > $ram * 0.6) return;   // wouldn't fit: it would only push other things out
-    kv_set('hist_warm_at', time());
     $log = hist_par_dir() . '/workers.log';
+    if ($ram && $size / 1048576 > $ram * 0.6) {   // wouldn't fit: it would only push other things out
+        @file_put_contents($log, gmdate('H:i:s') . sprintf(" database not read into memory: %.1f GB is more than 60%% of the %.0f GB here\n", $size / 1073741824, $ram / 1024), FILE_APPEND);
+        return;
+    }
+    kv_set('hist_warm_at', time());
+    @file_put_contents($log, gmdate('H:i:s') . sprintf(" reading the database (%.1f GB) into memory…\n", $size / 1073741824), FILE_APPEND);
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/histwork.php', '--warm'], [0 => ['file', $null, 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, WL_ROOT);
     if (is_resource($p)) $GLOBALS['WL_WARM'] = $p;   // left to run; it ends by itself
