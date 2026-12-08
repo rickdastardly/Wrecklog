@@ -20,6 +20,26 @@ const HIST_CHUNK = 15000;   // big enough that the same pilots and corps come up
 const KM_COLS = ['id', 'hash', 't', 'system_id', 'ship_type_id', 'v_char', 'v_corp', 'v_ally', 'damage', 'value', 'fitted', 'dropped', 'destroyed', 'points',
     'solo', 'npc', 'n_att', 'fb_char', 'fb_corp', 'fb_ally', 'fb_ship', 'public', 'src', 'location_id', 'added', 'keep', 'raw'];
 
+/** The machine's memory in MB, or 0 if it can't be told (asked once, then remembered for a day). */
+function sys_ram_mb(): int {
+    $c = kv_get('ram_mb');
+    if ($c && $c['at'] > time() - 86400) return (int)$c['mb'];
+    $mb = 0;
+    if (is_readable('/proc/meminfo') && preg_match('/MemTotal:\s+(\d+)/', (string)@file_get_contents('/proc/meminfo'), $m)) $mb = intdiv((int)$m[1], 1024);
+    elseif (PHP_OS_FAMILY === 'Windows' && function_exists('proc_open')) {
+        $p = @proc_open(['powershell', '-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (is_resource($p)) { $out = trim((string)stream_get_contents($pipes[1])); proc_close($p); if (ctype_digit($out)) $mb = intdiv((int)$out, 1048576); }
+    }
+    kv_set('ram_mb', ['at' => time(), 'mb' => $mb]);
+    return $mb;
+}
+/** The database cache for a downtime import, in MB: import_cache_mb if set, else a fifth of the machine's memory (1 to 32 GB). */
+function hist_cache_mb(): int {
+    $set = (int)cfg('import_cache_mb', 0);
+    if ($set > 0) return max(256, $set);
+    $ram = sys_ram_mb();
+    return $ram ? max(1024, min(32768, intdiv($ram, 5))) : 4096;
+}
 /** How many worker processes: import_workers in the config, else the machine's threads less two (one for the writer, one spare), 2 to 8. */
 function hist_par_workers(): int {
     $n = (int)cfg('import_workers', 0);
