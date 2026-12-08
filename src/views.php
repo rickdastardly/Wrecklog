@@ -1000,3 +1000,19 @@ function where_rows(string $what, int $id, int $before, string $filter = ''): ar
     $w = $what === 'system' ? 'k.system_id = ' . $id : 'k.ship_type_id = ' . $id;
     return kill_rows(db_all("SELECT k.* FROM killmails k WHERE $w AND k.public = 1$f$bt ORDER BY k.id DESC LIMIT 50"));
 }
+
+/*
+ * Cloudflare's cache. A logged-out visitor's answers hold nothing about them, so Cloudflare can hand the same answer to
+ * everyone asking for the same thing for a short while (seconds to minutes, below), and this server only works it out
+ * once. Logged-in pages ask with u=1 (app.js), a different address, and are never kept. Browsers keep nothing either way
+ * (Cache-Control: no-store). Cloudflare only does this for api.php once a Cache Rule says it may (README › Speed).
+ */
+const EDGE_TTL = ['front' => 30, 'feed' => 20, 'entity' => 120, 'entity_kills' => 60, 'intel' => 300, 'months' => 300, 'leaderboard' => 300,
+    'entity_tops' => 300, 'summary' => 300, 'facts' => 300, 'calendar' => 300, 'entity_day' => 300, 'statbox' => 120, 'campaigns' => 60, 'campaign' => 60,
+    'camp_kills' => 60, 'wars' => 300, 'war' => 300, 'war_kills' => 120, 'entity_wars' => 300, 'compare' => 300, 'trophies' => 300, 'ranks' => 300,
+    'kill' => 300, 'battles' => 60, 'battle' => 60, 'where' => 120, 'report' => 300, 'item' => 600, 'fits' => 600];
+/** Seconds Cloudflare may keep this answer: 0 unless it's a public read, by a GET, for nobody logged in (site or board). */
+function edge_ttl(string $a, ?array $u, ?array $v = null, bool $boardAdmin = false): int {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' || !cfg('edge_cache', true) || $u || $v || $boardAdmin || !empty($_GET['u'])) return 0;
+    return EDGE_TTL[$a] ?? 0;
+}

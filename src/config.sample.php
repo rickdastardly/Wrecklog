@@ -30,6 +30,8 @@ return [
     'esi_compat_date' => '2026-05-19',
 
     // zKillboard RedisQ live feed. queueID should be unique to your site.
+    // let Cloudflare keep public answers for logged-out visitors for a short while (needs a Cache Rule, see README › Speed)
+    'edge_cache' => true,
     // live kills: 'wreckwire' (zKillboard's R2Z2 numbered files, picks up where it left off) or 'redisq'
     'live_source' => 'wreckwire',
     'redisq_url' => 'https://redisq.zkillboard.com/listen.php',

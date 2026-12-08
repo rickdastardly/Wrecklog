@@ -58,7 +58,8 @@ const API_TTL = {front: 15, since: 60, my_week: 60, kill: 60, entity: 30, intel:
   ranks: 60, battles: 30, battle: 30, where: 60, report: 120, search: 60, item: 120, fits: 120};
 const apiCache = new Map();
 async function api(a, p = {}) {
-  const q = new URLSearchParams({a, ...p}), key = q.toString(), ttl = API_TTL[a];
+  // logged in: a different address from the logged-out one, so Cloudflare's shared copy (see EDGE_TTL in api.php) is never used for it
+  const q = new URLSearchParams({a, ...p, ...(ME || BME ? {u: 1} : {})}), key = q.toString(), ttl = API_TTL[a];
   if (a === 'pull') apiCache.clear();
   if (ttl) { const c = apiCache.get(key); if (c && performance.now() - c.t < ttl * 1000) return JSON.parse(await c.p); }
   const go = (async () => {
