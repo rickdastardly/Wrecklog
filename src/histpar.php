@@ -1,0 +1,267 @@
+<?php
+/*
+ * The history import in parallel, for when the site is down for it (Site admin › Downtime).
+ *
+ * SQLite takes one writer at a time, and most of the work of importing a killmail isn't writing: unpacking the archive,
+ * reading the JSON, valuing it, packing it, working out its index rows and its rankings counts. So worker processes
+ * (src/jobs/histwork.php, one per day, several days at once) do all of that and leave each 5,000 mails as a ready-made
+ * chunk file in data/history/work; this process, the only writer, inserts the chunks in order and does nothing else.
+ *
+ *   DAY.0001, DAY.0002 …   chunks: packs (deflated, 32 mails each), killmails rows, inv rows, rankings counts
+ *   DAY.done               the worker finished: {"chunks": n, "kills": k}
+ *   DAY.lock               held by the worker while it runs
+ *
+ * Chunks come from the archive's own order, so a worker that's started again over the same day makes the same
+ * chunks; it leaves out mails already stored, so a chunk written before (and its counts) never goes in twice.
+ * The last ROLL_DAYS days, whose kills also feed the front page counters, go the usual way (hist_run).
+ */
+
+const HIST_CHUNK = 15000;   // big enough that the same pilots and corps come up many times, so their counts go in once
+const KM_COLS = ['id', 'hash', 't', 'system_id', 'ship_type_id', 'v_char', 'v_corp', 'v_ally', 'damage', 'value', 'fitted', 'dropped', 'destroyed', 'points',
+    'solo', 'npc', 'n_att', 'fb_char', 'fb_corp', 'fb_ally', 'fb_ship', 'public', 'src', 'location_id', 'added', 'keep', 'raw'];
+
+/** How many worker processes: import_workers in the config, else the machine's threads less two (one for the writer, one spare), 2 to 8. */
+function hist_par_workers(): int {
+    $n = (int)cfg('import_workers', 0);
+    if ($n > 0) return min(16, $n);
+    $cpu = (int)getenv('NUMBER_OF_PROCESSORS');
+    if (!$cpu && is_readable('/proc/cpuinfo')) $cpu = substr_count((string)@file_get_contents('/proc/cpuinfo'), "\nprocessor") + 1;
+    return max(2, min(8, ($cpu ?: 4) - 2));
+}
+function hist_par_dir(): string { $d = WL_ROOT . '/data/history/work'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
+
+/**
+ * Every index on killmails is updated for every mail stored. The three that only make pages quicker (DB_LATE_INDEXES)
+ * cost the import about a fifth of its speed, so a downtime import drops them, and builds them again in one go at the
+ * end (a sorted build, much quicker than millions of single updates), before the site comes back.
+ */
+function hist_par_hold_indexes(): void {
+    if (!db_is_sqlite() || kv_get('late_ix_held')) return;
+    foreach (array_keys(DB_LATE_INDEXES) as $ix) db()->exec("DROP INDEX IF EXISTS $ix");
+    kv_set('late_ix', []); kv_set('late_ix_held', time());
+    srv_note('Downtime import: page indexes (' . implode(', ', array_keys(DB_LATE_INDEXES)) . ') set aside until the import is done');
+}
+function hist_par_release_indexes(): void {
+    if (!kv_get('late_ix_held')) return;
+    $t = microtime(true);
+    $n = db_late_indexes(true);
+    db_q("DELETE FROM kv WHERE k = 'late_ix_held'");
+    srv_note(sprintf('Downtime import: page indexes built again (%d) in %.0f s', $n, microtime(true) - $t));
+}
+
+/* ---------- a worker: one day into chunk files ---------- */
+function hist_work_day(string $day): int {
+    gc_disable();
+    $GLOBALS['WL_STAT_HOLD'] = true;   // counts go in the chunk files, never straight into the database
+    $tmp = WL_ROOT . '/data/history'; $dir = hist_par_dir();
+    $lk = fopen("$dir/$day.lock", 'c');
+    if (!flock($lk, LOCK_EX | LOCK_NB)) return 0;   // another worker has this day
+    @unlink("$dir/$day.done");
+    // prices for every type, once: valuing reads them hundreds of thousands of times
+    $GLOBALS['WL_PRICE_MAP'] = [];
+    foreach (db_all('SELECT type_id, price FROM prices') as $r) $GLOBALS['WL_PRICE_MAP'][(int)$r['type_id']] = (float)$r['price'];
+    $got = hist_fetch_wait($tmp, $day, microtime(true) + 900);
+    if ($got === 'none') { file_put_contents("$dir/$day.done", json_encode(['chunks' => 0, 'kills' => 0])); return 0; }
+    if ($got !== 'ok') { file_put_contents("$dir/$day.fail", $got); return 0; }
+    $file = "$tmp/$day.tar.bz2";
+    $buf = []; $n = 0; $kills = 0;
+    $emit = function () use (&$buf, &$n, &$kills, $dir, $day) {
+        $n++;
+        $c = hist_work_chunk($buf);
+        $kills += count($c['rows']);
+        $f = sprintf('%s/%s.%04d', $dir, $day, $n);
+        file_put_contents("$f.part", serialize($c)); rename("$f.part", $f);
+        $buf = [];
+    };
+    $read = hist_tar_each($file, 0, function ($name, $json) use (&$buf, $emit) {
+        $km = json_decode($json, true);
+        if (is_array($km) && isset($km['killmail_id']) && !empty($km['victim']) && !empty($km['killmail_time'])) {
+            if (empty($km['_hash']) && preg_match('/([0-9a-f]{40})/', basename($name), $m)) $km['_hash'] = $m[1];
+            $buf[] = $km;
+        } else $buf[] = null;   // keeps the chunks the same however often the day is read
+        if (count($buf) >= HIST_CHUNK) $emit();
+        return true;
+    });
+    if ($read === null) { @unlink($file); file_put_contents("$dir/$day.fail", 'unreadable archive'); return 0; }
+    if ($buf) $emit();
+    file_put_contents("$dir/$day.done", json_encode(['chunks' => $n, 'kills' => $kills]));
+    return $kills;
+}
+
+/** Everything the writer needs for these mails, mails already stored left out. */
+function hist_work_chunk(array $kms): array {
+    global $STAT_BUF;
+    $GLOBALS['WL_STAT_HOLD'] = true;
+    $kms = array_values(array_filter($kms));
+    $have = [];
+    foreach (array_chunk(array_map(fn($k) => (int)$k['killmail_id'], $kms), 900) as $ids)
+        foreach (db_all('SELECT id FROM killmails WHERE id IN (' . implode(',', $ids) . ')') as $r) $have[(int)$r['id']] = 1;
+    $todo = [];
+    foreach ($kms as $km) if (!isset($have[(int)$km['killmail_id']])) $todo[(int)$km['killmail_id']] = $km;
+    ksort($todo);
+    $STAT_BUF = [];
+    $packs = []; $rows = []; $inv = [];
+    foreach (array_chunk($todo, PACK_SIZE, true) as $group) {
+        $bodies = [];
+        foreach ($group as $id => $km) {
+            $bodies[] = km_pack_body($km);
+            $players = 0; foreach ($km['attackers'] ?? [] as $a) if (!empty($a['character_id'])) $players++;
+            [$hull, $fit, $drop, $dest] = km_value($km);
+            $m = ['hash' => (string)($km['_hash'] ?? ''), 'value' => $drop + $dest, 'fitted' => $fit, 'dropped' => $drop, 'destroyed' => $dest,
+                'points' => 0, 'solo' => $players === 1 ? 1 : 0, 'npc' => $players === 0 ? 1 : 0, 'public' => 1, 'src' => 'everef', 'keep' => 1];
+            $r = km_row($km, $m);
+            $rows[] = array_map(fn($c) => $r[$c] ?? null, array_slice(KM_COLS, 0, -1));
+            foreach (inv_rows($km) as [$eid, $role]) { $inv[] = $eid; $inv[] = $id; $inv[] = $role; }
+            stat_add($km, $m);
+        }
+        $data = count($bodies) > 1 ? gzdeflate(vint(count($bodies)) . implode('', array_map(fn($b) => vint(strlen($b)), $bodies)) . implode('', $bodies), 6) : null;
+        $packs[] = [$data, array_keys($group), $data === null ? km_pack(reset($group)) : null];
+    }
+    $stat = $STAT_BUF; $STAT_BUF = [];
+    return ['packs' => $packs, 'rows' => $rows, 'inv' => $inv, 'stat' => $stat];
+}
+
+/* ---------- the writer ---------- */
+/** Insert one chunk in one transaction. Returns how many mails went in. */
+function hist_par_apply(array $c): int {
+    if (!$c['rows']) { if ($c['stat']) { db_begin(); try { hist_par_stat($c['stat']); db_commit(); } catch (Throwable $e) { db_rollback(); throw $e; } } return 0; }
+    $p = db();
+    $verb = db_is_sqlite() ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+    // anything stored since the worker looked (the live feed, a lookup) stays as it is
+    $ids = array_map(fn($r) => (int)$r[0], $c['rows']);
+    $have = [];
+    foreach (array_chunk($ids, 900) as $ch) foreach (db_all('SELECT id FROM killmails WHERE id IN (' . implode(',', $ch) . ')') as $r) $have[(int)$r['id']] = 1;
+    db_begin();
+    try {
+        $raw = [];
+        $pk = $p->prepare('INSERT INTO packs (data) VALUES (?)');
+        foreach ($c['packs'] as [$data, $kids, $single]) {
+            if ($data === null) { $raw[$kids[0]] = $single; continue; }
+            $pk->execute([$data]);
+            $pid = (int)$p->lastInsertId();
+            foreach ($kids as $i => $kid) $raw[$kid] = "\x03" . vint($pid) . vint($i);
+        }
+        $cols = implode(',', KM_COLS); $ph = '(' . implode(',', array_fill(0, count(KM_COLS), '?')) . ')';
+        $n = 0;
+        foreach (array_chunk($c['rows'], 40) as $ch) {
+            $args = [];
+            foreach ($ch as $r) { if (isset($have[(int)$r[0]])) continue; array_push($args, ...$r); $args[] = $raw[(int)$r[0]]; $n++; }
+            if ($args) $p->prepare("$verb INTO killmails ($cols) VALUES " . implode(',', array_fill(0, count($args) / count(KM_COLS), $ph)))->execute($args);
+        }
+        $inv = $c['inv']; $args = []; $k = 0;
+        $put = function () use (&$args, &$k, $p, $verb) { if ($k) $p->prepare("$verb INTO inv (eid, kid, r) VALUES " . implode(',', array_fill(0, $k, '(?,?,?)')))->execute($args); $args = []; $k = 0; };
+        for ($i = 0, $m = count($inv); $i < $m; $i += 3) {
+            if (isset($have[$inv[$i + 1]])) continue;
+            $args[] = $inv[$i]; $args[] = $inv[$i + 1]; $args[] = $inv[$i + 2];
+            if (++$k === 300) $put();
+        }
+        $put();
+        hist_par_stat($c['stat']);
+        db_commit();
+    } catch (Throwable $e) { db_rollback(); throw $e; }
+    return $n;
+}
+function hist_par_stat(array $buf): void {
+    global $STAT_BUF;
+    $STAT_BUF = $buf;
+    stat_flush();
+}
+
+/** Start a worker on a day (unless one has it already). */
+function hist_par_spawn(string $day) {
+    $dir = hist_par_dir();
+    $lk = @fopen("$dir/$day.lock", 'c');
+    if ($lk && !flock($lk, LOCK_EX | LOCK_NB)) { fclose($lk); return true; }   // already running (from an earlier run, say)
+    if ($lk) { flock($lk, LOCK_UN); fclose($lk); }
+    @unlink("$dir/$day.fail");
+    $cmd = [PHP_BINARY, '-d', 'memory_limit=2048M', '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=tracing', '-d', 'opcache.jit_buffer_size=64M', WL_ROOT . '/src/jobs/histwork.php', $day];
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $log = WL_ROOT . '/data/history/work/workers.log';
+    $p = @proc_open($cmd, [0 => ['file', $null, 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, WL_ROOT, getenv() + ['WL_JIT' => '1']);
+    return is_resource($p) ? $p : null;
+}
+function hist_par_running($p, string $day = ''): bool {
+    if (is_resource($p)) return proc_get_status($p)['running'];
+    if ($p !== true) return false;
+    // started by an earlier run: running while it holds its lock
+    $lk = @fopen(hist_par_dir() . "/$day.lock", 'c');
+    if (!$lk) return false;
+    $free = flock($lk, LOCK_EX | LOCK_NB);
+    if ($free) flock($lk, LOCK_UN);
+    fclose($lk);
+    return !$free;
+}
+
+/** Work through days with workers until $until. Returns the state. */
+function hist_run_par(float $until): array {
+    $s = hist_state();
+    if (!$s['enabled'] || $s['paused']) return $s;
+    $dir = hist_par_dir();
+    $W = hist_par_workers();
+    $s['cursor'] ??= gmdate('Y-m-d', time() - 86400);
+    $recent = gmdate('Y-m-d', time() - (ROLL_DAYS + 1) * 86400);
+    $procs = []; $t0 = microtime(true); $k0 = $s['kills']; $saved = 0; $fails = [];
+    $next = (int)($s['pchunk'][$s['cursor']] ?? 1);
+    try {
+        $chk = time();
+        while (microtime(true) < $until) {
+            // downtime over (ended in Site admin, or its end time came): stop, so the page indexes go back now
+            if (time() - $chk >= 10) { $chk = time(); dt_get(true); if (!dt_import()) break; }
+            $day = $s['cursor'];
+            if ($day < $s['from']) { $s['day'] = null; break; }
+            if ($day > $recent) {   // the last couple of weeks: one at a time, with the front page counters
+                hist_save($s);
+                $s = hist_run(min($until, microtime(true) + 60));
+                $next = 1;
+                if (($s['cursor'] ?? '') > $recent && ($s['error'] ?? null)) break;
+                continue;
+            }
+            $totals = hist_totals();
+            $key = str_replace('-', '', $day);
+            if ($totals && $key <= max(array_keys($totals)) && empty($totals[$key])) { $s = hist_advance($s, $day, 0); unset($s['pchunk']); $next = 1; continue; }
+            // keep the workers busy: this day and the next ones
+            $want = array_merge([$day], hist_next_days($day, $s['from'], $totals, $W - 1));
+            foreach ($want as $d) {
+                if (is_file("$dir/$d.done") || hist_par_running($procs[$d] ?? null, $d)) continue;
+                if (is_file("$dir/$d.fail")) {
+                    $fails[$d] = ($fails[$d] ?? 0) + 1;
+                    if ($fails[$d] > 3) { $s['error'] = "Could not import $d: " . trim((string)@file_get_contents("$dir/$d.fail")) . '. Will retry.'; $s['errorAt'] = time(); hist_save($s); break 2; }
+                }
+                if (isset($procs[$d]) && is_resource($procs[$d])) proc_close($procs[$d]);
+                $procs[$d] = hist_par_spawn($d);
+                if ($procs[$d] === null) { $s['error'] = 'Could not start an import worker (proc_open).'; $s['errorAt'] = time(); hist_save($s); break 2; }
+            }
+            $s['day'] = $day;
+            // this day's chunks, in order, as they come
+            $did = false;
+            while (is_file($f = sprintf('%s/%s.%04d', $dir, $day, $next))) {
+                $c = @unserialize((string)file_get_contents($f));
+                if (!is_array($c)) break;   // still being renamed into place
+                $s['kills'] += hist_par_apply($c);
+                @unlink($f); $next++; $did = true;
+                $s['pchunk'] = [$day => $next];
+                db_yield(0);   // the live feed goes first
+                if (time() - $saved >= 5) { $saved = time(); hist_par_rate($s, $t0, $k0); hist_save($s); }
+                if (microtime(true) >= $until) break 2;
+            }
+            $done = is_file("$dir/$day.done") ? json_decode((string)@file_get_contents("$dir/$day.done"), true) : null;
+            if ($done && $next > (int)$done['chunks']) {
+                foreach (glob("$dir/$day.*") ?: [] as $f) if (!str_ends_with($f, '.lock')) @unlink($f);
+                @unlink("$dir/$day.lock"); @unlink(WL_ROOT . "/data/history/$day.tar.bz2");
+                $s = hist_advance($s, $day, (int)$done['kills']); unset($s['pchunk']); $next = 1;
+                continue;
+            }
+            if (!$did) usleep(25000);
+        }
+    } finally {
+        // workers left running finish their day; the next run picks up their chunks
+        foreach ($procs as $p) if (is_resource($p) && !proc_get_status($p)['running']) proc_close($p);
+        hist_par_rate($s, $t0, $k0);
+        hist_save($s);
+    }
+    return $s;
+}
+function hist_par_rate(array &$s, float $t0, int $k0): void {
+    $dt = microtime(true) - $t0;
+    if ($dt > 5 && $s['kills'] > $k0) { $r = ($s['kills'] - $k0) / $dt; $s['rate'] = $s['rate'] ? round($s['rate'] * .5 + $r * .5, 1) : round($r, 1); }
+}
