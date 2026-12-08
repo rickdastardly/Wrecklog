@@ -11,8 +11,8 @@ const SITE_RESERVED = ['www', 'mail', 'webmail', 'smtp', 'imap', 'pop', 'pop3', 
 /** The parent domain hosted boards live under, e.g. gurista.co.uk. Empty means the feature is off. */
 function site_domain(): string {
     $d = strtolower(trim((string)cfg('hosted_domain', ''), " .\t"));
-    // set automatically once the Cloudflare setup has worked (see cloudflare.php)
-    if ($d === '' && cf_token() !== '') { $s = kv_get('cfsetup'); if ($s && $s['ok']) $d = (string)$s['domain']; }
+    // set automatically once the Cloudflare setup has worked (see cloudflare.php), and kept after the token is deleted
+    if ($d === '') { $s = kv_get('cfsetup'); if ($s && $s['ok']) $d = (string)$s['domain']; }
     return $d;
 }
 
