@@ -309,7 +309,7 @@ Browse to <http://127.0.0.1:8099> to see the test data. Images and 3D models nee
 | `public/login.php`, `callback.php`, `logout.php` | EVE SSO |
 | `public/model.php` | Serves hull models; downloads each once and caches it in `data/models` |
 | `src/esi.php`, `src/sso.php` | ESI client and caches; SSO with JWT signature checks against CCP's keys |
-| `src/ingest.php` | zKillboard backfill, RedisQ, ESI sync, manual adds |
+| `src/ingest.php` | zKillboard backfill, Wreckwire and RedisQ, ESI sync, manual adds |
 | `src/boards.php` | Who can see and run boards, notes, Discord |
 | `src/views.php` | Everything the API returns |
 | `src/admin.php` | Site admin: checks, login rules |
@@ -404,6 +404,10 @@ Site admin › **Downtime** takes the killboard offline for a while, typically t
 - **The import runs flat out, in parallel,** while the site is down. SQLite has one writer, and most of importing a killmail isn't writing, so worker processes (the machine's threads less two, up to 8; `import_workers` to choose) each take a day: download it, unpack it, read, value and pack every mail, and work out its index rows and rankings counts, leaving them as ready-made chunks of 15,000 mails in `data/history/work`. The history job only inserts the chunks, in order, almost an hour per run, with a big database cache (a fifth of the machine's memory, 1 to 32 GB; `import_cache_mb` to set it yourself) and PHP's JIT. Its saves don't wait for the disk to confirm each write, and checkpoints are made by the importer every 128 MB of write-ahead log rather than after every save (if Windows crashed or the power failed mid-import, the database could be damaged and would need restoring from a backup; a PHP error or a stopped job can't do that). Measured on a 2-core test machine: about 2,800 mails a second per worker and 8,000–10,000 a second for the writer; on a 6-core server, around 5,000 a second overall. The list of who was on each kill (inv, kept in pilot order) is the biggest table and the slowest to add to on spinning disks, as each kill's rows land in a dozen far-apart places; during the import those rows go onto the end of a holding table instead and are put in order once, as the last step before the site comes back (it can take an hour or two on a full history, and the maintenance page says so). If the downtime is ended before the import is done, they go in a slice at a time afterwards. The last two weeks go the usual way, as they also feed the front page counters. Backups and war syncs wait until it's over; live kills keep arriving from zKillboard and still go first.
 - **From the server:** `php cron/downtime.php on` (now, until the import is complete), `on --at "2026-12-08 19:00" --until "2026-12-09 07:00"`, `on --reason "…"`, `off`, `status`. Windows: `C:\php\php.exe cron\downtime.php on`.
 - Every start and end goes in the server log.
+
+## Wreckwire (the live feed)
+
+Live kills come from **Wreckwire**, Wrecklog's reader for zKillboard's R2Z2 feed: every kill zKillboard gets is published as a numbered file (with the full killmail and its values), kept for at least a day. Wreckwire reads them in order and keeps its place in `data/stats/wreckwire.json`, so if the feed job or the whole server is down for a while it carries on where it stopped instead of missing what came in meanwhile. It follows zKillboard's rules: at most 8 requests a second (their limit is 15), at least 6 seconds before asking again for a kill that isn't out yet, and it stops if zKillboard refuses it. If it's refused or keeps failing, the feed uses RedisQ for an hour and says so in the server log; Site admin › Server shows which one is in use. To use RedisQ only, set `'live_source' => 'redisq'` in `src/config.php`.
 
 ## Speed
 
@@ -517,7 +521,7 @@ Without `OWNER_ID`, the older rule applies: the first pilot to log in is admin a
 
 ## Credits
 
-- **Killmail data:** CCP's ESI and zKillboard (RedisQ and API). Full history comes from EVE Ref's killmail archives (data.everef.net, by Autonomous Logic). Pages link out to zKillboard and EVE-KILL.
+- **Killmail data:** CCP's ESI and zKillboard (R2Z2, RedisQ and API). Full history comes from EVE Ref's killmail archives (data.everef.net, by Autonomous Logic). Pages link out to zKillboard and EVE-KILL.
 - **3D hulls:** EVE Online game assets converted to glTF by EstamelGG's [EVE Model Gallery](https://github.com/EstamelGG/EVE_Model_Gallery). © CCP, for non-commercial use, so keep the site non-commercial.
 - **Images:** ship renders, icons, portraits and logos come from CCP's image server.
 - **Libraries:** [three.js](https://threejs.org) (MIT), with the Draco decoder (Apache 2.0) bundled in `public/assets/draco`.

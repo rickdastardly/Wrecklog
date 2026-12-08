@@ -1220,8 +1220,27 @@ $lk = km_unpack(db_one('SELECT * FROM killmails ORDER BY id LIMIT 1')); $lk['kil
 @mkdir(WL_ROOT . '/data/history/live', 0775, true);
 file_put_contents(WL_ROOT . '/data/history/live/7300000001.json', json_encode(['killID' => 7300000001, 'killmail' => $lk, 'zkb' => ['hash' => str_repeat('a', 40), 'totalValue' => 1e6]]));
 ok(live_spool_drain(microtime(true) + 5) === 1 && db_val('SELECT id FROM killmails WHERE id = 7300000001') && !glob(WL_ROOT . '/data/history/live/*.json')
-    && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'redisq_spool(') && str_contains(file_get_contents("$root/src/histpar.php"), 'live_spool_drain('), 'live kills kept in files during a downtime import are stored by the writer, and by the feed after');
+    && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'live_spool(') && str_contains(file_get_contents("$root/src/histpar.php"), 'live_spool_drain('), 'live kills kept in files during a downtime import are stored by the writer, and by the feed after');
 kill_delete([7300000001]);
+
+// Wreckwire: zKillboard's numbered live files, read in order, with the place kept in a file
+$fx = getenv('WRECKLOG_FIXTURES'); $wwSeq = 'GET https://r2z2.zkillboard.com/ephemeral/sequence.json'; $wwOne = 'GET https://r2z2.zkillboard.com/ephemeral/5000.json';
+$wk = km_unpack(db_one('SELECT * FROM killmails ORDER BY id LIMIT 1')); $wk['killmail_id'] = 7300000002;
+file_put_contents("$fx/" . sha1($wwSeq) . '.json', json_encode(['sequence' => 5000]));
+file_put_contents("$fx/" . sha1($wwOne) . '.json', json_encode(['killmail_id' => 7300000002, 'hash' => str_repeat('b', 40), 'esi' => $wk, 'zkb' => ['totalValue' => 2e6, 'points' => 3], 'sequence_id' => 5000]));
+@unlink(ww_file()); $wwGot = [];
+$wwN = ww_read(4, function ($pkg) use (&$wwGot) { $wwGot[] = $pkg; });
+ok($wwN === 1 && ($wwGot[0]['killID'] ?? 0) === 7300000002 && ($wwGot[0]['zkb']['hash'] ?? '') === str_repeat('b', 40) && ww_state()['next'] === 5001 && ww_state()['miss_at'] > 0,
+    'Wreckwire starts from zKillboard\'s newest number, reads each numbered file once and keeps its place; "not there yet" is remembered so the next ask waits');
+$wwS = ww_state(); $wwS['next'] = 5000; unset($wwS['miss_at']); ww_save($wwS);
+ok(live_listen(4) === 1 && db_val('SELECT value FROM killmails WHERE id = 7300000002') == 2e6 && ww_on(), 'and the feed stores what it reads, with zKillboard\'s values');
+$wwS = ww_state(); $wwS['next'] = 5000; unset($wwS['miss_at']); ww_save($wwS);
+ok(live_spool(4) === 1 && is_file(WL_ROOT . '/data/history/live/7300000002.json') && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'live_spool(') && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'live_listen('),
+    'during a downtime import it hands them to the history writer in files');
+array_map('unlink', glob(WL_ROOT . '/data/history/live/*.json') ?: []);
+$wwS = ww_state(); ww_off($wwS, 'test', 60);
+ok(!ww_on() && str_contains(file_get_contents("$root/src/ingest.php"), 'return redisq_listen($seconds);'), 'if it\'s blocked or keeps failing, RedisQ takes over for a while');
+@unlink(ww_file()); @unlink("$fx/" . sha1($wwSeq) . '.json'); @unlink("$fx/" . sha1($wwOne) . '.json'); kill_delete([7300000002]);
 
 echo "Site admin tabs\n";
 ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');

@@ -30,6 +30,8 @@ return [
     'esi_compat_date' => '2026-05-19',
 
     // zKillboard RedisQ live feed. queueID should be unique to your site.
+    // live kills: 'wreckwire' (zKillboard's R2Z2 numbered files, picks up where it left off) or 'redisq'
+    'live_source' => 'wreckwire',
     'redisq_url' => 'https://redisq.zkillboard.com/listen.php',
     'redisq_queue' => 'wrecklog-' . substr(md5(__DIR__), 0, 8),
 
