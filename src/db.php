@@ -83,8 +83,28 @@ function db_soft(callable $f): void {
     catch (PDOException $e) { if (!preg_match('/locked|busy/i', $e->getMessage())) throw $e; $GLOBALS['WL_SOFT_SKIPS'] = ($GLOBALS['WL_SOFT_SKIPS'] ?? 0) + 1; }
     finally { $p->exec('PRAGMA busy_timeout = 10000'); }
 }
+/** A cached answer in kv: the stored one while younger than $ttl seconds, else $build()'s, saved without making a page wait. */
+function kv_cached(string $key, int $ttl, callable $build) {
+    $c = kv_get($key);
+    if (is_array($c) && isset($c['at']) && $c['at'] > time() - $ttl) return $c['d'];
+    $d = $build();
+    db_soft(fn() => kv_set($key, ['at' => time(), 'd' => $d]));
+    return $d;
+}
 /** Background jobs: after a write transaction, a short pause, so a page waiting to save something gets its turn. */
-function db_yield(int $ms = 40): void { if (PHP_SAPI === 'cli' && db_is_sqlite()) usleep($ms * 1000); }
+function db_yield(int $ms = 40): void {
+    if (PHP_SAPI !== 'cli' || !db_is_sqlite()) return;
+    // while people are using the site (a page asked for something in the last few seconds), pause long enough that a
+    // page waiting to save gets in: SQLite's waiting writers look again only every 100 ms or so
+    static $seen = 0, $busy = false;
+    if (microtime(true) - $seen > 1) { $seen = microtime(true); $f = WL_ROOT . '/data/stats/live'; clearstatcache(true, $f); $busy = @filemtime($f) >= time() - 3; }
+    usleep(($busy ? max($ms, 150) : $ms) * 1000);
+}
+/** Pages say they're here, for db_yield. Touched at most once a second. */
+function db_page_live(): void {
+    $f = WL_ROOT . '/data/stats/live';
+    if (@filemtime($f) < time()) @touch($f);
+}
 function db_insert_ignore(string $table, array $row): bool {
     $cols = array_keys($row);
     $ph = implode(',', array_fill(0, count($cols), '?'));
@@ -186,6 +206,32 @@ function db_migrate(PDO $pdo): void {
         try { $pdo->exec($s); } catch (PDOException $e) { if ($sqlite || !str_contains($e->getMessage(), 'Duplicate key name')) throw $e; }
     }
     $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '11')" : "REPLACE INTO kv (k, v) VALUES ('schema', '11')")->execute();
+}
+
+/**
+ * Indexes added after a database has grown big are built by a background job, not by whichever page happens to
+ * connect first (building one over millions of kills takes a while and holds the database). Until then pages work
+ * without them, only slower.
+ *  - km_ship: a hull's losses (common fits, ship pages) without reading the whole table
+ *  - km_tv: the time, value and what died, side by side, so the front page, "since your last visit" and the battle
+ *    lists read a slim index instead of every full killmail row in the period
+ */
+const DB_LATE_INDEXES = [
+    'km_ship' => 'killmails (ship_type_id, id)',
+    'km_tv' => 'killmails (t, public, npc, value, ship_type_id, system_id, dropped, src)',
+];
+function db_late_indexes(): int {
+    $made = (array)kv_get('late_ix', []);
+    $n = 0;
+    foreach (DB_LATE_INDEXES as $name => $on) {
+        if (!empty($made[$name])) continue;
+        $t = microtime(true);
+        try { db()->exec((db_is_sqlite() ? 'CREATE INDEX IF NOT EXISTS ' : 'CREATE INDEX ') . "$name ON $on"); }
+        catch (PDOException $e) { if (db_is_sqlite() || !str_contains($e->getMessage(), 'Duplicate key name')) { wl_log("index $name: " . $e->getMessage()); continue; } }
+        $made[$name] = time(); kv_set('late_ix', $made); $n++;
+        wl_log(sprintf('database: built index %s in %.1f s', $name, microtime(true) - $t));
+    }
+    return $n;
 }
 
 /** 10 → 11: board owners and admins are pinned to their EVE account, like the site owner. */

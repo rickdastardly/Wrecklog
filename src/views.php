@@ -370,7 +370,7 @@ function tops(?string $kind, ?int $id, int $days, bool $private): array {
             $r['id'] = (int)$r['id']; $r['n'] = (int)$r['n'];
             if (in_array($key, ['ships', 'victims'], true)) { $r['name'] = $tm[$r['id']]['n'] ?? ''; $r['group'] = $tm[$r['id']]['g'] ?? ''; }
             elseif ($key === 'systems') { $s = system_info($r['id']); $r['name'] = $s['name'] ?? ''; $r['sec'] = (float)($s['sec'] ?? 0); $r['region'] = $s['region'] ?? ''; }
-            else { $r['name'] = $nm[$r['id']] ?? ''; $r['cat'] = db_val('SELECT cat FROM names WHERE id = ?', [$r['id']]); }
+            else { $r['name'] = $nm[$r['id']] ?? ''; $r['cat'] = db_val("SELECT cat FROM names WHERE id = ? AND cat <> 'none'", [$r['id']]); }
         }
     }
     return $res;
@@ -703,7 +703,7 @@ function battle_build(array $kills, ?array $u, ?string $povKind, ?int $povId, ar
     $nm = names_map(array_merge($charIds, $allGroups, array_filter($corpAlly)));
     $tm = types_map($shipIds);
     $cats = [];
-    foreach (array_chunk(array_values(array_unique($allGroups)), 400) as $ch) foreach (db_all('SELECT id, cat FROM names WHERE id IN (' . implode(',', array_map('intval', $ch)) . ')') as $r) $cats[(int)$r['id']] = $r['cat'];
+    foreach (array_chunk(array_values(array_unique($allGroups)), 400) as $ch) foreach (db_all('SELECT id, cat FROM names WHERE id IN (' . implode(',', array_map('intval', $ch)) . ") AND cat <> 'none'") as $r) $cats[(int)$r['id']] = $r['cat'];
     // bigger hulls first, the way a fleet is read: titans down to frigates, pods last
     $rank = array_flip(['titan', 'super', 'cap', 'freighter', 'bs', 'bc', 'cruiser', 'dessie', 'frig', 'indy', 'struct', 'other', 'pod']);
     $clsOf = fn(int $t) => $t ? (hull_class_of($t) ?? ($t === 670 || $t === 33328 ? 'pod' : 'other')) : 'other';
@@ -746,6 +746,18 @@ function battle_build(array $kills, ?array $u, ?string $povKind, ?int $povId, ar
     return ['count' => count($kills), 'teams' => $outTeams, 'timeline' => $kr];
 }
 
+/**
+ * The best few kills by some measure, in two steps: pick the ids from the slim time-and-value index (km_tv), then
+ * read only those rows. Asking for whole rows straight away makes the database read every full killmail in the period.
+ */
+function km_best(string $where, array $args, string $order, int $limit): array {
+    $ids = array_map(fn($r) => (int)$r['id'], db_all("SELECT id FROM killmails WHERE $where ORDER BY $order LIMIT $limit", $args));
+    if (!$ids) return [];
+    $by = [];
+    foreach (db_all('SELECT * FROM killmails WHERE id IN (' . implode(',', $ids) . ')') as $r) $by[(int)$r['id']] = $r;
+    return array_values(array_filter(array_map(fn($i) => $by[$i] ?? null, $ids)));
+}
+
 /* ---------- front page ---------- */
 function front(?array $u): array {
     $c = kv_get('front_cache');
@@ -767,13 +779,13 @@ function front_build(): array {
     $week = $days ? time() - $days * 86400 : 0;
     $st = hull_classes(false)['struct'] ?? [];
     $stIn = $st ? implode(',', array_map('intval', $st)) : '0';
-    $big = db_all("SELECT * FROM killmails WHERE public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn) ORDER BY value DESC LIMIT 12", [$week]);
-    $bigS = db_all("SELECT * FROM killmails WHERE public = 1 AND t >= ? AND npc = 0 AND ship_type_id IN ($stIn) ORDER BY value DESC LIMIT 12", [$week]);
-    $drops = db_all('SELECT * FROM killmails WHERE public = 1 AND t >= ? AND dropped > 0 ORDER BY dropped DESC LIMIT 8', [$week]);
+    $big = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$week], 'value DESC', 12);
+    $bigS = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id IN ($stIn)", [$week], 'value DESC', 12);
+    $drops = km_best('public = 1 AND t >= ? AND dropped > 0', [$week], 'dropped DESC', 8);
     $boards = db_all("SELECT * FROM boards WHERE visibility = 'public' ORDER BY created DESC LIMIT 24");
     $nm = names_map(array_column($boards, 'entity_id'));
     // the kill of the day: the most valuable ship (not a structure) in the last 24 hours, or the best of the period when it's quiet
-    $kotd = db_one("SELECT * FROM killmails WHERE public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn) ORDER BY value DESC LIMIT 1", [$day]);
+    $kotd = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$day], 'value DESC', 1)[0] ?? null;
     $kotdDay = (bool)$kotd;
     $kotd = $kotd ?: ($big[0] ?? null);
     return [
@@ -804,7 +816,7 @@ function on_this_day(): array {
         if ($m === 2 && $dd === 29 && !checkdate(2, 29, $y - $back)) continue;
         $a = gmmktime(0, 0, 0, $m, $dd, $y - $back);
         if ($oldest && $a + 86400 < $oldest) break;
-        $k = db_one('SELECT * FROM killmails WHERE public = 1 AND npc = 0 AND t >= ? AND t < ? ORDER BY value DESC LIMIT 1', [$a, $a + 86400]);
+        $k = km_best('public = 1 AND npc = 0 AND t >= ? AND t < ?', [$a, $a + 86400], 'value DESC', 1)[0] ?? null;
         if ($k) $out[] = ['year' => $y - $back, 'kill' => kill_rows([$k])[0]];
     }
     kv_set('otd', ['k' => $key, 'd' => $out]);
@@ -822,7 +834,7 @@ function since_visit(int $t): array {
     $c = kv_get($key);
     if (is_array($c) && $c['at'] > $now - 60) return $c['d'];
     $r = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t > ?', [$t]);
-    $top = db_one('SELECT * FROM killmails WHERE public = 1 AND npc = 0 AND t > ? ORDER BY value DESC LIMIT 1', [$t]);
+    $top = km_best('public = 1 AND npc = 0 AND t > ?', [$t], 'value DESC', 1)[0] ?? null;
     $d = ['from' => $t, 'n' => (int)$r['n'], 'isk' => (float)$r['isk'], 'top' => $top ? kill_rows([$top])[0] : null];
     kv_set($key, ['at' => $now, 'd' => $d]);
     return $d;
@@ -832,6 +844,7 @@ function since_visit(int $t): array {
 function since_prune(): void {
     $cut = time() - 3 * 86400 - 3600;
     foreach (db_all("SELECT k FROM kv WHERE k LIKE 'since:%'") as $r) if ((int)substr($r['k'], 6) < $cut) db_q('DELETE FROM kv WHERE k = ?', [$r['k']]);
+    db_q("DELETE FROM kv WHERE k LIKE 'battles:%'");   // short-lived fight lists: rebuilt on the next visit
 }
 
 /** A pilot's last 7 days against the 7 before: kills, losses, ISK both ways, solo kills and their best kill. Public mails only. */

@@ -395,6 +395,10 @@ Under the items on a kill page, Wrecklog compares the fit with what other pilots
 
 ## Speed
 
+- **Big databases:** the front page, "since your last visit" and the fight lists read a slim index of time, value and what died (`km_tv`) instead of whole killmail rows, and a hull's common fits find its losses through `km_ship`. These are built once by the feed job after updating, not by a page. Site admin's counts are made by the feed job every 5 minutes, and the fights list is kept for two minutes.
+- **Pages that save while the import runs:** background jobs pause a little longer between their writes while pages are being asked for, so a page that needs to save something gets in quickly.
+- **Names ESI can't give:** a deleted character or a made-up id on an old mail makes ESI refuse a whole batch of names. The batch is split until that id is found, and it's remembered for a week, instead of being asked about (and logged as an ESI 404) on every page.
+
 - The 3D viewer and three.js (about 300 KB) load only on kill pages, and only after the page has been drawn. Every other page skips them.
 - Pointing at a kill link starts fetching that killmail, so the page usually opens straight away when clicked.
 - Web fonts load without holding up the first paint.
@@ -437,7 +441,10 @@ Hosted boards can also post the report to their Discord channel: tick **Monthly 
 
 ## Server statistics
 
-Site admin opens with a **Server** panel, refreshed every 30 seconds while it's open:
+Site admin opens with a **Server** panel that updates itself while it's open:
+
+- **Live:** CPU, memory and requests for the last few minutes, updated every 5 seconds, and when each background job last ran. While the panel is open, the feed job reads the machine every 10 seconds; nobody watching, nothing is read. The rest of the panel refreshes every minute.
+- **Reading the charts:** hover over any chart, or focus it and use the arrow keys, to see the time and values at that point.
 
 - **The machine:** CPU, memory, free disk, database size and how long the server has been up, with 24-hour charts. The feed job takes a sample every 5 minutes (on Windows it asks PowerShell, on Linux and Docker it reads `/proc`).
 - **The site:** requests per hour and how long they take (the average, and the time 95% of them finish under), the slowest kinds of request in the last hour, and anything that took over a second. Each page and API request adds one line to `data/stats/req-<hour>.tsv`; the sync job deletes them after two days.

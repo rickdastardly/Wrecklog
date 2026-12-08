@@ -1965,24 +1965,47 @@ function histPanel(h) {
 const bytes = v => v >= 1099511627776 ? (v / 1099511627776).toFixed(1) + ' TB' : v >= 1073741824 ? (v / 1073741824).toFixed(1) + ' GB' : v >= 1048576 ? Math.round(v / 1048576) + ' MB' : Math.round((v || 0) / 1024) + ' KB';
 const dur = s => s >= 86400 ? Math.floor(s / 86400) + 'd ' + Math.floor(s % 86400 / 3600) + 'h' : s >= 3600 ? Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm' : Math.round(s / 60) + 'm';
 /** A small chart: series of {v, c (colour), kind: 'line'|'bar'}, same length, against max. */
-function srvChart(label, xs, series, max, fmt, foot) {
-  const W = 480, H = 110, n = Math.max(1, xs.length), bw = W / n;
+/* Server panel charts: hover (or focus and use the arrow keys) to read the values at any point */
+const SRVC = {};
+let srvcN = 0;
+function srvChart(label, xs, series, max, fmt, foot, opts = {}) {
+  const W = 480, H = 110, n = Math.max(1, xs.length), bw = W / n, id = 'sc' + (++srvcN);
   const y = v => H - 4 - Math.min(1, (v || 0) / (max || 1)) * (H - 10);
   let g = '';
   for (const s of series) {
     if (s.kind === 'bar') g += s.v.map((v, i) => v ? `<rect x="${(i * bw + bw * .15).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(bw * .7).toFixed(1)}" height="${(H - 4 - y(v)).toFixed(1)}" fill="${s.c}" opacity=".8"/>` : '').join('');
-    else { const pts = s.v.map((v, i) => v == null ? null : `${(i * bw + bw / 2).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean); if (pts.length > 1) g += `<polyline points="${pts.join(' ')}" fill="none" stroke="${s.c}" stroke-width="1.8" stroke-linejoin="round"/>`; }
+    else { const pts = s.v.map((v, i) => v == null ? null : `${(i * bw + bw / 2).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean); if (pts.length > 1) g += `<polyline points="${pts.join(' ')}" fill="none" stroke="${s.c}" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`; }
   }
-  const last = series.map(s => { const v = [...s.v].reverse().find(x => x != null); return `<span><i style="background:${s.c}"></i>${esc(s.name)} <b class="num">${s.show != null ? esc(s.show) : v == null ? '–' : fmt(v)}</b></span>`; }).join('');
-  return `<figure class="srvc"><figcaption>${esc(label)}</figcaption><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}, last 24 hours">
+  SRVC[id] = {xs, series, fmt, n, step: opts.step || 3600};
+  const last = series.map(s => { const v = [...s.v].reverse().find(x => x != null); return `<span><i style="background:${s.c}"></i>${esc(s.name)} <b class="num">${s.show != null ? esc(s.show) : v == null ? '–' : fmt(v, s)}</b></span>`; }).join('');
+  return `<figure class="srvc" id="${id}" tabindex="0" aria-label="${esc(label)}: hover or use the arrow keys to read values"><figcaption>${esc(label)}${opts.live ? ' <span class="srvlive"><i></i>live</span>' : ''}</figcaption>
+    <div class="srvcw"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">
     <line x1="0" y1="${H - 4}" x2="${W}" y2="${H - 4}" stroke="var(--ln)"/><line x1="0" y1="${y(max / 2)}" x2="${W}" y2="${y(max / 2)}" stroke="var(--ln)" stroke-dasharray="3 4"/>${g}</svg>
+    <i class="srvx" hidden></i><div class="srvtip" role="status" hidden></div></div>
     <div class="srvl">${last}<span class="sub">${esc(foot)}</span></div></figure>`;
+}
+/* one set of listeners for every chart in the panel */
+function srvTips(host) {
+  if (host.dataset.tips) return; host.dataset.tips = '1';
+  const show = (fig, i) => { const c = SRVC[fig.id]; if (!c) return; i = Math.max(0, Math.min(c.n - 1, i)); fig.dataset.i = i;
+    const w = $('.srvcw', fig), x = $('.srvx', fig), tip = $('.srvtip', fig), t = c.xs[i];
+    const when = t ? (c.step >= 3600 ? `${tEVE(t).slice(5, 10)} ${hm(t)}–${hm(t + c.step)}` : c.step >= 300 ? `${tEVE(t).slice(5, 10)} ${hm(t)}` : `${hm(t)}:${String(new Date(t * 1000).getUTCSeconds()).padStart(2, '0')}`) : '';
+    tip.innerHTML = `<b>${when}</b>${c.series.map(s => `<span><i style="background:${s.c}"></i>${esc(s.name)} <b class="num">${s.v[i] == null ? '–' : s.tip ? s.tip(i) : c.fmt(s.v[i], s)}</b></span>`).join('')}`;
+    const px = (i + .5) / c.n * w.clientWidth; x.style.left = px + 'px'; x.hidden = tip.hidden = false;
+    tip.style.left = Math.min(Math.max(0, px - tip.offsetWidth / 2), w.clientWidth - tip.offsetWidth) + 'px'; };
+  const hide = fig => { $('.srvx', fig).hidden = $('.srvtip', fig).hidden = true; delete fig.dataset.i; };
+  host.srvShow = show;
+  host.addEventListener('pointermove', e => { const fig = e.target.closest('.srvc'); if (!fig || !SRVC[fig.id]) return; const r = $('.srvcw', fig).getBoundingClientRect(); if (e.clientY > r.bottom) return; show(fig, Math.floor((e.clientX - r.left) / r.width * SRVC[fig.id].n)); });
+  host.addEventListener('pointerout', e => { const fig = e.target.closest('.srvc'); if (fig && !fig.contains(e.relatedTarget)) hide(fig); });
+  host.addEventListener('keydown', e => { const fig = e.target.closest('.srvc'); if (!fig || !SRVC[fig.id] || !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(e.key)) return; e.preventDefault();
+    if (e.key === 'Escape') return hide(fig); const n = SRVC[fig.id].n, i = fig.dataset.i == null ? n - 1 : +fig.dataset.i;
+    show(fig, e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : i + (e.key === 'ArrowRight' ? 1 : -1)); });
+  host.addEventListener('focusout', e => { const fig = e.target.closest('.srvc'); if (fig) hide(fig); });
 }
 function srvHTML(d) {
   const now = d.now || {}, S = d.samples || [], H = d.hours || [], last = H[H.length - 1] || {}, prev = H[H.length - 2] || {};
   const reqH = (last.n || 0) + 0, avg = last.avg ?? prev.avg, p95 = last.p95 ?? prev.p95;
   const memP = now.memT ? Math.round(now.memU / now.memT * 100) : null, diskP = now.diskT ? Math.round((1 - now.diskF / now.diskT) * 100) : null;
-  const job = (n, t, every) => `<div class="prow"><span class="chk ${t && Date.now() / 1000 - t < every ? 'y' : 'n'}" aria-hidden="true">${t && Date.now() / 1000 - t < every ? '✓' : '!'}</span><span style="flex:1">${n}</span><span class="sub">${t ? 'ran ' + ago(t) : 'never ran'}</span></div>`;
   // kills stored per hour, from the 5-minute samples
   const kh = []; for (let i = 1; i < S.length; i++) { const h = Math.floor(S[i].t / 3600) * 3600, dk = Math.max(0, (S[i].kills || 0) - (S[i - 1].kills || 0)); const b = kh.find(x => x.t === h); if (b) b.v += dk; else kh.push({t: h, v: dk}); }
   const tiles = [
@@ -1992,11 +2015,12 @@ function srvHTML(d) {
     [bytes(d.db.db), `Database (${esc(d.db.driver)})${d.db.wal > 33554432 ? ' · log ' + bytes(d.db.wal) : ''}`, d.db.wal > 268435456],
     [avg == null ? '–' : avg + ' ms', `Average answer · 95% under ${p95 == null ? '–' : p95 + ' ms'}`, p95 > 1500],
     [now.up ? dur(now.up) : '–', 'Server up for']];
-  return `<div class="ph">Server<span class="sp"></span><span class="sub" style="text-transform:none;letter-spacing:0">${now.t ? 'sampled ' + ago(now.t) : 'no sample yet: the feed job takes one every 5 minutes'} · ${n0(reqH)} requests this hour</span></div>
-   <div class="skv srvk">${tiles.map(([v, l, bad]) => `<div${bad ? ' class="warn"' : ''}><b class="num">${v}</b><span>${l}</span></div>`).join('')}</div>
+  return `<div class="ph">Server<span class="sp"></span><span class="sub" id="srvst" style="text-transform:none;letter-spacing:0">${now.t ? 'sampled ' + ago(now.t) : 'no sample yet: the feed job takes one every 5 minutes'} · ${n0(reqH)} requests this hour</span></div>
+   <div class="skv srvk">${tiles.map(([v, l, bad], i) => `<div data-tile="${i}"${bad ? ' class="warn"' : ''}><b class="num">${v}</b><span>${l}</span></div>`).join('')}</div>
+   <div class="srvg srvlv" id="srvlive"></div>
    <div class="srvg">
-    ${srvChart('CPU and memory', S.map(x => x.t), [{name: 'CPU', v: S.map(x => x.cpu), c: 'var(--ac)'}, {name: 'Memory', v: S.map(x => x.memT ? Math.round(x.memU / x.memT * 100) : null), c: 'var(--gold)'}], 100, v => v + '%', 'every 5 minutes, last 24 hours')}
-    ${srvChart('Requests and answer times', H.map(x => x.t), [{name: 'Requests', v: H.map(x => x.n), c: 'var(--acm)', kind: 'bar'}, {name: '95% under', show: p95 == null ? '–' : n0(p95) + ' ms', v: H.map(x => x.p95 == null ? null : x.p95 / Math.max(1, ...H.map(z => z.p95 || 0)) * Math.max(1, ...H.map(z => z.n))), c: 'var(--gold)'}],
+    ${srvChart('CPU and memory', S.map(x => x.t), [{name: 'CPU', v: S.map(x => x.cpu), c: 'var(--ac)'}, {name: 'Memory', v: S.map(x => x.memT ? Math.round(x.memU / x.memT * 100) : null), c: 'var(--gold)'}], 100, v => v + '%', 'every 5 minutes, last 24 hours', {step: 300})}
+    ${srvChart('Requests and answer times', H.map(x => x.t), [{name: 'Requests', v: H.map(x => x.n), c: 'var(--acm)', kind: 'bar'}, {name: '95% under', show: p95 == null ? '–' : n0(p95) + ' ms', v: H.map(x => x.p95 == null ? null : x.p95 / Math.max(1, ...H.map(z => z.p95 || 0)) * Math.max(1, ...H.map(z => z.n))), c: 'var(--gold)', tip: i => H[i].p95 == null ? '–' : n0(H[i].p95) + ' ms'}],
       Math.max(1, ...H.map(x => x.n)), v => n0(v), `per hour; the line is the slowest 5% (top: ${n0(Math.max(0, ...H.map(z => z.p95 || 0)))} ms)`)}
     ${srvChart('Killmails stored', kh.map(x => x.t), [{name: 'Stored', v: kh.map(x => x.v), c: 'var(--kill)', kind: 'bar'}], Math.max(1, ...kh.map(x => x.v)), v => n0(v), `per hour · ${n0(now.kills || 0)} in all`)}
    </div>
@@ -2005,19 +2029,46 @@ function srvHTML(d) {
       ${d.actions.map(a => `<tr><td><code>${esc(a.what.replace(/^api:/, ''))}</code></td><td class="num">${n0(a.n)}</td><td class="num">${n0(a.avg)} ms</td><td class="num${a.p95 > 1500 ? ' bad' : ''}">${n0(a.p95)} ms</td><td class="num">${n0(a.max)} ms</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No requests yet this hour.</p>'}
       ${(last.busy || prev.busy) ? `<p class="sub">${n0((last.busy || 0) + (prev.busy || 0))} page${(last.busy || 0) + (prev.busy || 0) === 1 ? '' : 's'} in the last two hours skipped saving a cache because a background job was writing; they didn't wait for it.</p>` : ''}
       ${(last.err || prev.err) ? `<p class="sub" style="color:var(--losst)">${n0((last.err || 0) + (prev.err || 0))} server errors in the last two hours: see the recent log below.</p>` : ''}</div>
-    <div><div class="ig">Background jobs</div>${job('Live feed', d.jobs.feed, 300)}${job('Sync', d.jobs.sync, 1800)}${d.history.on ? job('History import', d.jobs.history, 300) : ''}
-      ${d.history.on && d.history.day ? `<p class="sub" style="margin:6px 0 0">History import is on ${esc(d.history.day)}; ${n0(d.history.kills)} killmails imported so far.</p>` : ''}
-      <div class="ig" style="margin-top:12px">Software</div>
+    <div><div class="ig">Software</div>
       <p class="sub" style="margin:0">PHP ${esc(d.php.version)} on ${esc(d.php.os)}${d.php.opcache ? ` · OPcache ${d.php.opcache.on ? `on, ${d.php.opcache.hit}% hits, ${n0(d.php.opcache.scripts)} scripts` : 'off'}` : ' · OPcache not loaded'} · ${n0(d.db.queue)} mails waiting to load${d.db.pulls ? ` · ${n0(d.db.pulls)} histories loading` : ''}</p>
       ${d.slow.length ? `<div class="ig" style="margin-top:12px">Took over a second, last hour</div>${d.slow.map(x => `<div class="prow"><span class="sub" style="width:70px;flex:none">${ago(x.t)}</span><code style="flex:1">${esc(x.what.replace(/^api:/, ''))}</code><span class="num">${(x.ms / 1000).toFixed(1)} s</span></div>`).join('')}` : ''}</div>
    </div>`;
 }
-let srvTimer = 0;
+/* The panel's live part: the feed job reads the machine every 10 seconds while this is open, and the page asks for
+   the readings every 5. The whole panel (24-hour charts, slow requests) is refreshed every minute */
+let srvTimer = 0, srvLiveT = 0, srvFull = 0;
 async function srvLoad() {
   clearTimeout(srvTimer);
   const el = $('#srvp'); if (!el) return;
-  try { el.innerHTML = srvHTML(await api('admin_server')); } catch (e) { el.innerHTML = `<div class="ph">Server</div><p class="sub bpad">${esc(e.message)}</p>`; }
-  srvTimer = setTimeout(() => { const el = $('#srvp'); if (el && el.offsetParent && !document.hidden) srvLoad(); else if (el) srvTimer = setTimeout(srvLoad, 30000); }, 30000);
+  try { el.innerHTML = srvHTML(await api('admin_server')); srvFull = Date.now(); srvTips(el); } catch (e) { el.innerHTML = `<div class="ph">Server</div><p class="sub bpad">${esc(e.message)}</p>`; }
+  srvLive();
+}
+async function srvLive() {
+  clearTimeout(srvLiveT);
+  const el = $('#srvp'); if (!el) return;
+  if (document.hidden || !el.offsetParent) { srvLiveT = setTimeout(srvLive, 5000); return; }
+  if (Date.now() - srvFull > 60000) return srvLoad();
+  let d; try { d = await fetch('api.php?a=admin_live', {credentials: 'same-origin'}).then(r => r.ok ? r.json() : null); } catch (e) { d = null; }
+  const box = $('#srvlive');
+  if (d && box) {
+    const L = d.live || [], R = d.reqs || [], cur = L[L.length - 1], fresh = cur && d.now - cur.t < 40;
+    const reqs5 = R.reduce((a, x) => a + x.n, 0), withMs = R.filter(x => x.avg != null), avg = withMs.length ? Math.round(withMs.reduce((a, x) => a + x.avg * x.n, 0) / Math.max(1, withMs.reduce((a, x) => a + x.n, 0))) : null;
+    const tile = (i, v, l, bad) => { const t = $(`[data-tile="${i}"]`, el); if (!t) return; if (v != null) $('b', t).textContent = v; if (l) $('span', t).textContent = l; t.classList.toggle('warn', !!bad); t.classList.add('tlv'); };
+    if (fresh) { tile(0, cur.cpu == null ? '–' : cur.cpu + '%', null, cur.cpu > 85); if (cur.mem != null) tile(1, Math.round(cur.mem) + '%', cur.memT ? `Memory · ${bytes(cur.memU)} of ${bytes(cur.memT)}` : null, cur.mem > 90); if (cur.diskF) tile(2, bytes(cur.diskF)); }
+    if (d.db && d.db.db) tile(3, bytes(d.db.db));
+    if (avg != null) tile(4, avg + ' ms', `Average answer, last 5 minutes`, avg > 1500);
+    const st = $('#srvst'); if (st) st.innerHTML = `<span class="srvlive"><i></i>live</span> ${fresh ? 'machine read ' + Math.max(0, d.now - cur.t) + ' s ago' : 'waiting for the feed job to read the machine (every 10 seconds while this is open)'} · ${n0(reqs5)} requests in the last 5 minutes${d.history.on && d.history.rate ? ` · history import ${n0(Math.round(d.history.rate * 60))} a minute${d.history.fast ? ' (fast)' : ''}` : ''}`;
+    // charts for the last minutes: keep the one with focus or a tooltip showing where it is
+    const keep = box.querySelector('.srvc[data-i]'), ki = keep ? [keep.dataset.i, [...box.children].indexOf(keep)] : null;
+    box.innerHTML = (L.length > 1 ? srvChart('Right now: CPU and memory', L.map(x => x.t), [{name: 'CPU', v: L.map(x => x.cpu), c: 'var(--ac)'}, {name: 'Memory', v: L.map(x => x.mem), c: 'var(--gold)'}], 100, v => Math.round(v) + '%', 'every 10 seconds, last 15 minutes', {step: 10, live: true})
+        : `<figure class="srvc"><figcaption>Right now: CPU and memory <span class="srvlive"><i></i>live</span></figcaption><p class="sub">The first readings arrive within half a minute: the feed job reads the machine every 10 seconds while this panel is open.</p></figure>`)
+      + srvChart('Right now: requests', R.map(x => x.t), [{name: 'Requests', v: R.map(x => x.n), c: 'var(--acm)', kind: 'bar'}, {name: 'Slowest', v: R.map(x => x.max ? x.max / Math.max(1, ...R.map(z => z.max)) * Math.max(1, ...R.map(z => z.n)) : null), c: 'var(--gold)', tip: i => R[i].max ? n0(R[i].max) + ' ms' : '–', show: R.length && Math.max(...R.map(z => z.max)) ? n0(Math.max(...R.map(z => z.max))) + ' ms' : '–'}],
+        Math.max(1, ...R.map(x => x.n)), v => n0(v), 'every 10 seconds, last 5 minutes', {step: 10, live: true})
+      + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed', d.jobs.feed, 300], ['Sync', d.jobs.sync, 1800], ...(d.history.on ? [['History import', d.jobs.history, 300]] : [])].map(([n, t, every]) => `<div class="prow"><span class="chk ${t && d.now - t < every ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every ? '✓' : '!'}</span><span style="flex:1">${n}</span><span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span></div>`).join('')}
+        <p class="sub" style="margin:8px 0 0">${n0(d.queue)} mails waiting to load${d.history.on && d.history.day ? ` · history import on ${esc(d.history.day)}, ${n0(d.history.kills)} imported` : ''}</p></figure>`;
+    if (ki && el.srvShow) { const f = box.children[ki[1]]; if (f && SRVC[f.id]) el.srvShow(f, +ki[0]); }
+  }
+  srvLiveT = setTimeout(srvLive, 5000);
 }
 const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['log', 'Log']];
 async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1] || '') {

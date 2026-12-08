@@ -1167,3 +1167,27 @@ html.cb .br{--bA:#5fb4d6;--bB:#f0e442}
 .hfast{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:10px 12px;margin:0 0 12px;border:1px solid var(--ln2);border-left:3px solid var(--ac);background:color-mix(in srgb,var(--ac) 7%,var(--pa))}
 .hfast p{margin:2px 0 0;max-width:70ch}.hfast .btn{flex:none}
 @media(max-width:600px){.hfast{flex-direction:column;align-items:flex-start}}
+/* server panel: reading a chart, and the live strip */
+.srvc:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+.srvcw{position:relative;cursor:crosshair}
+.srvx{position:absolute;top:0;bottom:4px;width:1px;background:var(--hi);opacity:.55;pointer-events:none}
+.srvtip{position:absolute;top:-6px;transform:translateY(-100%);z-index:3;display:grid;gap:2px;padding:6px 9px;background:var(--pb);border:1px solid var(--ln2);box-shadow:0 6px 18px rgba(0,0,0,.45);font-size:0.8125rem;white-space:nowrap;pointer-events:none}
+.srvtip b{color:var(--hi)}.srvtip i{display:inline-block;width:9px;height:3px;margin-right:5px;vertical-align:middle}
+.srvlive{display:inline-flex;align-items:center;gap:5px;font:500 0.75rem Barlow,sans-serif;color:var(--killt);text-transform:none;letter-spacing:0}
+.srvlive i{width:7px;height:7px;border-radius:50%;background:var(--killt);box-shadow:0 0 6px var(--killt);animation:rp 1.6s ease-in-out infinite}
+html.rm .srvlive i{animation:none}
+.srvlv{border-top:0}
+.srvk>div.tlv b{transition:color .4s}
+.srvjobs .prow{padding:4px 0}
+/* a kill under the pointer (or keyboard focus) stands out from its neighbours, on any background */
+.krow{transition:background-color .12s,box-shadow .12s}
+body .krow:hover,body .krow:focus-visible,body.has-bg .krow:hover,body.has-bg .krow:focus-visible{background-color:color-mix(in srgb,var(--ac) 24%,var(--pa));box-shadow:inset 0 0 0 1px var(--ac),0 0 14px color-mix(in srgb,var(--ac) 35%,transparent);outline:0;position:relative;z-index:1}
+.krow:hover .thumb,.krow:hover .th{border-color:var(--ac)}
+.krow:hover b,.krow:hover .kn{color:var(--hi)}
+.mvc{transition:border-color .12s,box-shadow .12s,transform .12s}
+.mvc:hover,.mvc:focus-visible{border-color:var(--tc,var(--ac));box-shadow:0 0 0 1px var(--tc,var(--ac)),0 6px 18px rgba(0,0,0,.35);transform:translateY(-2px)}
+a.trow[href^="#/kill/"]:hover,a.lrow:hover,.btk:hover,a.bty:hover,.bp:hover{background-color:color-mix(in srgb,var(--ac) 13%,var(--pa));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ac) 50%,transparent)}
+.btk:hover{background-color:color-mix(in srgb,var(--loss,#c0392b) 32%,var(--pa))}
+.bp.lost:hover{background-color:color-mix(in srgb,var(--loss,#c0392b) 32%,transparent)}
+html.rm .krow,html.rm .mvc{transition:none}html.rm .mvc:hover{transform:none}
+html.hc .krow:hover{outline:2px solid var(--hi);outline-offset:-2px}

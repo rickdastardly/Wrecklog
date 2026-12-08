@@ -12,6 +12,9 @@ $budget = (int)($argv[1] ?? 55);
 // an admin pressed "Update now": install it first, then carry on (the new code runs from the next request)
 upd_run_pending();
 
+// indexes added in later versions, built here rather than holding up a page
+db_late_indexes();
+
 // a board created moments ago gets its zKillboard history first
 foreach (db_all('SELECT * FROM boards WHERE backfill_done = 0 ORDER BY created LIMIT 2') as $b) backfill_step($b);
 foreach (db_all('SELECT tag FROM pulls WHERE done = 0 ORDER BY requested DESC LIMIT 3') as $p) pull_step($p['tag'], microtime(true) + 8);
