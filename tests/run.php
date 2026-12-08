@@ -1213,6 +1213,9 @@ $hj = file_get_contents("$root/src/jobs/history.php");
 ok(str_contains($hj, 'inv_hold_merge(true)') && str_contains($hj, "hist_status()['complete'] && !inv_hold_exists()) dt_end("), 'the site stays down until they\'re in place');
 kill_delete(array_merge(range(7400000000, 7400000000 + count($tpl) - 1), range(7500000000, 7500000000 + count($tpl) - 1)));
 $ids = array_merge(range(7100000000, 7100000000 + count($tpl) - 1), range(7200000000, 7200000000 + count($tpl) - 1)); kill_delete($ids);
+@unlink(hist_ckpt_file()); ob_start(); hist_ckpt_run(time() + 1); $ckOut = ob_get_clean();
+ok(str_contains($ckOut, 'checkpointer started') && !hist_ckpt_alive() && str_contains(file_get_contents("$root/src/histpar.php"), 'hist_ckpt_start($until);') && str_contains(file_get_contents("$root/src/jobs/histwork.php"), "'--ckpt'"),
+    'during a downtime import a process of its own copies the write-ahead log into the database, so the writer doesn\'t stop for it');
 ok(hist_par_workers() >= 2 && hist_par_workers() <= 8 && str_contains(file_get_contents("$root/src/jobs/history.php"), 'hist_run_par($until)'), 'while the site is down, the import runs with worker processes (2 to 8)');
 
 // during a downtime import the feed hands live kills to the history writer in files, so nothing else writes

@@ -323,6 +323,47 @@ function hist_warm_start(): void {
     if (is_resource($p)) $GLOBALS['WL_WARM'] = $p;   // left to run; it ends by itself
 }
 
+/*
+ * The checkpointer: copying the write-ahead log into the database file (a checkpoint) took the writer about 3 s in
+ * every 7. SQLite lets another connection do it while the writer carries on adding to the log, so during a downtime
+ * import a process of its own does it, every second or so, and the writer never stops for it (db_wal_tend only
+ * steps in if the log gets past 1 GB). It stops by itself when the run it was started for ends or the downtime does.
+ */
+function hist_ckpt_file(): string { return hist_par_dir() . '/checkpointer'; }
+function hist_ckpt_alive(): bool { clearstatcache(true, hist_ckpt_file()); return @filemtime(hist_ckpt_file()) >= time() - 5; }
+function hist_ckpt_start(float $until): void {
+    if (!db_is_sqlite() || hist_ckpt_alive()) return;
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null'; $log = hist_par_dir() . '/workers.log';
+    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/histwork.php', '--ckpt', (string)(int)($until + 30)], [0 => ['file', $null, 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, WL_ROOT);
+    if (is_resource($p)) $GLOBALS['WL_CKPT'] = $p;   // left to run; it ends by itself
+}
+function hist_ckpt_run(int $until): void {
+    $lk = fopen(hist_par_dir() . '/checkpointer.lock', 'c');
+    if (!flock($lk, LOCK_EX | LOCK_NB)) return;   // one at a time
+    $p = db();
+    $p->exec('PRAGMA synchronous = OFF');   // like the writer: the operating system writes it out moments later
+    $p->exec('PRAGMA busy_timeout = 0');
+    $wal = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')) . '-wal';
+    $n = 0; $pages = 0; $took = 0.0; $since = time(); $chk = 0;
+    echo gmdate('H:i:s'), " checkpointer started\n";
+    while (time() < $until) {
+        @touch(hist_ckpt_file());
+        if (time() - $chk >= 10) { $chk = time(); dt_get(true); if (!dt_import()) break; }
+        clearstatcache(true, $wal);
+        if ((int)@filesize($wal) > 33554432) {
+            $t = microtime(true);
+            try { $r = $p->query('PRAGMA wal_checkpoint(PASSIVE)')->fetch(PDO::FETCH_NUM); $n++; $pages += (int)($r[2] ?? 0); } catch (Throwable $e) {}
+            $took += microtime(true) - $t;
+        }
+        if (time() - $since >= 600) {
+            echo gmdate('H:i:s'), sprintf(" checkpointer: %d checkpoints in the last %d min, %.0f MB copied in %.0f s\n", $n, round((time() - $since) / 60), $pages * 4096 / 1048576, $took);
+            $n = 0; $pages = 0; $took = 0.0; $since = time();
+        }
+        usleep(500000);
+    }
+    @unlink(hist_ckpt_file());
+}
+
 /** Start a worker on a day (unless one has it already). */
 function hist_par_spawn(string $day) {
     $dir = hist_par_dir();
@@ -359,6 +400,7 @@ function hist_run_par(float $until): array {
     $procs = []; $t0 = microtime(true); $k0 = $s['kills']; $saved = 0; $fails = [];
     unset($s['pchunk']);
     hist_warm_start();
+    hist_ckpt_start($until);
     try {
         $chk = time();
         while (microtime(true) < $until) {
