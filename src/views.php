@@ -179,8 +179,9 @@ function entity_kills(string $kind, int $id, string $side, string $filter, int $
     $pub = $private ? '' : ' AND k.public = 1';
     $fs = list_filter_sql($filter);
     $bt = $before ? ' AND k.id < ' . (int)$before : '';
-    $where = inv_where($c, $side);
-    $rows = db_all("SELECT k.* FROM killmails k WHERE $where$pub$fs$bt ORDER BY k.id DESC LIMIT $limit");
+    [$from, $where] = inv_join($c, $side);
+    $bt = $before ? ' AND i.kid < ' . (int)$before : '';
+    $rows = db_all("SELECT k.* FROM $from WHERE $where$pub$fs$bt GROUP BY i.kid ORDER BY i.kid DESC LIMIT $limit");
     return kill_rows($rows, [$kind, $id]);
 }
 
@@ -222,9 +223,20 @@ function local_totals(string $kind, int $id, bool $private): array {
     $c = ent_spec($kind, $id);
     $pub = $private ? '' : ' AND public = 1';
     $pub = $private ? '' : ' AND k.public = 1';
-    $kills = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk, COALESCE(SUM(solo),0) solo FROM killmails k WHERE ' . inv_where($c, 'kills') . $pub);
-    $losses = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails k WHERE ' . inv_where($c, 'losses') . $pub);
-    $fbs = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.id IN (' . inv_sql($c, 'fb') . ') AND k.id NOT IN (' . inv_sql($c, 'vic') . ')' . $pub);
+    // public totals are kept as they're stored (stat, all time): no need to count a big alliance's millions of mails
+    if (!$private && isset(STAT_KIND[$kind]) && stat_ready()['ready']) {
+        $s = db_one('SELECT k, ki, ks, kf, l, li FROM stat WHERE p = 0 AND kind = ? AND eid = ?', [STAT_KIND[$kind], $id]) ?: [];
+        return ['kills' => (int)($s['k'] ?? 0), 'losses' => (int)($s['l'] ?? 0), 'iskK' => (float)($s['ki'] ?? 0), 'iskL' => (float)($s['li'] ?? 0), 'solo' => (int)($s['ks'] ?? 0), 'fb' => (int)($s['kf'] ?? 0)];
+    }
+    // a board's own page also counts its private mails: counted from the mails, kept for 5 minutes
+    if ($kind !== 'account') return kv_cached("c:lt:$kind:$id:" . (int)$private, 300, fn() => local_count($c, $pub));
+    return local_count($c, $pub);
+}
+function local_count(array $c, string $pub): array {
+    [$fk, $wk] = inv_join($c, 'kills'); [$fl, $wl] = inv_join($c, 'losses'); [$ff, $wf] = inv_join($c, 'fb');
+    $kills = db_one("SELECT COUNT(*) n, COALESCE(SUM(k.value),0) isk, COALESCE(SUM(k.solo),0) solo FROM $fk WHERE $wk$pub");
+    $losses = db_one("SELECT COUNT(*) n, COALESCE(SUM(k.value),0) isk FROM $fl WHERE $wl$pub");
+    $fbs = (int)db_val("SELECT COUNT(*) FROM $ff WHERE $wf AND NOT EXISTS (SELECT 1 FROM inv v WHERE v.eid IN {$c['in']} AND v.kid = i.kid AND v.r = " . ($c['code'] * 4 + 2) . ")$pub");
     return ['kills' => (int)$kills['n'], 'losses' => (int)$losses['n'], 'iskK' => (float)$kills['isk'], 'iskL' => (float)$losses['isk'], 'solo' => (int)$kills['solo'], 'fb' => $fbs];
 }
 
@@ -264,6 +276,7 @@ function months(string $kind, int $id, bool $private): array {
     $c = ent_spec($kind, $id); $in = $c['in'];
     $pub = $private ? '' : ' AND public = 1';
     $first = strtotime(gmdate('Y-m-01', strtotime('-11 months', strtotime(gmdate('Y-m-15')))));
+    $c = ent_since($c, $first);
     $out = [];
     for ($i = 0; $i < 12; $i++) { $m = gmdate('Y-m', strtotime("+$i months", $first)); $out[$m] = ['m' => $m, 'k' => 0, 'ik' => 0.0, 'l' => 0, 'il' => 0.0]; }
     $pubk = $private ? '' : ' AND k.public = 1';
@@ -281,6 +294,7 @@ function leaderboard(string $kind, int $id, string $month, bool $private): array
     if (!preg_match('/^\d{4}-\d{2}$/', $month)) $month = gmdate('Y-m');
     $c = ent_spec($kind, $id); $in = $c['in'];
     $from = strtotime("$month-01 00:00:00 UTC"); $to = strtotime('+1 month', $from) - 1;
+    $c = ent_window($c, $from, $to);
     $pub = $private ? '' : ' AND k.public = 1';
     $rows = [];
     $blank = fn($id) => ['id' => $id, 'kills' => 0, 'fb' => 0, 'isk' => 0.0, 'solo' => 0, 'dmg' => 0, 'pts' => 0, 'losses' => 0, 'iskL' => 0.0];
@@ -316,7 +330,7 @@ function tops(?string $kind, ?int $id, int $days, bool $private): array {
     $limit = 10;
     $res = [];
     if ($kind) {
-        $c = ent_spec($kind, $id);
+        $c = $since ? ent_since(ent_spec($kind, $id), $since) : ent_spec($kind, $id);
         $kw = inv_where($c, 'kills') . " AND k.t >= ?$pub";
         $lw = inv_where($c, 'losses') . " AND k.t >= ?$pub";
         $kargs = [$since];
@@ -380,8 +394,9 @@ function tops(?string $kind, ?int $id, int $days, bool $private): array {
 function local_summary(string $kind, int $id, bool $private): array {
     $c = ent_spec($kind, $id); $in = $c['in'];
     $pub = $private ? '' : ' AND k.public = 1';
-    $k = db_all('SELECT k.ship_type_id id, COUNT(*) n, SUM(k.value) isk FROM killmails k WHERE ' . inv_where($c, 'kills') . "$pub GROUP BY k.ship_type_id");
-    $l = db_all('SELECT k.ship_type_id id, COUNT(*) n, SUM(k.value) isk FROM killmails k WHERE ' . inv_where($c, 'losses') . "$pub GROUP BY k.ship_type_id");
+    [$fk, $wk] = inv_join($c, 'kills'); [$fl, $wl] = inv_join($c, 'losses');
+    $k = db_all("SELECT k.ship_type_id id, COUNT(*) n, SUM(k.value) isk FROM $fk WHERE $wk$pub GROUP BY k.ship_type_id");
+    $l = db_all("SELECT k.ship_type_id id, COUNT(*) n, SUM(k.value) isk FROM $fl WHERE $wl$pub GROUP BY k.ship_type_id");
     $tm = types_map(array_merge(array_column($k, 'id'), array_column($l, 'id')));
     $g = [];
     foreach ([[$k, 'k', 'ik'], [$l, 'l', 'il']] as [$rows, $f, $fi]) foreach ($rows as $r) {
@@ -488,7 +503,7 @@ function kill_prev(array $k, array $km, ?array $u): array {
     $out = ['victim' => [], 'fb' => []];
     $vc = (int)($km['victim']['character_id'] ?? 0);
     $fb = 0; foreach ($km['attackers'] as $a) if (!empty($a['final_blow'])) $fb = (int)($a['character_id'] ?? 0);
-    $q = fn($cid, $side) => array_values(array_filter(db_all('SELECT k.* FROM killmails k WHERE k.id <> ? AND ' . inv_where(ent_spec('character', $cid), $side) . ' ORDER BY k.id DESC LIMIT 12', [$k['id']]), fn($r) => kill_visible($r, $u)));
+    $q = fn($cid, $side) => array_values(array_filter(db_all('SELECT k.* FROM ' . implode(' WHERE ', inv_join(ent_spec('character', $cid), $side === 'all' ? 'any' : $side)) . ' AND k.id <> ? GROUP BY i.kid ORDER BY i.kid DESC LIMIT 12', [$k['id']]), fn($r) => kill_visible($r, $u)));
     if ($vc) $out['victim'] = kill_rows(array_slice($q($vc, 'losses'), 0, 5));
     if ($fb) $out['fb'] = kill_rows(array_slice($q($fb, 'kills'), 0, 5));
     return $out;
@@ -559,14 +574,16 @@ function battles(?string $kind, ?int $id, bool $private, int $days = 30): array 
     $since = time() - $days * 86400;
     $pub = $private ? '' : ' AND public = 1';
     if ($kind) {
-        $c = ent_spec($kind, $id);
+        $c = ent_since(ent_spec($kind, $id), $since);
         $seed = db_all('SELECT DISTINCT k.system_id, k.t FROM killmails k WHERE k.t >= ?' . str_replace('public', 'k.public', $pub) . ' AND ' . inv_where($c, 'all') . ' ORDER BY k.t DESC LIMIT 400', [$since]);
         if (!$seed) return [];
         $sys = array_unique(array_map(fn($r) => (int)$r['system_id'], $seed));
         $rows = db_all('SELECT id, t, system_id, value FROM killmails WHERE t >= ?' . $pub . ' AND system_id IN (' . implode(',', $sys) . ')', [$since]);
+        // the fights they were in: any of its mails at one of their moments (one pass, not every row for every fight)
         $mine = []; foreach ($seed as $s) $mine[$s['system_id'] . ':' . $s['t']] = 1;
-        $fights = array_filter(cluster($rows, 2), function ($b) use ($mine, $rows) {
-            foreach ($rows as $r) if (in_array((int)$r['id'], $b['ids'], true) && isset($mine[$r['system_id'] . ':' . $r['t']])) return true;
+        $hit = []; foreach ($rows as $r) if (isset($mine[$r['system_id'] . ':' . $r['t']])) $hit[(int)$r['id']] = 1;
+        $fights = array_filter(cluster($rows, 2), function ($b) use ($hit) {
+            foreach ($b['ids'] as $kid) if (isset($hit[(int)$kid])) return true;
             return false;
         });
     } else {
@@ -593,7 +610,8 @@ function battle_report(int $sys, int $start, ?array $u, ?string $povKind = null,
     $fight = null;
     foreach (cluster($rows, 1) as $b) if ($b['start'] <= $start && $b['end'] >= $start || abs($b['start'] - $start) <= FIGHT_GAP) { $fight = $b; break; }
     if (!$fight) return null;
-    $kills = array_values(array_filter($rows, fn($r) => in_array((int)$r['id'], $fight['ids'], true)));
+    $in = array_flip(array_map('intval', $fight['ids']));   // (a lookup, not a search per row: big fights have thousands)
+    $kills = array_values(array_filter($rows, fn($r) => isset($in[(int)$r['id']])));
     $sy = system_info($sys);
     return ['key' => "$sys-{$fight['start']}", 'sys' => ['id' => $sys, 'name' => $sy['name'] ?? '?', 'sec' => (float)($sy['sec'] ?? 0), 'region' => $sy['region'] ?? ''], 'systems' => null,
         'windows' => [['sys' => $sys, 'from' => $fight['start'] - 600, 'to' => $fight['end'] + 600]],
@@ -745,7 +763,8 @@ function battle_build(array $kills, ?array $u, ?string $povKind, ?int $povId, ar
         $comp = [];
         foreach ($t['pilots'] as $p) foreach (array_unique(array_merge(array_keys($p['ships']), $p['dead'])) as $sh) { $cl = hull_class_of((int)$sh) ?? 'other'; $comp[$cl] = ($comp[$cl] ?? 0) + 1; }
         arsort($comp);
-        $outTeams[$s] = ['isk' => $t['isk'], 'dmg' => $dmgAll, 'lost' => array_map(fn($i) => $kr[$i], $t['lost']), 'pilots' => $pil, 'groups' => $groups, 'comp' => $comp, 'types' => $types];
+        $outTeams[$s] = ['isk' => $t['isk'], 'dmg' => $dmgAll, 'lost' => $t['lost'],   // places in the timeline (sending the rows twice doubled a big fight's size)
+             'pilots' => $pil, 'groups' => $groups, 'comp' => $comp, 'types' => $types];
     }
     return ['count' => count($kills), 'teams' => $outTeams, 'timeline' => $kr];
 }
@@ -848,12 +867,12 @@ function since_visit(int $t): array {
 function since_prune(): void {
     $cut = time() - 3 * 86400 - 3600;
     foreach (db_all("SELECT k FROM kv WHERE k LIKE 'since:%'") as $r) if ((int)substr($r['k'], 6) < $cut) db_q('DELETE FROM kv WHERE k = ?', [$r['k']]);
-    db_q("DELETE FROM kv WHERE k LIKE 'battles:%'");   // short-lived fight lists: rebuilt on the next visit
+    db_q("DELETE FROM kv WHERE k LIKE 'battles:%' OR k LIKE 'c:%'");   // short-lived page caches (kv_cached): rebuilt on the next visit
 }
 
 /** A pilot's last 7 days against the 7 before: kills, losses, ISK both ways, solo kills and their best kill. Public mails only. */
 function pilot_week(int $char): array {
-    $c = ent_spec('character', $char);
+    $c = ent_since(ent_spec('character', $char), time() - 14 * 86400);
     $span = function (int $a, int $b) use ($c) {
         $k = db_one('SELECT COUNT(*) n, COALESCE(SUM(k.value),0) isk, COALESCE(SUM(k.solo),0) solo FROM killmails k WHERE k.public = 1 AND k.npc = 0 AND k.t >= ? AND k.t < ? AND ' . inv_where($c, 'kills'), [$a, $b]);
         $l = db_one('SELECT COUNT(*) n, COALESCE(SUM(k.value),0) isk FROM killmails k WHERE k.public = 1 AND k.t >= ? AND k.t < ? AND ' . inv_where($c, 'losses'), [$a, $b]);

@@ -5,6 +5,9 @@ session_boot();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
+// answers go out gzipped (a kill list is about a sixth of the size): less to send up the Cloudflare tunnel from this
+// machine, so pages fill sooner on a slow upload. ob_gzhandler only does it when the browser (or Cloudflare) asks.
+if (extension_loaded('zlib') && !ini_get('zlib.output_compression')) ob_start('ob_gzhandler');
 
 function out($data, int $code = 200): never { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 function fail(string $msg, int $code = 400): never { out(['error' => $msg], $code); }
@@ -25,6 +28,7 @@ function need_admin(?array $u): void {
 function int_arg(string $k): int { return max(0, (int)($_GET[$k] ?? 0)); }
 
 $a = $_GET['a'] ?? '';
+$GLOBALS['WL_WHAT'] = 'api:' . (is_string($a) ? substr(preg_replace('/\W/', '', $a), 0, 24) : '');
 register_shutdown_function(fn() => req_log('api:' . (is_string($a) ? $a : '')));   // timings for Site admin › Server
 $u = current_user();
 $body = [];
@@ -96,7 +100,9 @@ try {
 
         case 'feed':
             if ($SITE) out(['kills' => entity_kills($SITE['kind'], (int)$SITE['eid'], 'all', (string)($_GET['f'] ?? ''), int_arg('before'), false)]);
-            out(['kills' => feed(int_arg('before'), (string)($_GET['f'] ?? ''))]);
+            $ff = (string)($_GET['f'] ?? '');
+            // a filtered first page can mean reading a lot of mails to find 50 (awox, titans): shared for 30 seconds
+            out(['kills' => !int_arg('before') && $ff !== '' && strlen($ff) < 300 ? kv_cached('c:feed:' . md5($ff), 30, fn() => feed(0, $ff)) : feed(int_arg('before'), $ff)]);
 
         case 'entity':
             $k = kind_arg(); $id = int_arg('id');
@@ -106,7 +112,8 @@ try {
 
         case 'intel':
             $k = kind_arg(); $id = int_arg('id');
-            out(intel($k, $id, private_ok($k, $id, $u)));
+            $pv = private_ok($k, $id, $u);
+            out(kv_cached("c:intel:$k:$id:" . (int)$pv, 300, fn() => intel($k, $id, $pv)));
 
         case 'pull':
             // the viewer's browser drives the first load of someone's history, a few seconds at a time
@@ -131,7 +138,8 @@ try {
 
         case 'months':
             $k = kind_arg(); $id = int_arg('id');
-            out(['months' => months($k, $id, private_ok($k, $id, $u))]);
+            $pv = private_ok($k, $id, $u);
+            out(['months' => kv_cached("c:months:$k:$id:" . (int)$pv, 600, fn() => months($k, $id, $pv))]);
 
         case 'leaderboard':
             $k = kind_arg(); $id = int_arg('id');
@@ -141,19 +149,21 @@ try {
 
         case 'entity_tops':
             $k = kind_arg(); $id = int_arg('id');
-            out(tops($k, $id, int_arg('days'), private_ok($k, $id, $u)));
+            $pv = private_ok($k, $id, $u); $dy = int_arg('days');
+            out(kv_cached("c:tops:$k:$id:$dy:" . (int)$pv, 300, fn() => tops($k, $id, $dy, $pv)));
 
         case 'summary':
             $k = kind_arg(); $id = int_arg('id');
             $z = ($_GET['src'] ?? '') === 'local' ? null : ($k === 'account' ? account_page($u)['zkb'] : zkb_stats($k, $id));
-            out($z ? ['src' => 'zkb', 'groups' => $z['groups']] : ['src' => 'local', 'groups' => local_summary($k, $id, private_ok($k, $id, $u))]);
+            out($z ? ['src' => 'zkb', 'groups' => $z['groups']] : ['src' => 'local', 'groups' => kv_cached("c:lsum:$k:$id:" . (int)private_ok($k, $id, $u), 600, fn() => local_summary($k, $id, private_ok($k, $id, $u)))]);
 
         case 'facts':
             $k = kind_arg(); $id = int_arg('id');
             out(entity_facts($k, $id, private_ok($k, $id, $u)));
         case 'calendar':
             $k = kind_arg(); $id = int_arg('id');
-            out(['days' => activity_days($k, $id, private_ok($k, $id, $u)), 'today' => intdiv(time(), 86400)]);
+            $pv = private_ok($k, $id, $u);
+            out(['days' => kv_cached("c:cal:$k:$id:" . (int)$pv, 600, fn() => activity_days($k, $id, $pv)), 'today' => intdiv(time(), 86400)]);
         case 'entity_day':
             $k = kind_arg(); $id = int_arg('id');
             out(entity_day($k, $id, int_arg('d'), private_ok($k, $id, $u)));
@@ -212,7 +222,7 @@ try {
         case 'trophies':
             $id = int_arg('id');
             if (!$id) fail('Unknown pilot.');
-            out(trophies($id));
+            out(kv_cached("c:troph:$id", 3600, fn() => trophies($id)));
         case 'ranks':
             out(rankings((string)($_GET['per'] ?? 'week'), (string)($_GET['kind'] ?? 'character'), (string)($_GET['m'] ?? 'k')) + ['ready' => stat_ready(), 'periods' => RANK_PERIODS, 'metrics' => RANK_METRICS]);
         case 'kill':
@@ -232,11 +242,17 @@ try {
             $pk = $_GET['pov'] ?? null; $pid = int_arg('povid');
             $okPov = isset(ENT_COL[$pk]) || ($pk === 'account' && $u && $pid === (int)$u['character_id']);
             $swap = array_slice(array_filter(array_map('intval', explode(',', (string)($_GET['swap'] ?? '')))), 0, 100);
-            if (($_GET['key'] ?? '') === 'custom' && ($_GET['w'] ?? '') !== '')   // system:from:to, comma separated
-                $r = battle_windows(array_map(fn($x) => explode(':', $x), array_slice(explode(',', (string)$_GET['w']), 0, 10)), $u, $okPov ? $pk : null, $pid ?: null, $swap);
-            elseif (($_GET['key'] ?? '') === 'custom') $r = battle_custom(explode(',', (string)($_GET['sys'] ?? '')), int_arg('from'), int_arg('to'), $u, $okPov ? $pk : null, $pid ?: null, $swap);
-            elseif (preg_match('/^(\d+)-(\d+)$/', (string)($_GET['key'] ?? ''), $m)) $r = battle_report((int)$m[1], (int)$m[2], $u, $okPov ? $pk : null, $pid ?: null, $swap);
-            else fail('Bad battle id.');
+            if (($_GET['key'] ?? '') !== 'custom' && !preg_match('/^\d+-\d+$/', (string)($_GET['key'] ?? ''))) fail('Bad battle id.');
+            // a fight that ended over an hour ago doesn't change: kept for 6 hours (a minute while it's going on).
+            // Per viewer, as members see their board's private mails.
+            $bkey = 'br-' . sha1(json_encode([$_GET['key'] ?? '', $_GET['w'] ?? '', $_GET['sys'] ?? '', int_arg('from'), int_arg('to'), $okPov ? $pk : null, $pid, $swap, $u ? (int)$u['character_id'] : 0]));
+            $r = file_cached($bkey, fn($d, $at) => $at > time() - 60 || (($d['end'] ?? time()) < time() - 3600 && $at > time() - 21600), function () use ($u, $okPov, $pk, $pid, $swap) {
+                if (($_GET['key'] ?? '') === 'custom' && ($_GET['w'] ?? '') !== '')   // system:from:to, comma separated
+                    return battle_windows(array_map(fn($x) => explode(':', $x), array_slice(explode(',', (string)$_GET['w']), 0, 10)), $u, $okPov ? $pk : null, $pid ?: null, $swap);
+                if (($_GET['key'] ?? '') === 'custom') return battle_custom(explode(',', (string)($_GET['sys'] ?? '')), int_arg('from'), int_arg('to'), $u, $okPov ? $pk : null, $pid ?: null, $swap);
+                preg_match('/^(\d+)-(\d+)$/', (string)$_GET['key'], $m);
+                return battle_report((int)$m[1], (int)$m[2], $u, $okPov ? $pk : null, $pid ?: null, $swap);
+            });
             if (!$r) fail('No fight found there.', 404);
             out($r);
 
@@ -244,7 +260,7 @@ try {
             $w = in_array($_GET['what'] ?? '', ['system', 'region', 'ship'], true) ? $_GET['what'] : 'ship';
             $id = int_arg('id');
             if (int_arg('before') || isset($_GET['f'])) out(['kills' => where_rows($w, $id, int_arg('before'), (string)($_GET['f'] ?? ''))]);
-            $page = place_page($w, $id);
+            $page = kv_cached("c:place:$w:$id", 300, fn() => place_page($w, $id));
             if (!$page) fail('Not found.', 404);
             out(['head' => $page, 'kills' => where_rows($w, $id, 0)]);
 

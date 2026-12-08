@@ -195,7 +195,7 @@ function board_digests(bool $force = false): int {
         $kind = $b['kind'] === 'char' ? 'character' : 'corporation'; $id = (int)$b['entity_id'];
         $end = time() - (time() % 86400) - ((int)gmdate('N') - 1) * 86400; $start = $end - 7 * 86400;
         if ($force) { $end = time(); $start = $end - 7 * 86400; }
-        $c = ent_spec($kind, $id);
+        $c = ent_window(ent_spec($kind, $id), $start, $end);
         $k = db_one('SELECT COUNT(*) n, COALESCE(SUM(k.value), 0) isk FROM killmails k WHERE k.t BETWEEN ? AND ? AND k.npc = 0 AND ' . inv_where($c, 'kills'), [$start, $end]);
         $l = db_one('SELECT COUNT(*) n, COALESCE(SUM(k.value), 0) isk FROM killmails k WHERE k.t BETWEEN ? AND ? AND k.npc = 0 AND ' . inv_where($c, 'losses'), [$start, $end]);
         $best = db_one('SELECT * FROM killmails k WHERE k.t BETWEEN ? AND ? AND k.npc = 0 AND ' . inv_where($c, 'kills') . ' ORDER BY k.value DESC LIMIT 1', [$start, $end]);

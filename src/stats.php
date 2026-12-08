@@ -270,7 +270,7 @@ function stat_box(string $kind, int $id): array {
     [$ra, $rb] = stat_range('recent');
     $recent = $sum($ra, $rb);
     // the last 7 days come straight from the mails: small, and exact
-    $spec = ent_spec($kind, $id); $since = time() - 7 * 86400;
+    $since = time() - 7 * 86400; $spec = ent_since(ent_spec($kind, $id), $since);
     $wk = db_one('SELECT COUNT(*) k, COALESCE(SUM(k.value), 0) ki, COALESCE(SUM(k.points), 0) kp FROM killmails k WHERE k.t >= ? AND k.public = 1 AND k.npc = 0 AND ' . inv_where($spec, 'kills'), [$since]);
     $wl = db_one('SELECT COUNT(*) l, COALESCE(SUM(k.value), 0) li FROM killmails k WHERE k.t >= ? AND k.public = 1 AND k.npc = 0 AND ' . inv_where($spec, 'losses'), [$since]);
     $week = array_map('floatval', $wk + $wl);
@@ -323,6 +323,7 @@ function activity_days(string $kind, int $id, bool $private): array {
     $c = ent_spec($kind, $id);
     $pub = $private ? '' : ' AND k.public = 1';
     $since = time() - (time() % 86400) - 370 * 86400;
+    $c = ent_since($c, $since);
     $out = [];
     foreach (['k' => 'kills', 'l' => 'losses'] as $f => $side)
         foreach (db_all("SELECT (k.t - (k.t % 86400)) / 86400 d, COUNT(*) n FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($c, $side) . ' GROUP BY (k.t - (k.t % 86400)) / 86400', [$since]) as $r)
@@ -337,6 +338,7 @@ function entity_day(string $kind, int $id, int $day, bool $private): array {
     $c = ent_spec($kind, $id);
     $pub = $private ? '' : ' AND k.public = 1';
     $a = $day * 86400; $b = $a + 86400;
+    $c = ent_window($c, $a, $b);
     $rows = db_all("SELECT k.* FROM killmails k WHERE k.t >= ? AND k.t < ? AND k.npc = 0$pub AND " . inv_where($c, 'all') . ' ORDER BY k.t DESC LIMIT 300', [$a, $b]);
     $lost = array_flip(array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE k.t >= ? AND k.t < ? AND " . inv_where($c, 'losses'), [$a, $b]), 'id')));
     $sum = ['k' => 0, 'l' => 0, 'ik' => 0.0, 'il' => 0.0, 'solo' => 0, 'hours' => array_fill(0, 24, 0), 'first' => null, 'last' => null];
@@ -469,7 +471,8 @@ function entity_facts(string $kind, int $id, bool $private): array {
     $mine = array_flip($spec['ids']);
     $col = ['character' => 'char_id', 'corporation' => 'corp_id', 'alliance' => 'ally_id', 'account' => 'char_id'][$kind];
     $pub = $private ? '' : ' AND k.public = 1';
-    $rows = db_all("SELECT k.id, k.t, k.system_id, k.n_att, k.solo FROM killmails k WHERE k.npc = 0$pub AND " . inv_where($spec, 'kills') . ' ORDER BY k.id DESC LIMIT 500');
+    [$jf, $jw] = inv_join($spec, 'kills');
+    $rows = db_all("SELECT k.id, k.t, k.system_id, k.n_att, k.solo FROM $jf WHERE $jw AND k.npc = 0$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 500");
     $d = ['n' => count($rows)];
     if (!$rows) { kv_set($key, ['at' => time(), 'd' => $d]); return $d; }
     $ships = [];

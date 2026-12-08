@@ -1067,8 +1067,29 @@ kv_set('late_ix', []);
 $nIx = db_late_indexes();
 $plan = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT id FROM killmails WHERE public = 1 AND t >= 1 AND npc = 0 ORDER BY value DESC LIMIT 12"), 'detail'));
 $plan2 = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails WHERE ship_type_id = 1 AND public = 1 ORDER BY id DESC LIMIT 400"), 'detail'));
-ok($nIx === 2 && db_late_indexes() === 0 && str_contains($plan, 'COVERING INDEX km_tv') && str_contains($plan2, 'km_ship') && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'db_late_indexes();'),
-    'new indexes are built by the feed job, once: the front page reads a slim time-and-value index, common fits find a hull\'s losses directly');
+// speed: entity lists walk their index rows newest first; time windows read only recent rows; same answers as before
+$ent = db_one("SELECT eid, COUNT(*) n FROM inv WHERE r IN (0,1,2) GROUP BY eid ORDER BY n DESC LIMIT 1");
+$ec = ent_spec('character', (int)$ent['eid']);
+foreach (['all', 'kills', 'losses'] as $sd) {
+    $old = array_map('intval', array_column(db_all('SELECT k.id FROM killmails k WHERE ' . inv_where($ec, $sd) . ' ORDER BY k.id DESC LIMIT 50'), 'id'));
+    $new = array_map(fn($r) => $r['id'], entity_kills('character', (int)$ent['eid'], $sd, '', 0, true));
+    ok($old === $new, "entity list ($sd) reads newest first and matches: " . count($new) . ' mails');
+}
+$wk = time() - 30 * 86400;
+$c1 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND ' . inv_where($ec, 'all'), [$wk]);
+$c2 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND ' . inv_where(ent_since($ec, $wk), 'all'), [$wk]);
+ok($c1 === $c2 && str_contains(inv_where(ent_since($ec, $wk), 'all'), 'kid >='), "a 30-day window reads only rows from recent mails, same count ($c2)");
+$lt = local_totals('character', (int)$ent['eid'], false); $st = db_one('SELECT k, l FROM stat WHERE p = 0 AND kind = 0 AND eid = ?', [(int)$ent['eid']]);
+ok($lt['kills'] === (int)($st['k'] ?? 0) && $lt['losses'] === (int)($st['l'] ?? 0), 'public totals on a pilot page come from the running totals, not a count of every mail');
+$fcN = 0; $fc = function () use (&$fcN) { return file_cached('test-x', fn($d, $at) => $at > time() - 60, function () use (&$fcN) { $fcN++; return ['n' => 42]; }); };
+ok($fc()['n'] === 42 && $fc()['n'] === 42 && $fcN === 1 && is_file(WL_ROOT . '/data/cache/test-x.json.gz'), 'big answers are kept gzipped in data/cache and reused');
+@unlink(WL_ROOT . '/data/cache/test-x.json.gz');
+$apiSrc = file_get_contents("$root/public/api.php");
+ok(str_contains($apiSrc, "ob_start('ob_gzhandler')") && str_contains($apiSrc, "file_cached(\$bkey") && str_contains(file_get_contents("$root/src/db.php"), 'slow-'), 'answers are gzipped; finished fights are cached; slow queries are logged');
+ok(str_contains(file_get_contents("$root/src/ingest.php"), "kv_set('zq'") && str_contains(file_get_contents("$root/src/jobs/sync.php"), 'zkb_refresh_queued(') && str_contains(file_get_contents("$root/public/assets/app.js"), "for (const a of ['statbox', 'calendar', 'facts', 'summary']) api(a, {kind, id})"), 'old zKillboard figures show at once and refresh in the background; a page asks for its panels at the same time as itself');
+$plan3 = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails k WHERE k.system_id = 30000142 AND k.public = 1 ORDER BY k.id DESC LIMIT 50"), 'detail'));
+ok($nIx === 3 && db_late_indexes() === 0 && str_contains($plan, 'COVERING INDEX km_tv') && str_contains($plan2, 'km_ship') && str_contains($plan3, 'km_sysid') && !str_contains($plan3, 'TEMP B-TREE') && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'db_late_indexes();'),
+    'new indexes are built by the feed job, once: the front page reads a slim time-and-value index, common fits find a hull\'s losses directly, a system lists its kills newest first without sorting');
 $kb = km_best('public = 1 AND t >= ?', [0], 'value DESC', 3);
 $kv3 = db_all('SELECT id FROM killmails WHERE public = 1 ORDER BY value DESC LIMIT 3');
 ok(array_map(fn($r) => (int)$r['id'], $kb) === array_map(fn($r) => (int)$r['id'], $kv3) && isset($kb[0]['raw']), 'the best kills are picked from the index, then read whole, in order');

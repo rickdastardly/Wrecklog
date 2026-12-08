@@ -26,10 +26,12 @@ function report_build(string $kind, int $id, string $period): array {
     $info = entity_info($kind, $id);
     if (!$info) throw new RuntimeException('Not found.');
     $spec = ent_spec($kind, $id);
-    $kw = inv_where($spec, 'kills'); $lw = inv_where($spec, 'losses');
     $rng = 'k.public = 1 AND k.t >= ? AND k.t < ?';
     $args = [$s, min($e, PHP_INT_MAX)];
-    $sum = function (int $a, int $b) use ($kw, $lw, $rng) {
+    $win = fn(int $a, int $b) => $label === 'all' ? $spec : ent_window($spec, $a, min($b, time() + 86400));
+    $kw = inv_where($win($s, $e), 'kills'); $lw = inv_where($win($s, $e), 'losses');
+    $sum = function (int $a, int $b) use ($spec, $win, $rng) {
+        $kw = inv_where($win($a, $b), 'kills'); $lw = inv_where($win($a, $b), 'losses');
         $k = db_one("SELECT COUNT(*) n, COALESCE(SUM(k.value), 0) isk, COALESCE(SUM(k.solo), 0) solo, COALESCE(SUM(k.points), 0) pts FROM killmails k WHERE $rng AND k.npc = 0 AND $kw", [$a, $b]);
         $l = db_one("SELECT COUNT(*) n, COALESCE(SUM(k.value), 0) isk FROM killmails k WHERE $rng AND $lw", [$a, $b]);
         $tot = (float)$k['isk'] + (float)$l['isk'];
@@ -52,7 +54,9 @@ function report_build(string $kind, int $id, string $period): array {
         $out['days'] = array_values($days);
     } else {
         // the hall of fame: month by month since the first kill, best month and busiest day
-        $first = (int)db_val("SELECT MIN(k.t) FROM killmails k WHERE k.public = 1 AND (" . inv_where($spec, 'any') . ')');
+        // the oldest mail is the lowest id: read up from the bottom of their index rows, not all of them
+        [$jf, $jw] = inv_join($spec, 'any');
+        $first = (int)db_val("SELECT k.t FROM $jf WHERE $jw AND k.public = 1 ORDER BY i.kid LIMIT 1");
         $n = $first ? min(240, stat_month(time()) - stat_month($first) + 1) : 12;
         $months = stat_months($kind, $id, max(1, $n));
         $out['months'] = $months;
@@ -102,7 +106,7 @@ function report_build(string $kind, int $id, string $period): array {
     $tm2 = types_map(array_merge(array_column($vt, 'id'), array_column($lt, 'id')));
     $named = fn($rows) => array_map(fn($r) => ['id' => (int)$r['id'], 'name' => $tm2[(int)$r['id']]['n'] ?? '', 'n' => (int)$r['n']], $rows);
     $out['killed'] = $named($vt); $out['lost'] = $named($lt);
-    $sys = $grp("SELECT k.system_id id, COUNT(*) n FROM killmails k WHERE $rng AND (" . inv_where($spec, 'any') . ") GROUP BY k.system_id ORDER BY n DESC LIMIT 6");
+    $sys = $grp("SELECT k.system_id id, COUNT(*) n FROM killmails k WHERE $rng AND (" . inv_where($win($s, $e), 'any') . ") GROUP BY k.system_id ORDER BY n DESC LIMIT 6");
     $out['systems'] = array_map(function ($r) { $s = system_info((int)$r['id']); return ['id' => (int)$r['id'], 'name' => $s['name'] ?? '?', 'sec' => (float)($s['sec'] ?? 0), 'region' => $s['region'] ?? '', 'n' => (int)$r['n']]; }, $sys);
     // enemies: whose ships we killed most, and who killed ours
     $vict = $grp("SELECT COALESCE(k.v_ally, k.v_corp) id, COUNT(*) n FROM killmails k WHERE $rng AND k.npc = 0 AND $kw AND k.v_corp IS NOT NULL GROUP BY COALESCE(k.v_ally, k.v_corp) ORDER BY n DESC LIMIT 6");

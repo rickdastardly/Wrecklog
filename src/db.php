@@ -84,10 +84,24 @@ function db_batch(callable $f): void {
 function db_in_tx(): bool { return db_is_sqlite() ? !empty($GLOBALS['WL_TX']) : db()->inTransaction(); }
 function db_is_sqlite(?PDO $p = null): bool { return ($p ?? db())->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'; }
 
-function db_q(string $sql, array $args = []): PDOStatement { $s = db()->prepare($sql); $s->execute($args); return $s; }
-function db_all(string $sql, array $args = []): array { return db_q($sql, $args)->fetchAll(); }
-function db_one(string $sql, array $args = []): ?array { $r = db_q($sql, $args)->fetch(); return $r ?: null; }
-function db_val(string $sql, array $args = []) { $r = db_q($sql, $args)->fetchColumn(); return $r === false ? null : $r; }
+function db_q(string $sql, array $args = []): PDOStatement { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); db_slow($sql, $t); return $s; }
+function db_all(string $sql, array $args = []): array { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetchAll(); db_slow($sql, $t); return $r; }
+function db_one(string $sql, array $args = []): ?array { $r = db_all_first($sql, $args); return $r ?: null; }
+function db_val(string $sql, array $args = []) { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetchColumn(); db_slow($sql, $t); return $r === false ? null : $r; }
+function db_all_first(string $sql, array $args): array|false { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetch(); db_slow($sql, $t); return $r; }
+/*
+ * Slow queries: one a page waited over 300 ms for goes in data/logs/slow-<date>.log (kept 14 days) with the page or
+ * API call that asked, so a slow board can be looked into. Background jobs aren't timed (their queries are long on purpose).
+ */
+function db_slow(string $sql, int $t0): void {
+    static $lim = null;
+    $lim ??= getenv('WL_SLOW_MS') !== false ? (int)getenv('WL_SLOW_MS') : (PHP_SAPI === 'cli' ? 0 : 300);
+    if (!$lim || ($ms = (hrtime(true) - $t0) / 1e6) < $lim) return;
+    $d = WL_ROOT . '/data/logs';
+    if (!is_dir($d)) @mkdir($d, 0775, true);
+    $what = (string)($GLOBALS['WL_WHAT'] ?? (PHP_SAPI === 'cli' ? basename((string)($_SERVER['argv'][0] ?? 'cli')) : 'page'));
+    @file_put_contents("$d/slow-" . gmdate('Y-m-d') . '.log', gmdate('H:i:s') . sprintf(' %6d ms  %s  ', $ms, $what) . substr(preg_replace('/\s+/', ' ', $sql), 0, 400) . "\n", FILE_APPEND | LOCK_EX);
+}
 
 /** Insert or update on primary/unique key. $keys are the conflict columns. */
 function db_upsert(string $table, array $row, array $keys): void {
@@ -124,6 +138,26 @@ function kv_cached(string $key, int $ttl, callable $build) {
     $d = $build();
     db_soft(fn() => kv_set($key, ['at' => time(), 'd' => $d]));
     return $d;
+}
+/**
+ * kv_cached for big answers (a large battle report runs to megabytes): gzipped files in data/cache, not database
+ * rows. $fresh($d, $savedAt) says whether a stored answer is still good. The sync job clears files older than 2 days.
+ */
+function file_cached(string $key, callable $fresh, callable $build) {
+    $dir = WL_ROOT . '/data/cache';
+    $f = "$dir/" . preg_replace('/[^\w.-]/', '_', $key) . '.json.gz';
+    if (is_file($f) && ($raw = @file_get_contents($f)) !== false && ($txt = @gzdecode($raw)) !== false
+        && is_array($d = json_decode($txt, true)) && $fresh($d, (int)filemtime($f))) return $d;
+    $d = $build();
+    if (is_array($d)) {
+        if (!is_dir($dir)) @mkdir($dir, 0775, true);
+        $tmp = "$f." . getmypid() . '.tmp';
+        if (@file_put_contents($tmp, gzencode(json_encode($d, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 3)) !== false) @rename($tmp, $f) || @unlink($tmp);
+    }
+    return $d;
+}
+function file_cache_prune(): void {
+    foreach (glob(WL_ROOT . '/data/cache/*.json.gz') ?: [] as $f) if (filemtime($f) < time() - 2 * 86400) @unlink($f);
 }
 /** Background jobs: after a write transaction, a short pause, so a page waiting to save something gets its turn. */
 function db_yield(int $ms = 40): void {
@@ -307,6 +341,7 @@ function db_migrate(PDO $pdo): void {
 const DB_LATE_INDEXES = [
     'km_ship' => 'killmails (ship_type_id, id)',
     'km_tv' => 'killmails (t, public, npc, value, ship_type_id, system_id, dropped, src)',
+    'km_sysid' => 'killmails (system_id, id)',   // a system's kills newest first, without sorting all of them
 ];
 function db_late_indexes(): int {
     $made = (array)kv_get('late_ix', []);

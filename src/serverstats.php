@@ -83,6 +83,7 @@ function admin_counts(bool $fresh = false): array {
 /** From the sync job: request logs older than two days go. A WAL that keeps growing is folded back into the database. */
 function srv_prune(): void {
     foreach (glob(srv_dir() . '/req-*.tsv') ?: [] as $f) if (filemtime($f) < time() - 2 * 86400) @unlink($f);
+    foreach (glob(WL_ROOT . '/data/logs/slow-*.log') ?: [] as $f) if (filemtime($f) < time() - 14 * 86400) @unlink($f);
     // the log keeps its last megabyte once it passes five
     $lf = WL_ROOT . '/data/wrecklog.log';
     if (is_file($lf) && filesize($lf) > 5242880 && ($h = @fopen($lf, 'rb'))) {

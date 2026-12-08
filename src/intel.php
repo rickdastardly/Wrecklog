@@ -69,10 +69,12 @@ function intel(string $kind, int $id, bool $private): array {
     }
 
     /* what the killmails say (last 180 days) */
-    $kw = inv_where($c, 'kills');
-    $any = inv_where($c, 'all');
+    $cs = ent_since($c, $since);
+    $kw = inv_where($cs, 'kills');
+    $any = inv_where($cs, 'all');
     $col = ['character' => 'char_id', 'corporation' => 'corp_id', 'alliance' => 'ally_id', 'account' => 'char_id'][$kind];
-    $last = db_one("SELECT k.* FROM killmails k WHERE $any$pub ORDER BY k.id DESC LIMIT 1");
+    [$lf, $lw] = inv_join($c, 'any');
+    $last = db_one("SELECT k.* FROM $lf WHERE $lw$pub ORDER BY i.kid DESC LIMIT 1");
     if ($last) {
         $sy = system_info((int)$last['system_id']);
         $ship = 0;
@@ -185,9 +187,11 @@ function watch_list(array $u): array {
         $kind = $w['kind']; $id = (int)$w['entity_id']; $c = ent_spec($kind, $id);
         $info = db_one('SELECT name, corp_id, ally_id FROM names WHERE id = ?', [$id]);
         $week = time() - 7 * 86400;
-        $k7 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND k.public = 1 AND ' . inv_where($c, 'kills'), [$week]);
-        $l7 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND k.public = 1 AND ' . inv_where($c, 'losses'), [$week]);
-        $last = db_one('SELECT k.t, k.system_id FROM killmails k WHERE k.public = 1 AND ' . inv_where($c, 'all') . ' ORDER BY k.id DESC LIMIT 1');
+        $cw = ent_since($c, $week);
+        $k7 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND k.public = 1 AND ' . inv_where($cw, 'kills'), [$week]);
+        $l7 = (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.t >= ? AND k.public = 1 AND ' . inv_where($cw, 'losses'), [$week]);
+        [$lf, $lw] = inv_join($c, 'any');
+        $last = db_one("SELECT k.t, k.system_id FROM $lf WHERE $lw AND k.public = 1 ORDER BY i.kid DESC LIMIT 1");
         $sy = $last ? system_info((int)$last['system_id']) : null;
         $corp = $kind === 'character' && $info && $info['corp_id'] ? names_map([$info['corp_id']])[(int)$info['corp_id']] ?? null : null;
         $out[] = ['kind' => $kind, 'id' => $id, 'name' => $info['name'] ?? (string)$id, 'corp' => $corp, 'k7' => $k7, 'l7' => $l7,
@@ -352,6 +356,7 @@ function threat_profile(string $kind, int $id, bool $private): array {
     $col = ['character' => 'char_id', 'corporation' => 'corp_id', 'alliance' => 'ally_id', 'account' => 'char_id'][$kind];
     $pub = $private ? '' : ' AND k.public = 1';
     $since = time() - THREAT_DAYS * 86400;
+    $spec = ent_since($spec, $since);
     $kids = array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($spec, 'kills') . ' ORDER BY k.id DESC LIMIT 2500', [$since]), 'id'));
     $att = att_rows($kids);
     $types = array_values(array_unique(array_filter(array_map(fn($a) => (int)$a['ship_type_id'], $att))));

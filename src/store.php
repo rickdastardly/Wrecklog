@@ -87,6 +87,38 @@ function km_unpack(array $row): array {
     }
     return ['killmail_id' => (int)$row['id'], 'killmail_time' => gmdate('Y-m-d\TH:i:s\Z', (int)$row['t']), 'solar_system_id' => (int)$row['system_id'], 'victim' => $v, 'attackers' => $att];
 }
+/** Just the attackers of a killmails row: km_unpack without building the victim's items (a big fight reads thousands). */
+function km_attackers(array $row): array {
+    $raw = (string)$row['raw'];
+    if ($raw === '') return [];
+    if ($raw[0] === '{' || str_starts_with($raw, 'z:')) return raw_unpack($raw)['attackers'] ?? [];
+    $b = km_body($raw);
+    $p = 0;
+    rvint($b, $p); rvint($b, $p);
+    if ($b[$p++] === "\x01") $p += 12;
+    km_skip_items($b, $p);
+    $n = rvint($b, $p); $ids = []; $prev = 0;
+    for ($i = 0; $i < $n; $i++) { $prev += rvint($b, $p); $ids[] = $prev; }
+    $na = rvint($b, $p); $att = [];
+    for ($i = 0; $i < $na; $i++) {
+        $mask = ord($b[$p++]); $a = [];
+        if ($mask & 1) $a['character_id'] = $ids[rvint($b, $p)];
+        if ($mask & 2) $a['corporation_id'] = $ids[rvint($b, $p)];
+        if ($mask & 4) $a['alliance_id'] = $ids[rvint($b, $p)];
+        if ($mask & 8) $a['faction_id'] = $ids[rvint($b, $p)];
+        if ($mask & 16) $a['ship_type_id'] = $ids[rvint($b, $p)];
+        if ($mask & 32) $a['weapon_type_id'] = $ids[rvint($b, $p)];
+        $a['damage_done'] = rvint($b, $p);
+        $a['security_status'] = unzz(rvint($b, $p)) / 10;
+        $a['final_blow'] = (bool)($mask & 64);
+        $att[] = $a;
+    }
+    return $att;
+}
+function km_skip_items(string $b, int &$p): void {
+    $n = rvint($b, $p);
+    for ($i = 0; $i < $n; $i++) { rvint($b, $p); rvint($b, $p); rvint($b, $p); rvint($b, $p); $p++; km_skip_items($b, $p); }
+}
 /** The packed body of one mail: stored on its own (1 deflated, 2 plain) or inside a pack of 32 (3). */
 function km_body(string $raw): string {
     if ($raw[0] === "\x01") return gzinflate(substr($raw, 1));
@@ -111,7 +143,7 @@ function pack_read(int $id): array {
     for ($i = 0; $i < $n; $i++) $lens[] = rvint($b, $p);
     $out = [];
     foreach ($lens as $len) { $out[] = substr($b, $p, $len); $p += $len; }
-    if (count($cache) > 64) $cache = array_slice($cache, -32, null, true);
+    if (count($cache) > 400) $cache = array_slice($cache, -200, null, true);
     return $cache[$id] = $out;
 }
 
@@ -178,7 +210,7 @@ function attackers_of(array $killIds): array {
     $need = array_values(array_diff(array_unique(array_map('intval', $killIds)), array_keys($cache)));
     foreach (array_chunk($need, 400) as $chunk)
         foreach (db_all('SELECT id, t, system_id, ship_type_id, v_char, v_corp, v_ally, raw FROM killmails WHERE id IN (' . implode(',', $chunk) . ')') as $r)
-            $cache[(int)$r['id']] = km_unpack($r)['attackers'] ?? [];
+            $cache[(int)$r['id']] = km_attackers($r);
     if (count($cache) > 20000) $cache = array_slice($cache, -10000, null, true);
     $out = [];
     foreach ($killIds as $id) $out[(int)$id] = $cache[(int)$id] ?? [];
@@ -213,12 +245,47 @@ function inv_rows(array $km): array {
 function inv_sql(array $spec, string $side): string {
     $k = $spec['code'];
     $in = $spec['in'];
+    $f = (!empty($spec['floor']) ? ' AND kid >= ' . (int)$spec['floor'] : '') . (!empty($spec['ceil']) ? ' AND kid <= ' . (int)$spec['ceil'] : '');   // ent_since / ent_window
     return match ($side) {
-        'att' => "SELECT kid FROM inv WHERE eid IN $in AND r IN (" . ($k * 4) . ',' . ($k * 4 + 1) . ')',
-        'fb' => "SELECT kid FROM inv WHERE eid IN $in AND r = " . ($k * 4 + 1),
-        'vic' => "SELECT kid FROM inv WHERE eid IN $in AND r = " . ($k * 4 + 2),
-        'any' => "SELECT kid FROM inv WHERE eid IN $in AND r IN (" . ($k * 4) . ',' . ($k * 4 + 1) . ',' . ($k * 4 + 2) . ')',
+        'att' => "SELECT kid FROM inv WHERE eid IN $in AND r IN (" . ($k * 4) . ',' . ($k * 4 + 1) . ")$f",
+        'fb' => "SELECT kid FROM inv WHERE eid IN $in AND r = " . ($k * 4 + 1) . $f,
+        'vic' => "SELECT kid FROM inv WHERE eid IN $in AND r = " . ($k * 4 + 2) . $f,
+        'any' => "SELECT kid FROM inv WHERE eid IN $in AND r IN (" . ($k * 4) . ',' . ($k * 4 + 1) . ',' . ($k * 4 + 2) . ")$f",
     };
+}
+/*
+ * Killmail ids grow with time (CCP hands them out in order), so "mails since $t" is also "ids from about here on".
+ * km_floor() finds that id (with a day to spare), and ent_since() puts it on an entity spec: inv_sql() then reads only
+ * the entity's recent index rows instead of every one they have. On a big alliance that's the difference between a
+ * few hundred rows and a few million. Queries still check k.t, so the floor only ever saves work.
+ */
+function km_floor(int $t): int {
+    static $memo = [];
+    $h = $t - $t % 600;
+    if (PHP_SAPI === 'cli') unset($memo[$h]);   // a page asks a few times; a job runs for long enough to see new mails
+    return $memo[$h] ??= (int)(db_val('SELECT MIN(id) FROM (SELECT id FROM killmails WHERE t >= ? ORDER BY t LIMIT 2000)', [$h - 86400]) ?? 0);
+}
+function ent_since(array $spec, int $t): array { $spec['floor'] = km_floor($t); return $spec; }
+/** The highest id a mail from before $t can have (a day to spare); 0 when that's close to now. */
+function km_ceil(int $t): int {
+    static $memo = [];
+    $h = $t - $t % 600 + 600;
+    if ($h + 86400 >= time()) return 0;
+    if (PHP_SAPI === 'cli') unset($memo[$h]);
+    return $memo[$h] ??= (int)(db_val('SELECT MAX(id) FROM (SELECT id FROM killmails WHERE t <= ? ORDER BY t DESC LIMIT 2000)', [$h + 86400]) ?? 0);
+}
+/** Mails from $a up to $b only (a month's report, a week's summary). */
+function ent_window(array $spec, int $a, int $b): array { $spec['floor'] = $a > 0 ? km_floor($a) : 0; $spec['ceil'] = km_ceil($b); return $spec; }
+/**
+ * For newest-first lists: FROM [0] WHERE [1] ... GROUP BY i.kid ORDER BY i.kid DESC LIMIT n. It walks the entity's
+ * index rows newest first and stops at the limit, where k.id IN (SELECT …) collects every row they have first.
+ */
+function inv_join(array $spec, string $side, string $alias = 'k'): array {
+    $k = $spec['code']; $in = $spec['in'];
+    $r = match ($side) { 'kills' => [$k * 4, $k * 4 + 1], 'losses', 'vic' => [$k * 4 + 2], 'fb' => [$k * 4 + 1], default => [$k * 4, $k * 4 + 1, $k * 4 + 2] };
+    $w = "i.eid IN $in AND i.r IN (" . implode(',', $r) . ')' . (!empty($spec['floor']) ? ' AND i.kid >= ' . (int)$spec['floor'] : '') . (!empty($spec['ceil']) ? ' AND i.kid <= ' . (int)$spec['ceil'] : '');
+    if ($side === 'kills') $w .= " AND NOT EXISTS (SELECT 1 FROM inv v WHERE v.eid IN $in AND v.kid = i.kid AND v.r = " . ($k * 4 + 2) . ')';
+    return ["inv i CROSS JOIN killmails $alias ON $alias.id = i.kid", $w];
 }
 /** WHERE fragment on alias k: kills (attacked, did not lose), losses, or both. */
 function inv_where(array $spec, string $side, string $alias = 'k'): string {
