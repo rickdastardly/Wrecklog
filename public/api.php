@@ -10,7 +10,16 @@ header('X-Content-Type-Options: nosniff');
 // machine, so pages fill sooner on a slow upload. ob_gzhandler only does it when the browser (or Cloudflare) asks.
 if (extension_loaded('zlib') && !ini_get('zlib.output_compression')) ob_start('ob_gzhandler');
 
-function out($data, int $code = 200): never { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
+function out($data, int $code = 200): never {
+    http_response_code($code);
+    // a public answer for a logged-out visitor: Cloudflare may keep it for a short while (see EDGE_TTL); browsers never do
+    if ($code === 200 && !empty($GLOBALS['EDGE'])) {
+        foreach (['Set-Cookie', 'Pragma', 'Expires'] as $h) header_remove($h);   // never a session cookie in a shared answer
+        header('Cloudflare-CDN-Cache-Control: public, max-age=' . (int)$GLOBALS['EDGE']);
+        header('CDN-Cache-Control: public, max-age=' . (int)$GLOBALS['EDGE']);
+    }
+    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit;
+}
 function fail(string $msg, int $code = 400): never { out(['error' => $msg], $code); }
 function kind_arg(): string {
     $k = $_GET['kind'] ?? '';
@@ -52,6 +61,7 @@ const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
+$EDGE = edge_ttl($a, $u, $V, $BADMIN);   // Cloudflare's cache: see edge_ttl()
 db_page_live();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') $GLOBALS['WL_SOFT'] = true;   // see db_soft(): reads never wait long on a busy database
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
