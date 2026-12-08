@@ -23,28 +23,56 @@ function esi(string $method, string $path, $payload = null, ?string $token = nul
 }
 
 /* ---------- names: characters, corporations, alliances ---------- */
+/**
+ * Look up names we don't have yet. ESI refuses a whole batch (404) when one id in it can't be named (a deleted
+ * character, a made-up id on an old mail), and every refusal counts against ESI's error limit. So a refused batch is
+ * split in halves until the bad ids are found, and those are remembered (cat 'none') for a week instead of being asked
+ * about again on every page.
+ */
 function names_need(array $ids): void {
-    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn($i) => $i > 0)));
     if (!$ids) return;
     $known = [];
     foreach (array_chunk($ids, 500) as $chunk) {
         $in = implode(',', array_fill(0, count($chunk), '?'));
-        foreach (db_all("SELECT id FROM names WHERE id IN ($in)", $chunk) as $r) $known[(int)$r['id']] = 1;
+        foreach (db_all("SELECT id, cat, updated FROM names WHERE id IN ($in)", $chunk) as $r)
+            if ($r['cat'] !== 'none' || (int)$r['updated'] > time() - 7 * 86400) $known[(int)$r['id']] = 1;
     }
     $miss = array_values(array_filter($ids, fn($i) => !isset($known[$i])));
-    foreach (array_chunk($miss, 900) as $chunk) {
-        $res = esi('POST', '/universe/names', $chunk);
-        if (!is_array($res)) {
-            // one bad id makes the whole batch fail, so fall back to one at a time
-            if (count($chunk) > 1) foreach ($chunk as $one) names_need_one($one);
-            continue;
-        }
-        foreach ($res as $r) db_upsert('names', ['id' => $r['id'], 'cat' => $r['category'], 'name' => $r['name'], 'updated' => time()], ['id']);
-    }
+    foreach (array_chunk($miss, 900) as $chunk) names_ask($chunk);
 }
-function names_need_one(int $id): void {
-    $r = esi('POST', '/universe/names', [$id]);
-    if (is_array($r) && $r) db_upsert('names', ['id' => $r[0]['id'], 'cat' => $r[0]['category'], 'name' => $r[0]['name'], 'updated' => time()], ['id']);
+function names_ask(array $ids, int $depth = 0): void {
+    $res = esi_quiet('POST', '/universe/names', $ids);
+    if (is_array($res)) {
+        foreach ($res as $r) db_upsert('names', ['id' => $r['id'], 'cat' => $r['category'], 'name' => $r['name'], 'updated' => time()], ['id']);
+        return;
+    }
+    if ($res === false) return;   // ESI is down or busy: try again another time
+    if (count($ids) === 1) {
+        // can't be named: remember that, so it isn't asked about on every page
+        if (!db_val('SELECT 1 FROM names WHERE id = ?', [$ids[0]])) db_upsert('names', ['id' => $ids[0], 'cat' => 'none', 'name' => '', 'updated' => time()], ['id']);
+        else db_q("UPDATE names SET updated = ? WHERE id = ? AND cat = 'none'", [time(), $ids[0]]);
+        return;
+    }
+    if ($depth > 12) return;
+    $half = (int)ceil(count($ids) / 2);
+    names_ask(array_slice($ids, 0, $half), $depth + 1);
+    names_ask(array_slice($ids, $half), $depth + 1);
+}
+/** ESI, for lookups where a 404 is an answer rather than a fault: returns the data, null for 404 (not logged), false otherwise. */
+function esi_quiet(string $method, string $path, $payload = null) {
+    $h = ['X-Compatibility-Date: ' . cfg('esi_compat_date', '2026-05-19'), 'Accept: application/json', 'Content-Type: application/json'];
+    for ($try = 0; $try < 2; $try++) {
+        $r = http_req($method, ESI . $path, $h, $payload === null ? null : json_encode($payload));
+        $left = $r['headers']['x-esi-error-limit-remain'] ?? null;
+        if ($left !== null && (int)$left < 15) return false;   // nearly out of errors: stop asking, don't sit and wait
+        if ($r['status'] === 404) return null;
+        if ($r['status'] >= 200 && $r['status'] < 300) return json_decode($r['body'], true);
+        if ($r['status'] >= 500 || $r['status'] === 0) { usleep(300000); continue; }
+        wl_log("ESI {$r['status']} $method $path " . substr($r['body'], 0, 160));
+        return false;
+    }
+    return false;
 }
 function names_map(array $ids): array {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
@@ -53,7 +81,7 @@ function names_map(array $ids): array {
     $out = [];
     foreach (array_chunk($ids, 500) as $chunk) {
         $in = implode(',', array_fill(0, count($chunk), '?'));
-        foreach (db_all("SELECT id, name, ticker FROM names WHERE id IN ($in)", $chunk) as $r) $out[(int)$r['id']] = $r['name'];
+        foreach (db_all("SELECT id, name, ticker FROM names WHERE id IN ($in) AND cat <> 'none'", $chunk) as $r) $out[(int)$r['id']] = $r['name'];
     }
     return $out;
 }

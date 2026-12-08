@@ -60,15 +60,85 @@ function srv_db_size(): array {
 function srv_sample(): void {
     $all = kv_get('srv_samples', []);
     if ($all && (int)end($all)['t'] > time() - SRV_EVERY) return;
-    $s = ['t' => time()] + srv_machine() + srv_db_size() + ['kills' => (int)db_val('SELECT COUNT(*) FROM killmails')];
+    $c = admin_counts(true);
+    $s = ['t' => time()] + srv_machine() + srv_db_size() + ['kills' => $c['killmails']];
     $all[] = $s;
     kv_set('srv_samples', array_slice($all, -SRV_KEEP));
+}
+
+/**
+ * How many killmails, private mails, queued mails, users and boards there are. Counting millions of rows takes a
+ * while, so the feed job counts every 5 minutes and Site admin shows the last count.
+ */
+function admin_counts(bool $fresh = false): array {
+    $c = kv_get('admin_counts');
+    if (!$fresh && $c && $c['at'] > time() - 900) return $c['d'];
+    $d = ['killmails' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'),
+        'queue' => (int)db_val('SELECT COUNT(*) FROM queue'), 'users' => (int)db_val('SELECT COUNT(*) FROM users'), 'boards' => (int)db_val('SELECT COUNT(*) FROM boards')];
+    db_soft(fn() => kv_set('admin_counts', ['at' => time(), 'd' => $d]));
+    return $d;
 }
 
 /** From the sync job: request logs older than two days go. A WAL that keeps growing is folded back into the database. */
 function srv_prune(): void {
     foreach (glob(srv_dir() . '/req-*.tsv') ?: [] as $f) if (filemtime($f) < time() - 2 * 86400) @unlink($f);
+    // the log keeps its last megabyte once it passes five
+    $lf = WL_ROOT . '/data/wrecklog.log';
+    if (is_file($lf) && filesize($lf) > 5242880 && ($h = @fopen($lf, 'rb'))) {
+        fseek($h, -1048576, SEEK_END); $keep = (string)fread($h, 1048576); fclose($h);
+        @file_put_contents($lf, substr($keep, (int)strpos($keep, "\n") + 1));
+    }
     if (db_is_sqlite() && srv_db_size()['wal'] > 256 * 1048576) { try { db()->exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch (Throwable $e) {} }
+}
+
+/* ---------- live numbers while someone has the Server panel open ---------- */
+const SRV_LIVE_EVERY = 10, SRV_LIVE_KEEP = 90;   // a sample every 10 seconds, the last 15 minutes
+
+/**
+ * From the feed job, every few seconds while it listens: if the Server panel is open somewhere (it says so through
+ * data/stats/watch), take a fresh reading of the machine. Asking Windows means starting PowerShell, so nothing is
+ * read while nobody is looking.
+ */
+function srv_live_tick(): void {
+    static $last = 0;
+    if (time() - $last < SRV_LIVE_EVERY) return;
+    $w = srv_dir() . '/watch';
+    clearstatcache(true, $w);
+    if (@filemtime($w) < time() - 30) return;
+    $last = time();
+    $m = srv_machine();
+    $live = kv_get('srv_live', []);
+    $live[] = ['t' => time(), 'cpu' => $m['cpu'] ?? null, 'mem' => !empty($m['memT']) ? round($m['memU'] / $m['memT'] * 100, 1) : null, 'memU' => $m['memU'] ?? null, 'memT' => $m['memT'] ?? null,
+        'diskF' => $m['diskF'] ?? null, 'load' => $m['load'] ?? null];
+    kv_set('srv_live', array_slice(array_values(array_filter($live, fn($x) => $x['t'] > time() - SRV_LIVE_EVERY * SRV_LIVE_KEEP)), -SRV_LIVE_KEEP));
+}
+
+/** What the Server panel polls every few seconds: the machine readings, requests in 10-second steps, the jobs. Quick. */
+function admin_live(): array {
+    $dir = srv_dir();
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    @touch("$dir/watch");
+    $now = time(); $from = $now - 300;
+    $b = [];   // 10-second buckets over the last 5 minutes
+    for ($t = intdiv($from, 10) * 10; $t <= $now; $t += 10) $b[$t] = ['t' => $t, 'n' => 0, 'ms' => 0, 'max' => 0];
+    foreach ([gmdate('YmdH', $now - 3600), gmdate('YmdH', $now)] as $key) {
+        $f = "$dir/req-$key.tsv";
+        if (!is_file($f) || !($h = @fopen($f, 'rb'))) continue;
+        $size = filesize($f); $take = min($size, 262144);
+        fseek($h, $size - $take); $chunk = (string)fread($h, $take); fclose($h);
+        foreach (explode("\n", $chunk) as $line) {
+            $c = explode("\t", $line);
+            if (count($c) < 5 || ($t = (int)$c[0]) < $from || $c[1] === 'api:admin_live') continue;
+            $k = intdiv($t, 10) * 10;
+            if (!isset($b[$k])) continue;
+            $b[$k]['n']++; $b[$k]['ms'] += (int)$c[2]; $b[$k]['max'] = max($b[$k]['max'], (int)$c[2]);
+        }
+    }
+    $hs = hist_state();
+    return ['now' => $now, 'live' => kv_get('srv_live', []), 'reqs' => array_values(array_map(fn($x) => ['t' => $x['t'], 'n' => $x['n'], 'avg' => $x['n'] ? (int)round($x['ms'] / $x['n']) : null, 'max' => $x['max']], $b)),
+        'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0)],
+        'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'day' => $hs['day'] ?? null, 'kills' => (int)($hs['kills'] ?? 0), 'rate' => $hs['rate'] ?? null, 'fast' => !empty($hs['fast'])],
+        'queue' => (int)db_val('SELECT COUNT(*) FROM queue'), 'db' => srv_db_size()];
 }
 
 /** Everything the Server panel in Site admin shows. */

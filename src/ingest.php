@@ -138,6 +138,7 @@ function queue_add(int $id, string $hash, ?array $zkb, string $src, int $prio = 
 function queue_drain(float $until, ?string $tag = null): int {
     $n = 0; $got = [];
     while (microtime(true) < $until) {
+        if ($tag === null && PHP_SAPI === 'cli') srv_live_tick();
         $rows = $tag === null ? db_all('SELECT * FROM queue ORDER BY prio, added LIMIT 25') : db_all('SELECT * FROM queue WHERE tag = ? ORDER BY added LIMIT 10', [$tag]);
         if (!$rows) break;
         foreach ($rows as $r) {
@@ -171,13 +172,14 @@ function backfill_step(array $board): void {
     $kind = $board['kind'] === 'corp' ? 'corporationID' : 'characterID';
     $rows = zkb_get("/api/$kind/{$board['entity_id']}/page/$page/");
     if (!is_array($rows)) { wl_log("backfill {$board['id']} page $page failed"); return; }
-    $fullMails = [];
+    $fullMails = []; $later = [];
     foreach ($rows as $r) {
         $id = (int)($r['killmail_id'] ?? 0); $zkb = $r['zkb'] ?? null;
         if (!$id || !$zkb) continue;
         if (!empty($r['victim'])) { $r['_hash'] = $zkb['hash']; if (km_store($r, $zkb, 'zkb')) $fullMails[] = $r; }
-        else queue_add($id, (string)$zkb['hash'], $zkb, 'zkb', 3);
+        else $later[] = [$id, (string)$zkb['hash'], $zkb];
     }
+    if ($later) { db_begin(); try { foreach ($later as [$id, $h, $zkb]) queue_add($id, $h, $zkb, 'zkb', 3); db_commit(); } catch (Throwable $e) { db_rollback(); throw $e; } }
     if ($fullMails) km_warm($fullMails);
     $done = count($rows) < 200 || $page >= (int)cfg('backfill_pages', 3);
     db_q('UPDATE boards SET backfill_page = ?, backfill_done = ? WHERE id = ?', [$page, $done ? 1 : 0, $board['id']]);
@@ -208,14 +210,16 @@ function pull_step(string $tag, float $until): array {
     if ((int)$p['page'] < (int)$p['pages']) {
         $page = (int)$p['page'] + 1;
         $rows = zkb_get('/api/' . ZKB_KIND[$p['kind']] . "/{$p['entity_id']}/page/$page/");
-        $found = 0; $full = [];
+        $found = 0; $full = []; $later = [];
         foreach (is_array($rows) ? $rows : [] as $r) {
             $id = (int)($r['killmail_id'] ?? 0); $zkb = $r['zkb'] ?? null;
             if (!$id || !$zkb) continue;
             $found++;
             if (!empty($r['victim'])) { $r['_hash'] = $zkb['hash']; if (km_store($r, $zkb, 'zkb')) $full[] = $r; }
-            else queue_add($id, (string)$zkb['hash'], $zkb, 'zkb', 2, $tag);
+            else $later[] = [$id, (string)$zkb['hash'], $zkb];
         }
+        // up to 200 mails to fetch: queued in one go, so a page waits for the database once rather than 200 times
+        if ($later) { db_begin(); try { foreach ($later as [$id, $h, $zkb]) queue_add($id, $h, $zkb, 'zkb', 2, $tag); db_commit(); } catch (Throwable $e) { db_rollback(); throw $e; } }
         if ($full) km_warm($full);
         $last = !is_array($rows) || count($rows) < 200;
         db_q('UPDATE pulls SET page = ?, pages = ?, found = found + ? WHERE tag = ?', [$page, $last ? $page : (int)$p['pages'], $found, $tag]);
@@ -231,6 +235,7 @@ function redisq_listen(int $seconds): int {
     $end = time() + $seconds; $kept = 0; $batch = [];
     $url = cfg('redisq_url') . '?' . http_build_query(['queueID' => cfg('redisq_queue'), 'ttw' => 5]);
     while (time() < $end - 6) {
+        srv_live_tick();   // live machine readings for an open Server panel
         $r = http_req('GET', $url, ['Accept: application/json'], null, 15);
         if ($r['status'] !== 200) { sleep(3); continue; }
         $pkg = json_decode($r['body'], true)['package'] ?? null;

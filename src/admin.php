@@ -24,12 +24,7 @@ function admin_status(): array {
     }
     $models = glob($dataDir . '/models/*.glb') ?: [];
     $dbFile = str_starts_with((string)cfg('db_dsn'), 'sqlite:') ? substr((string)cfg('db_dsn'), 7) : null;
-    $counts = [
-        'killmails' => (int)db_val('SELECT COUNT(*) FROM killmails'),
-        'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'),
-        'queue' => (int)db_val('SELECT COUNT(*) FROM queue'),
-        'users' => (int)db_val('SELECT COUNT(*) FROM users'),
-        'boards' => (int)db_val('SELECT COUNT(*) FROM boards'),
+    $counts = admin_counts() + [
         'models' => count($models),
         'modelMB' => round(array_sum(array_map('filesize', $models)) / 1048576, 1),
         'dbMB' => $dbFile && is_file($dbFile) ? round(filesize($dbFile) / 1048576, 1) : null,
@@ -38,7 +33,7 @@ function admin_status(): array {
     $users = db_all('SELECT * FROM users ORDER BY last_login DESC LIMIT 300');
     $nm = names_map(array_merge(array_column($boards, 'entity_id'), array_column($boards, 'created_by'), array_column($users, 'corp_id'), array_column($users, 'main_id')));
     $rule = access_rule();
-    $log = is_file("$dataDir/wrecklog.log") ? array_slice(file("$dataDir/wrecklog.log", FILE_IGNORE_NEW_LINES), -40) : [];
+    $log = log_tail("$dataDir/wrecklog.log", 40);
     return [
         'checks' => array_map(fn($c) => ['name' => $c[0], 'ok' => (bool)$c[1], 'info' => $c[2]], $checks),
         'counts' => $counts,
@@ -51,6 +46,17 @@ function admin_status(): array {
         'history' => hist_status(),
         'update' => upd_check(),
     ];
+}
+
+/** The last $n lines of a log, read from its end: the log can grow to many megabytes. */
+function log_tail(string $file, int $n): array {
+    if (!is_file($file) || !($h = @fopen($file, 'rb'))) return [];
+    $size = filesize($file); $take = min($size, 65536);
+    fseek($h, $size - $take);
+    $lines = explode("\n", rtrim((string)fread($h, $take), "\r\n"));
+    fclose($h);
+    if ($take < $size) array_shift($lines);   // the first one is probably cut
+    return array_slice(array_map(fn($l) => rtrim($l, "\r"), $lines), -$n);
 }
 
 /** $list: names or ids of corporations and alliances, one per line or comma separated. */

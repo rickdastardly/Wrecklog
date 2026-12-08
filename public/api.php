@@ -42,11 +42,12 @@ if ($SITE) {
 }
 // Reads may be GET; anything that changes something must be a POST with the page's token, so a link or a picture
 // on another site can never make a logged-in visitor do it.
-const API_READS = ['me', 'front', 'since', 'my_week', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
+const API_READS = ['me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
+db_page_live();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') $GLOBALS['WL_SOFT'] = true;   // see db_soft(): reads never wait long on a busy database
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // a browser always says where a POST came from: refuse ones sent from another site
@@ -223,7 +224,9 @@ try {
         case 'battles':
             $k = !empty($_GET['kind']) ? kind_arg() : null; $id = int_arg('id');
             if (!$k && $SITE) { $k = $SITE['kind']; $id = (int)$SITE['eid']; }
-            out(['battles' => battles($k ?: null, $k ? $id : null, $k ? private_ok($k, $id, $u) : false, $k ? 90 : 14)]);
+            $priv = $k ? private_ok($k, $id, $u) : false;
+            // the fights list takes a few seconds on a big database and changes slowly: kept for two minutes
+            out(['battles' => kv_cached('battles:' . ($k ?: 'all') . ':' . ($k ? $id : 0) . ':' . (int)$priv, 120, fn() => battles($k ?: null, $k ? $id : null, $priv, $k ? 90 : 14))]);
 
         case 'battle':
             $pk = $_GET['pov'] ?? null; $pid = int_arg('povid');
@@ -367,6 +370,9 @@ try {
         case 'admin_server':
             need_admin($u);
             out(admin_server());
+        case 'admin_live':   // the Server panel polls this every few seconds
+            need_admin($u);
+            out(admin_live());
         case 'admin_history':
             need_admin($u);
             $s = hist_state();

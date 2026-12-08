@@ -1026,6 +1026,37 @@ ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button cl
 $upd = file_get_contents("$root/src/update.php");
 ok(str_contains($upd, "register_shutdown_function(function () {\n        if (empty(\$GLOBALS['WL_UPD_LIVE'])) return;") && str_contains($upd, "\$GLOBALS['WL_UPD_LIVE'] = false;"), 'an update that dies part way says so, instead of sitting on one step');
 
+echo "Speed on a big database\n";
+kv_set('late_ix', []);
+$nIx = db_late_indexes();
+$plan = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT id FROM killmails WHERE public = 1 AND t >= 1 AND npc = 0 ORDER BY value DESC LIMIT 12"), 'detail'));
+$plan2 = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails WHERE ship_type_id = 1 AND public = 1 ORDER BY id DESC LIMIT 400"), 'detail'));
+ok($nIx === 2 && db_late_indexes() === 0 && str_contains($plan, 'COVERING INDEX km_tv') && str_contains($plan2, 'km_ship') && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'db_late_indexes();'),
+    'new indexes are built by the feed job, once: the front page reads a slim time-and-value index, common fits find a hull\'s losses directly');
+$kb = km_best('public = 1 AND t >= ?', [0], 'value DESC', 3);
+$kv3 = db_all('SELECT id FROM killmails WHERE public = 1 ORDER BY value DESC LIMIT 3');
+ok(array_map(fn($r) => (int)$r['id'], $kb) === array_map(fn($r) => (int)$r['id'], $kv3) && isset($kb[0]['raw']), 'the best kills are picked from the index, then read whole, in order');
+kv_set('admin_counts', ['at' => time(), 'd' => ['killmails' => -5, 'private' => 0, 'queue' => 0, 'users' => 0, 'boards' => 0]]);
+ok(admin_counts()['killmails'] === -5 && admin_counts(true)['killmails'] > 0 && admin_status()['counts']['killmails'] > 0, 'Site admin shows counts made by the feed job instead of counting millions of rows on every visit');
+file_put_contents(WL_ROOT . '/data/_tail.log', str_repeat("old line\n", 20000) . "last one\n");
+ok(log_tail(WL_ROOT . '/data/_tail.log', 2) === ['old line', 'last one'], 'the log is read from its end'); @unlink(WL_ROOT . '/data/_tail.log');
+$bc = 0; $f1 = kv_cached('battles:test', 60, function () use (&$bc) { $bc++; return [1]; }); $f2 = kv_cached('battles:test', 60, function () use (&$bc) { $bc++; return [2]; });
+ok($f1 === [1] && $f2 === [1] && $bc === 1 && str_contains(file_get_contents("$root/public/api.php"), "kv_cached('battles:'"), 'the fights list is kept for two minutes');
+since_prune(); ok(kv_get('battles:test') === null, 'and cleared by the sync job');
+db_upsert('names', ['id' => 123454321, 'cat' => 'none', 'name' => '', 'updated' => time()], ['id']);
+ok(!isset(names_map([123454321])[123454321]) && str_contains(file_get_contents("$root/src/esi.php"), 'names_ask(array_slice($ids, 0, $half), $depth + 1);'), 'ids ESI cannot name are remembered for a week, and a refused batch is split to find them, instead of 404s on every page');
+@unlink(srv_dir() . '/watch'); kv_set('srv_live', []);
+srv_live_tick(); $lv0 = count(kv_get('srv_live', []));
+$al = admin_live();
+ok($lv0 === 0 && is_file(srv_dir() . '/watch') && count($al['reqs']) >= 30 && isset($al['jobs']['feed'], $al['history'], $al['db']), 'the Server panel asks for live numbers, and the machine is only read while someone is watching');
+srv_live_tick(); ok(count(kv_get('srv_live', [])) === 1 && isset(kv_get('srv_live')[0]['cpu']), 'the feed job then reads it every 10 seconds');
+@unlink(srv_dir() . '/watch'); kv_set('srv_live', []);
+$jsS = file_get_contents("$root/public/assets/app.js"); $cssS = file_get_contents("$root/public/assets/app.css");
+ok(str_contains($jsS, "srvLiveT = setTimeout(srvLive, 5000);") && str_contains($jsS, "host.addEventListener('pointermove'") && str_contains($jsS, "['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape']"), 'Server charts update every 5 seconds and can be read by hovering or with the arrow keys');
+ok(str_contains($cssS, 'body.has-bg .krow:hover,body.has-bg .krow:focus-visible{background-color:color-mix(in srgb,var(--ac) 24%,var(--pa))'), 'a kill under the pointer is highlighted, even over a background picture');
+ok(str_contains(file_get_contents("$root/src/db.php"), "\$busy = @filemtime(\$f) >= time() - 3;") && str_contains(file_get_contents("$root/public/api.php"), 'db_page_live();'), 'background writers pause longer while pages are being asked for, so a page that saves something gets in');
+ok(str_contains(file_get_contents("$root/src/ingest.php"), "foreach (\$later as [\$id, \$h, \$zkb]) queue_add(\$id, \$h, \$zkb, 'zkb', 2, \$tag);"), 'a history page queues its 200 mails in one transaction');
+
 echo "Front page: reasons to come back\n";
 $fb = front_build();
 $topT = (int)db_val('SELECT MAX(t) FROM killmails WHERE public = 1 AND npc = 0');
