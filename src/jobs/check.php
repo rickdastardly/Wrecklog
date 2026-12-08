@@ -78,6 +78,14 @@ if ($free !== false) {
 }
 $n = (int)db_val('SELECT COUNT(*) FROM killmails');
 $line('INFO', 'Killmails stored', number_format($n));
+if (backup_on()) {
+    $bl = array_values(array_filter(backup_list(), fn($b) => $b['complete'])); $bf = kv_get('backup_last');
+    if ($bf && !$bf['ok']) $line('FIX', 'Backups', $bf['error'] ?? 'the last one failed', 'See Site admin › Backups.');
+    elseif (!$bl) $line('NOTE', 'Backups', 'none yet', 'The sync job makes the first one within a day (or press Back up now in Site admin › Backups).');
+    else $line($bl[0]['at'] > time() - 36 * 3600 ? 'OK' : 'NOTE', 'Backups', count($bl) . ' kept in ' . backup_dir() . ', newest ' . gmdate('Y-m-d H:i', $bl[0]['at']) . ' EVE',
+        $bl[0]['at'] > time() - 36 * 3600 ? '' : 'The newest backup is over a day and a half old: is the sync job running?');
+    if (preg_match('~[\\\\/]data[\\\\/]backups$~', backup_dir())) $line('NOTE', 'Backups are on the same drive as the site', '', 'To survive a failed drive, set ' . $set('backup_dir', 'BACKUP_DIR') . ' to a folder on another drive.');
+} else $line('NOTE', 'Backups', 'off', 'Set ' . $set('backups', 'BACKUPS') . ' to true for a nightly backup.');
 
 /* ---------- background jobs ---------- */
 $head('Background jobs');

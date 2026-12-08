@@ -1947,6 +1947,28 @@ async function updWatch() {
 let updTimer = null;
 function pollUpd() { updWatch(); }
 
+/* Site admin › Backups: the nightly copies, where they are, and a button for one now */
+function bkPanel(b) {
+  if (!b) return '';
+  const L = b.last, ok = b.list.filter(x => x.complete), newest = ok[0];
+  const age = newest ? (Date.now() / 1000 - newest.at) : null;
+  const state = !b.on ? 'Off' : b.asked ? 'Backing up within 15 minutes' : !newest ? 'No backup yet' : age < 36 * 3600 ? 'Up to date' : 'Overdue';
+  return `<div class="ph">Backups<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="bpad">
+   ${!b.on ? '<p class="sub">Off. Set <code>backups</code> to <code>true</code> in src/config.php to make one every night.</p>' : `
+   <div class="grid2 g4"><div><b class="num">${newest ? ago(newest.at) : '–'}</b><span>Last backup</span></div><div><b class="num">${newest ? bytes(newest.size) : '–'}</b><span>Its size</span></div>
+    <div><b class="num">${n0(ok.length)} of ${n0(b.keep)}</b><span>Kept</span></div><div><b class="num">${String(b.hour).padStart(2, '0')}:00</b><span>Every night, EVE time</span></div></div>
+   ${L && !L.ok ? `<div class="flash err">The last backup failed: ${esc(L.error || '')}</div>` : ''}
+   ${L && L.ok && L.note ? `<p class="sub">${esc(L.note)}</p>` : ''}
+   <p class="sub" style="margin:12px 0 6px">Saved to <code>${esc(b.dir)}</code>${b.free ? ` · ${bytes(b.free)} free there` : ''}. Each backup holds a copy of the database taken while the site keeps running, your settings (they contain your secrets, so keep backups private) and boards' uploaded logos and backgrounds.${/[\\/]data[\\/]backups$/.test(b.dir) ? ' They\'re on the same drive as the site: to survive a failed drive, set <code>backup_dir</code> in src/config.php to a folder on another drive.' : ''}</p>
+   <div class="extl"><button class="btn pri" type="button" id="bknow" ${b.asked ? 'disabled' : ''}>${b.asked ? 'Backup asked for' : 'Back up now'}</button><span class="sub" id="bkm" role="status">${b.asked ? 'The sync job makes it within 15 minutes.' : ''}</span></div>
+   ${b.list.length ? `<div class="scroll" style="margin-top:12px"><table class="stack"><thead><tr><th>Backup</th><th>Made</th><th class="num">Size</th></tr></thead><tbody>${b.list.map(x => `<tr><td data-l="Backup"><code>${esc(x.name)}</code>${x.complete ? '' : ' <span class="sub">(unfinished)</span>'}</td><td data-l="Made">${tEVE(x.at)} · ${ago(x.at)}</td><td data-l="Size" class="num">${bytes(x.size)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+   <details style="margin-top:12px"><summary>Restoring a backup</summary><ol class="sub">
+    <li>Stop the site and the background jobs (Windows: <code>Stop-Website Wrecklog; Get-ScheduledTask "Wrecklog*" | Disable-ScheduledTask</code>).</li>
+    <li>Copy the backup's <code>database.sqlite</code> to <code>data\\wrecklog.sqlite</code>, and delete <code>wrecklog.sqlite-wal</code> and <code>wrecklog.sqlite-shm</code> next to it if they're there.</li>
+    <li>Copy <code>config.php</code> back to <code>src\\</code>, and the <code>logos</code> and <code>backgrounds</code> folders back into <code>data\\</code>.</li>
+    <li>Start everything again (<code>Get-ScheduledTask "Wrecklog*" | Enable-ScheduledTask; Start-Website Wrecklog</code>).</li></ol></details>`}
+  </div>`;
+}
 /** How long the rest of the history import takes, in words: "3 days", "7 hours", "40 minutes". */
 function histEta(secs) {
   const m = secs / 60, h = m / 60, d = h / 24;
@@ -2077,7 +2099,7 @@ async function srvLive() {
   }
   srvLiveT = setTimeout(srvLive, 5000);
 }
-const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['log', 'Log']];
+const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['backups', 'Backups'], ['log', 'Log']];
 async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1] || '') {
   if (!SATABS.some(([k]) => k === tab)) tab = '';
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
@@ -2119,6 +2141,9 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
     <section class="admt" data-at="history" ${tab === 'history' ? '' : 'hidden'}>
    <div class="pn" id="histp">${histPanel(d.history)}</div>
     </section>
+    <section class="admt" data-at="backups" ${tab === 'backups' ? '' : 'hidden'}>
+   <div class="pn" id="bkp">${bkPanel(d.backup)}</div>
+    </section>
     <section class="admt" data-at="log" ${tab === 'log' ? '' : 'hidden'}>
    <div class="pn"><div class="ph">Recent log</div><pre style="border:0;max-height:360px">${esc(d.log.join('\n') || 'Nothing logged yet.')}</pre></div>
     </section>
@@ -2134,6 +2159,8 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
   };
   wireUpd();
   if (d.update.requested || d.update.running) pollUpd();
+  const bkb = $('#bknow');
+  if (bkb) bkb.onclick = async () => { bkb.disabled = true; try { const r = await post('admin_backup', {do: 'now'}); $('#bkp').innerHTML = bkPanel(r.backup); } catch (x) { $('#bkm').textContent = x.message; bkb.disabled = false; } };
   const hf = $('#histf');
   if (hf) {
     $$('[data-hist]').forEach(b => b.onclick = async () => { await post('admin_history', {do: b.dataset.hist}); viewAdmin('history'); });

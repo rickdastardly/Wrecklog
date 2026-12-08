@@ -373,6 +373,12 @@ try {
         case 'admin_live':   // the Server panel polls this every few seconds
             need_admin($u);
             out(admin_live());
+        case 'admin_backup':
+            need_admin($u);
+            if (($body['do'] ?? '') !== 'now') fail('Unknown action.');
+            kv_set('backup_req', time());
+            out(['ok' => true, 'backup' => backup_status()]);
+
         case 'admin_history':
             need_admin($u);
             $s = hist_state();

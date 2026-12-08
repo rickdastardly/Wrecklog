@@ -36,6 +36,9 @@ if ($packed) wl_log("sync: packed $packed mails");
 if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('VACUUM'); wl_log('sync: database compacted'); }
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
+// the nightly backup (it can take a while on a big database, so it comes last but one)
+backup_auto();
+
 // keep zKillboard summaries warm for boards
 foreach (db_all('SELECT kind, entity_id FROM boards') as $b) zkb_stats($b['kind'] === 'char' ? 'character' : 'corporation', (int)$b['entity_id']);
 if ($q || $stored) wl_log("sync: $q listed from ESI, $stored stored");
