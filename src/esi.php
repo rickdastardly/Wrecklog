@@ -99,7 +99,8 @@ function entity_info(string $kind, int $id): ?array {
             $rec = ['id' => $id, 'cat' => $kind, 'name' => $d['name'], 'updated' => time(), 'ticker' => $d['ticker'] ?? null,
                 'corp_id' => $d['corporation_id'] ?? null, 'ally_id' => $d['alliance_id'] ?? null];
             db_upsert('names', $rec, ['id']);
-            $row = db_one('SELECT * FROM names WHERE id = ?', [$id]);
+            // what ESI said, even if the save was skipped (a page doesn't wait while the history import is writing)
+            $row = array_merge(db_one('SELECT * FROM names WHERE id = ?', [$id]) ?? [], $rec);
             if ($kind === 'corporation') kv_set("corpinfo:$id", ['members' => $d['member_count'] ?? null, 'ceo' => $d['ceo_id'] ?? null]);
         }
     }

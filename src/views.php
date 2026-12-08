@@ -194,6 +194,12 @@ function entity_page(string $kind, int $id, ?array $u): ?array {
     $private = $board && $canView;
     $pub = $private ? '' : ' AND public = 1';
     $local = local_totals($kind, $id, $private);
+    // ESI didn't say (it was down, or slow): who they flew for on their newest kill stored here
+    if (($kind === 'character' && empty($info['corp_id'])) || ($kind === 'corporation' && ($info['ticker'] ?? null) === null)) {
+        [$cid, $aid] = aff_from_kills($kind, $id);
+        if ($kind === 'character') $info['corp_id'] = $cid ?: null;
+        $info['ally_id'] = $aid ?: ($info['ally_id'] ?? null);
+    }
     $n = names_map([$info['corp_id'] ?? 0, $info['ally_id'] ?? 0]);
     $out = [
         'kind' => $kind, 'id' => $id, 'name' => $info['name'], 'ticker' => $info['ticker'],
@@ -219,6 +225,17 @@ function entity_page(string $kind, int $id, ?array $u): ?array {
     return $out;
 }
 
+/** [corp, alliance] of a character (or [0, alliance] of a corp) on the newest kill stored here that has them in it. */
+function aff_from_kills(string $kind, int $id): array {
+    $kid = (int)db_val('SELECT MAX(kid) FROM inv WHERE eid = ?', [$id]);
+    $row = $kid ? db_one('SELECT * FROM killmails WHERE id = ?', [$kid]) : null;
+    if (!$row) return [0, 0];
+    $km = km_unpack($row);
+    $key = $kind === 'character' ? 'character_id' : 'corporation_id';
+    foreach (array_merge([$km['victim'] ?? []], $km['attackers'] ?? []) as $p)
+        if ((int)($p[$key] ?? 0) === $id) return [(int)($p['corporation_id'] ?? 0), (int)($p['alliance_id'] ?? 0)];
+    return [0, 0];
+}
 function local_totals(string $kind, int $id, bool $private): array {
     $c = ent_spec($kind, $id);
     $pub = $private ? '' : ' AND public = 1';
