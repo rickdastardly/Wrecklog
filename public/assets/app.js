@@ -1002,7 +1002,7 @@ function frontHero(d) {
   const k = d.kotd;
   return `<section class="fhero">
     <div class="fhl"><h1>Latest kills</h1><p class="sub">Live from zKillboard. Search anyone to see their kills and intel, watch the people you care about, and log in to start your own board or your corp's.</p>
-     <div class="tick"><div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span>${delta(d.day.kills, d.prev && d.prev.kills)}</div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span>${delta(d.day.isk, d.prev && d.prev.isk)}</div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div></div>
+     <div class="tick"><div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span>${d.prev ? delta(d.prev.liveKills, d.prev.kills) : ''}</div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span>${d.prev ? delta(d.prev.liveIsk, d.prev.isk) : ''}</div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div></div>
      <div id="since" role="status"></div></div>
     ${k ? `<a class="kotd t${tierOf(k.value)}" href="#/kill/${k.id}" aria-label="${k.today ? 'Kill of the day' : 'Biggest kill lately'}: ${esc(k.ship.name)}, ${isk(k.value)} ISK">
      <span class="kol">${k.today ? 'Kill of the day' : 'Biggest kill lately'}</span>

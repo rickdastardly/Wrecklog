@@ -998,7 +998,7 @@ ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button cl
 echo "Front page: reasons to come back\n";
 $fb = front_build();
 $topT = (int)db_val('SELECT MAX(t) FROM killmails WHERE public = 1 AND npc = 0');
-ok(isset($fb['prev']['kills'], $fb['prev']['isk']) && array_key_exists('kotd', $fb) && is_array($fb['otd']), 'the front page has the day before to compare with, a kill of the day and on-this-day');
+ok(isset($fb['prev']['kills'], $fb['prev']['isk'], $fb['prev']['liveKills']) && str_contains(file_get_contents("$root/src/views.php"), "AND t < ? AND src <> 'everef'") && array_key_exists('kotd', $fb) && is_array($fb['otd']), 'the front page has the day before to compare with, a kill of the day and on-this-day');
 ok($fb['kotd'] === null || (isset($fb['kotd']['ship']['id'], $fb['kotd']['value']) && is_bool($fb['kotd']['today'])), 'the kill of the day says whether it really is from today, or the best of a quiet spell');
 $sv = since_visit($topT - 30);
 $sv2 = since_visit(1);
@@ -1103,6 +1103,8 @@ ok($same['bg']['id2'] === '' && $bad['bg']['id2'] === '' && $l2['bg']['id2'] ===
 $names = array_values(BG_SHIPS);
 ok(count(BG_SHIPS) >= 20 && !array_diff(['Nyx', 'Aeon', 'Hel', 'Wyvern', 'Revenant', 'Vanquisher', 'Komodo', 'Molok', 'Vindicator', 'Bhaalgorn', 'Rattlesnake', 'Barghest', 'Nestor', 'Leshak', 'Marshal'], $names)
     && count(look_options()['ships']) === count(BG_SHIPS) && look_options()['ships'][0]['group'] === 'Titans', count(BG_SHIPS) . ' backdrop ships in three groups: titans, supercarriers and pirate battleships');
+ok(str_contains($css, 'body.bg-cut::after{top:calc(30vh - min(24vw,500px));right:1.5vw;width:min(48vw,1000px)}') && str_contains($css, 'body.bg-cut2 #bgl{top:calc(72vh - min(18vw,370px));bottom:auto;left:1.5vw')
+    && !str_contains($css, 'mask:var(--bgship) center/contain no-repeat,radial-gradient'), 'cut-outs sit whole on screen, bow and stern not faded or cut off by the window edge');
 ok(str_contains($vj, 'dir=V(1,.34,.42)') && str_contains($vj, 'root.rotation.y=-Math.PI/2') && str_contains($vj, 'place(Math.max(L*.6,fit().need))'), 'cut-outs are drawn from off the beam, along the whole hull, framed tightly');
 @unlink(WL_ROOT . '/data/backgrounds/ship-23773-' . SHIP_BAKE . '.webp');
 ok(str_contains(file_get_contents("$root/public/assets/viewer.js"), 'async function bake(id,px=1400)') && str_contains($js, "(id, png) => post('admin_look', {cut: {id, data: png}})"), "Site admin's browser draws missing cut-outs from the 3D models and stores them");

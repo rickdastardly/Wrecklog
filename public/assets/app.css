@@ -948,14 +948,13 @@ h1[tabindex="-1"]:focus,main[tabindex="-1"]:focus{outline:none}
 @media(max-width:420px){.atk{grid-template-columns:34px minmax(0,1fr) auto;gap:2px 10px}.atk-av img{width:34px;height:34px}}
 /* a backdrop ship drawn from its 3D model on a clear background: no square of render backdrop, lit by the scene's own
    colour from the upper right and shaded underneath, its far ends fading into space */
-body.bg-cut::after{background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 13%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 13%,#000)),
- linear-gradient(215deg,color-mix(in srgb,var(--bgtint,#8fb8d8) 70%,#fff) 0%,transparent 50%),
- linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 36%,#fff),color-mix(in srgb,var(--bgtint,#8fb8d8) 36%,#fff)),
+body.bg-cut::after{background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 7%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 7%,#000)),
+ linear-gradient(215deg,color-mix(in srgb,var(--bgtint,#8fb8d8) 45%,#fff) 0%,transparent 50%),
+ linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 22%,#fff),color-mix(in srgb,var(--bgtint,#8fb8d8) 22%,#fff)),
  linear-gradient(35deg,rgba(0,0,0,.65) 0%,transparent 60%),var(--bgship) center/contain no-repeat;
  background-blend-mode:screen,soft-light,multiply,multiply,normal;
- -webkit-mask:var(--bgship) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);-webkit-mask-composite:source-in;
- mask:var(--bgship) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);mask-composite:intersect;
- filter:saturate(.95) brightness(.85) contrast(1.12);opacity:clamp(.5,calc(1.62 - var(--bgd)),1)}
+ -webkit-mask:var(--bgship) center/contain no-repeat;mask:var(--bgship) center/contain no-repeat;
+ filter:brightness(.9) contrast(1.18);opacity:clamp(.5,calc(1.62 - var(--bgd)),1)}
 html.rm body.bg-cut::after{transition:none}
 /* until a cut-out exists, CCP's render is multiplied into the scene: its pale backdrop all but disappears and the hull
    reads as a dark shape against the nebula, instead of a bright square */
@@ -966,15 +965,21 @@ body.bg-ship:not(.bg-cut)::after{mix-blend-mode:multiply;filter:brightness(1.25)
 body.bg-ship2 #bgl{display:block;position:fixed;z-index:-1;pointer-events:none;left:-5vw;bottom:-9vh;width:min(44vw,720px);aspect-ratio:1;transform:scaleX(-1);
  background:var(--bgship2) center/contain no-repeat;opacity:clamp(.3,calc(1.32 - var(--bgd)),.85);
  -webkit-mask-image:radial-gradient(closest-side,#000 34%,rgba(0,0,0,.55) 62%,transparent 88%);mask-image:radial-gradient(closest-side,#000 34%,rgba(0,0,0,.55) 62%,transparent 88%);mix-blend-mode:multiply;filter:brightness(1.2) contrast(1.1) saturate(.55)}
-body.bg-cut2 #bgl{mix-blend-mode:normal;background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 16%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 16%,#000)),
- linear-gradient(215deg,color-mix(in srgb,var(--bgtint,#8fb8d8) 60%,#fff) 0%,transparent 50%),
- linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 42%,#fff),color-mix(in srgb,var(--bgtint,#8fb8d8) 42%,#fff)),
+body.bg-cut2 #bgl{mix-blend-mode:normal;background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 9%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 9%,#000)),
+ linear-gradient(215deg,color-mix(in srgb,var(--bgtint,#8fb8d8) 40%,#fff) 0%,transparent 50%),
+ linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 30%,#fff),color-mix(in srgb,var(--bgtint,#8fb8d8) 30%,#fff)),
  linear-gradient(35deg,rgba(0,0,0,.7) 0%,transparent 60%),var(--bgship2) center/contain no-repeat;
  background-blend-mode:screen,soft-light,multiply,multiply,normal;
- -webkit-mask:var(--bgship2) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);-webkit-mask-composite:source-in;
- mask:var(--bgship2) center/contain no-repeat,radial-gradient(closest-side,#000 58%,transparent 100%);mask-composite:intersect;
- filter:saturate(.85) brightness(.72) contrast(1.1) blur(.4px);opacity:clamp(.42,calc(1.5 - var(--bgd)),.92)}
+ -webkit-mask:var(--bgship2) center/contain no-repeat;mask:var(--bgship2) center/contain no-repeat;
+ filter:brightness(.78) contrast(1.12) blur(.4px);opacity:clamp(.42,calc(1.5 - var(--bgd)),.92)}
 @media(max-width:900px){body.bg-ship2 #bgl{display:none}}
+/* where cut-outs sit (1.37.1). A cut-out is a square with the hull running across its middle, edge to edge, so the square
+   is placed to keep the whole hull on screen: the first ship high on the right, the second low on the left, neither one
+   cut off by the edge of the window */
+body.bg-cut::after{top:calc(30vh - min(24vw,500px));right:1.5vw;width:min(48vw,1000px)}
+body.bg-cut2 #bgl{top:calc(72vh - min(18vw,370px));bottom:auto;left:1.5vw;width:min(36vw,740px)}
+body.bg-cut.bg-ship2::after{top:calc(26vh - min(22vw,460px));width:min(44vw,920px)}
+@media(max-width:700px){body.bg-cut::after{top:calc(20vh - 47vw);right:-2vw;width:94vw}}
 @media print{#bgl{display:none!important}}
 /* kill page: two independent columns, so the items list starts right under the fitting wheel however tall the facts are.
    On narrow screens the columns dissolve and the panels go fitting, facts, items, the rest */
