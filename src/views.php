@@ -700,7 +700,10 @@ function front(?array $u): array {
 function front_build(): array {
     $day = time() - 86400;
     $tot = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ?', [$day]);
-    $prev = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND t < ?', [$day - 86400, $day]);
+    // the day before, to compare with: only kills that came in live, on both days. The history import fills in whole past
+    // days from EVE Ref, so counting those made yesterday look far busier than today ("96% down")
+    $live = db_one("SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND src <> 'everef'", [$day]);
+    $prev = db_one("SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND t < ? AND src <> 'everef'", [$day - 86400, $day]);
     // quiet boards: widen the window so the front page is never empty
     $days = 7;
     foreach ([7, 30, 90, 0] as $days) if ((int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1 AND npc = 0 AND t >= ?', [$days ? time() - $days * 86400 : 0]) >= 5) break;
@@ -718,7 +721,7 @@ function front_build(): array {
     $kotd = $kotd ?: ($big[0] ?? null);
     return [
         'day' => ['kills' => (int)$tot['n'], 'isk' => (float)$tot['isk']],
-        'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk']],
+        'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk'], 'liveKills' => (int)$live['n'], 'liveIsk' => (float)$live['isk']],
         'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
         'otd' => on_this_day(),
         'total' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1'),
