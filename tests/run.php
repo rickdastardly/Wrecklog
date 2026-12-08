@@ -364,6 +364,19 @@ $s = hist_state(); $s['paused'] = true; $s['cursor'] = null; hist_save($s);
 ok(hist_run(microtime(true) + 5)['cursor'] === null, 'paused import does nothing');
 $s['paused'] = false; hist_save($s);
 ok(isset(entity_page('character', 825291091, null)['history']['oldest']), 'pages report how far back history goes');
+$arc = "$ev/" . substr(gmdate('Y-m-d', time() - 86400), 0, 4) . '/killmails-' . gmdate('Y-m-d', time() - 86400) . '.tar.bz2';
+$seenT = []; $nT = hist_tar_each($arc, 0, function ($name, $json) use (&$seenT) { $seenT[] = json_decode($json, true)['killmail_id'] ?? 0; return true; });
+$seenS = []; hist_tar_each($arc, 1, function ($name, $json) use (&$seenS) { $seenS[] = json_decode($json, true)['killmail_id'] ?? 0; return count($seenS) < 1; });
+ok($nT === 3 && count(array_filter($seenT)) === 3 && $seenS === [$seenT[1]], 'archives are read as a stream, without unpacking files to disk, and can carry on part way through a day');
+ok(hist_tar_each("$ev/totals.json", 0, fn() => true) === null, 'a file that is not a .tar.bz2 is refused');
+$s = hist_state(); $s['cursor'] = null; $s['kills'] = 0; $s['days'] = 0; $s['pos'] = 0; hist_save($s);
+$GLOBALS['WL_HIST_FAST'] = true; $hf = hist_run(microtime(true) + 30); unset($GLOBALS['WL_HIST_FAST']);
+ok($hf['kills'] === 0 && $hf['pos'] === 0 && hist_status()['complete'], 'fast import runs the same days, with nothing doubled');
+ok(hist_next_days(gmdate('Y-m-d', time() - 86400), gmdate('Y-m-d', time() - 5 * 86400), [str_replace('-', '', gmdate('Y-m-d', time() - 2 * 86400)) => 0, str_replace('-', '', gmdate('Y-m-d', time() - 3 * 86400)) => 9, str_replace('-', '', gmdate('Y-m-d', time() - 4 * 86400)) => 4], 2)
+    === [gmdate('Y-m-d', time() - 3 * 86400), gmdate('Y-m-d', time() - 4 * 86400)], 'the next days with kills are downloaded ahead, skipping empty ones');
+$jh = file_get_contents("$root/src/jobs/history.php");
+ok(str_contains($jh, '$s = hist_run(microtime(true) + 600);') && str_contains($jh, "PRAGMA cache_size = -262144") && str_contains(file_get_contents("$root/public/api.php"), "elseif (\$do === 'fast' || \$do === 'steady') \$s['fast'] = \$do === 'fast';")
+    && str_contains(file_get_contents("$root/public/assets/app.js"), 'data-hist="${h.fast ? \'steady\' : \'fast\'}"'), 'Site admin can switch on fast import: 10-minute runs, bigger batches, more cache');
 exec('rm -rf ' . escapeshellarg($ev));
 
 echo "Packs\n";
@@ -1069,7 +1082,7 @@ if (db_is_sqlite()) {
     kv_set('softtest', ['ok' => 1]); ok(kv_get('softtest') === ['ok' => 1] && db_val("SELECT COUNT(*) FROM kv WHERE k = 'lockholder'") == 0, 'and saves normally once it is free'); db_q("DELETE FROM kv WHERE k LIKE 'softtest%'");
 }
 $hist = file_get_contents("$root/src/history.php");
-ok(str_contains($hist, 'if (microtime(true) - $t0 > 0.25) { stat_flush(); db_commit(); db_yield(); db_begin();') && str_contains(file_get_contents("$root/src/db.php"), "PRAGMA mmap_size"), 'the history import commits every quarter second and pauses, so pages get their turn; reads use memory-mapped pages');
+ok(str_contains($hist, '$slice = $fast ? 1.0 : 0.25; $pause = $fast ? 10 : 40;') && str_contains($hist, 'if (microtime(true) - $t0 > $slice) { stat_flush(); db_commit(); db_yield($pause); db_begin();') && str_contains(file_get_contents("$root/src/db.php"), "PRAGMA mmap_size"), 'the history import commits every quarter second and pauses, so pages get their turn; reads use memory-mapped pages');
 ok(str_contains($js, 'const API_TTL = {') && str_contains($js, 'apiCache.clear();') && str_contains($js, "if (a === 'pull') apiCache.clear();"), 'pages already seen open instantly for a short while (cleared by any change)');
 $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 0.25;
 @unlink(srv_dir() . '/req-' . gmdate('YmdH') . '.tsv');
