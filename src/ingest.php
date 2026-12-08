@@ -230,6 +230,110 @@ function pull_step(string $tag, float $until): array {
     return pull_state($tag);
 }
 
+/* ---------- Wreckwire: the live feed, read from zKillboard's R2Z2 ----------
+ * zKillboard publishes every kill it gets as a numbered file (r2z2.zkillboard.com/ephemeral/N.json), with the full
+ * killmail and its values, kept for at least a day. Wreckwire reads them in order and writes down the number of the
+ * next one it wants (data/stats/wreckwire.json), so after the feed or the server has been down it carries on where it
+ * stopped instead of missing whatever came in meanwhile, as RedisQ does. Their rules, kept here: no more than 15
+ * requests a second (we use 8 at most), wait at least 6 seconds after a "not there yet" (404) before asking for the
+ * same number again, read the starting number (sequence.json) only when there's no saved one, and stop on 403.
+ * If it's blocked or keeps failing, the feed uses RedisQ for an hour. live_source 'redisq' in config.php: RedisQ only.
+ */
+function ww_base(): string { return rtrim((string)cfg('wreckwire_url', 'https://r2z2.zkillboard.com'), '/'); }
+function ww_file(): string { return WL_ROOT . '/data/stats/wreckwire.json'; }
+function ww_state(): array {
+    $s = json_decode((string)@file_get_contents(ww_file()), true);
+    return (is_array($s) ? $s : []) + ['next' => 0, 'ok_at' => 0, 'off_until' => 0, 'why' => '', 'n' => 0];
+}
+function ww_save(array $s): void {
+    $f = ww_file();
+    if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true);
+    @file_put_contents("$f.tmp", json_encode($s)) !== false && @rename("$f.tmp", $f);
+}
+/** Wreckwire unless config says RedisQ, or it has been switched off for a while after trouble. */
+function ww_on(): bool {
+    return cfg('live_source', 'wreckwire') !== 'redisq' && ww_state()['off_until'] <= time();
+}
+function ww_off(array &$s, string $why, int $secs = 3600): void {
+    $s['off_until'] = time() + $secs; $s['why'] = $why; ww_save($s);
+    srv_note("Wreckwire: $why. Using RedisQ for " . round($secs / 60) . ' minutes.');
+}
+/**
+ * Read kills for up to $seconds, handing each to $take (the envelope turned into a RedisQ-style package). The saved
+ * number only moves on once $take has it. Returns how many were read; false if Wreckwire had to give up this time.
+ */
+function ww_read(int $seconds, callable $take) {
+    $end = time() + $seconds; $s = ww_state(); $n = 0; $miss = 0; $last = 0.0;
+    if (!$s['next'] || ($s['ok_at'] && $s['ok_at'] < time() - 20 * 3600)) {
+        // first time, or away longer than the files are kept: start from the newest, and say what may be missing
+        if ($s['ok_at']) srv_note(sprintf('Wreckwire: away since %s UTC, longer than zKillboard keeps its live files. Starting again from the newest; kills from meanwhile come in with the history import\'s recent days.', gmdate('Y-m-d H:i', (int)$s['ok_at'])));
+        $r = http_req('GET', ww_base() . '/ephemeral/sequence.json', ['Accept: application/json'], null, 15);
+        $seq = $r['status'] === 200 ? (int)(json_decode($r['body'], true)['sequence'] ?? 0) : 0;
+        if ($r['status'] === 403) { ww_off($s, 'zKillboard refused it (403)', 6 * 3600); return false; }
+        if ($seq <= 0) { ww_off($s, 'couldn\'t read the starting number (' . ($r['status'] ?: 'no answer') . ')', 900); return false; }
+        $s['next'] = $seq; $s['ok_at'] = time(); ww_save($s);
+    }
+    // a "not there yet" just before (the last run's end): the 6 seconds count from then
+    $wait = (int)($s['miss_at'] ?? 0) + 7 - time(); if ($wait > 0) sleep(min(7, $wait));
+    while (time() < $end - 2) {
+        if (function_exists('srv_live_tick')) srv_live_tick();
+        $gap = microtime(true) - $last; if ($gap < 0.125) usleep((int)((0.125 - $gap) * 1e6));   // 8 a second at most
+        $last = microtime(true);
+        $r = http_req('GET', ww_base() . '/ephemeral/' . (int)$s['next'] . '.json', ['Accept: application/json'], null, 15);
+        if ($r['status'] === 200) {
+            $e = json_decode($r['body'], true);
+            $id = (int)($e['killmail_id'] ?? 0);
+            if ($id <= 0 || !is_array($e['esi'] ?? null)) { $miss++; if ($miss > 5) { ww_off($s, 'its files stopped making sense', 900); return false; } sleep(2); continue; }
+            $zkb = (is_array($e['zkb'] ?? null) ? $e['zkb'] : []) + ['hash' => (string)($e['hash'] ?? '')];
+            $take(['killID' => $id, 'killmail' => $e['esi'], 'zkb' => $zkb]);
+            $s['next']++; $s['ok_at'] = time(); $s['n']++; $n++; $miss = 0;
+            if ($n % 20 === 0) ww_save($s);
+            continue;
+        }
+        ww_save($s);
+        if ($r['status'] === 404) {   // the next kill isn't out yet: ask again in 7 seconds (their rule: 6 at least)
+            $s['miss_at'] = time(); ww_save($s);
+            if (time() + 7 >= $end - 2) break;
+            sleep(7); continue;
+        }
+        if ($r['status'] === 403) { ww_off($s, 'zKillboard refused it (403)', 6 * 3600); return false; }
+        if ($r['status'] === 429) { sleep(max(5, min(60, (int)($r['headers']['retry-after'] ?? 30)))); continue; }
+        if (++$miss > 5) { ww_off($s, 'zKillboard kept failing (' . ($r['status'] ?: 'no answer') . ')', 900); return false; }
+        sleep(min(30, 2 ** $miss));
+    }
+    ww_save($s);
+    return $n;
+}
+/** The feed's live kills: Wreckwire, or RedisQ when it's off. */
+function live_listen(int $seconds): int {
+    if (ww_on()) {
+        $kept = 0; $batch = [];
+        $got = ww_read($seconds, function (array $pkg) use (&$kept, &$batch) {
+            $km = $pkg['killmail'];
+            if (!cfg('store_all', true) && !km_touches_tracked($km)) return;
+            $km['_hash'] = $pkg['zkb']['hash'] ?? '';
+            if (km_store($km, $pkg['zkb'], 'zkb')) { $batch[] = $km; $kept++; }
+            if (count($batch) >= 20) { km_warm($batch); $batch = []; }
+        });
+        if ($batch) km_warm($batch);
+        if ($got !== false) return $kept;
+        return $kept + redisq_listen(max(10, $seconds - 15));
+    }
+    return redisq_listen($seconds);
+}
+/** Downtime import: the same, into files for the history writer (live_spool_drain). */
+function live_spool(int $seconds): int {
+    if (ww_on()) {
+        $dir = WL_ROOT . '/data/history/live'; if (!is_dir($dir)) @mkdir($dir, 0775, true);
+        $got = ww_read($seconds, function (array $pkg) use ($dir) {
+            $id = (int)$pkg['killID'];
+            file_put_contents("$dir/$id.json.part", json_encode($pkg)); rename("$dir/$id.json.part", "$dir/$id.json");
+        });
+        if ($got !== false) return $got;
+    }
+    return redisq_spool($seconds);
+}
+
 /** Listen to RedisQ for up to $seconds and keep the kills that touch a board. */
 /** Downtime import: RedisQ as usual, but each kill goes in a file (data/history/live) for the history writer to store. */
 function redisq_spool(int $seconds): int {
