@@ -1,6 +1,7 @@
 <?php
 /* JSON API used by the front end. GET for reads, POST (with the CSRF header) for changes. */
 require __DIR__ . '/boot.php';
+dt_gate('api');   // downtime: visitors get its status, nothing else runs
 session_boot();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -46,7 +47,7 @@ if ($SITE) {
 }
 // Reads may be GET; anything that changes something must be a POST with the page's token, so a link or a picture
 // on another site can never make a logged-in visitor do it.
-const API_READS = ['me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
+const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
@@ -86,6 +87,22 @@ try {
                 'csrf' => $_SESSION['csrf'] ?? '', 'site' => site_name(), 'sso' => (bool)cfg('eve_client_id'),
                 'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(),
                 'viewer' => $V ? ['id' => (int)$V['character_id'], 'name' => $V['name'], 'admin' => $BADMIN, 'member' => board_member($SITE, $V)] : null]);
+
+        case 'downtime':
+            out(dt_status());
+
+        case 'admin_downtime':
+            need_admin($u);
+            if (!site_owner_id() || (int)$u['character_id'] !== site_owner_id()) fail('Only the site owner (OWNER_ID) can take the site down.', 403);
+            $do = (string)($body['do'] ?? '');
+            try {
+                if ($do === 'end') dt_end('ended by ' . $u['name']);
+                elseif ($do === 'plan') {
+                    $st = (int)($body['start'] ?? 0); $en = $body['end'] ?? null;
+                    dt_plan($st, $en === null || $en === '' ? null : (int)$en, (string)($body['reason'] ?? ''), !empty($body['import']));
+                } else fail('Unknown action.');
+            } catch (RuntimeException $e) { fail(user_msg($e)); }
+            out(dt_status());
 
         case 'front':
             out($SITE ? site_front($SITE) : front($u));

@@ -2,6 +2,7 @@
 /* Shareable links with previews. share.php?p=/kill/123 tells Discord, Slack and friends what the page is
    (title, a line of detail, a picture), then sends people on to the page itself. */
 require __DIR__ . '/boot.php';
+dt_gate('other');
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: public, max-age=300');
 header('X-Content-Type-Options: nosniff');

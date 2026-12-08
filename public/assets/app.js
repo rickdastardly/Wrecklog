@@ -2110,7 +2110,47 @@ async function srvLive() {
   }
   srvLiveT = setTimeout(srvLive, 5000);
 }
-const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['backups', 'Backups'], ['log', 'Log']];
+const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];
+/* Site admin › Downtime: take the site offline for the history import (or anything else), now or later */
+function dtPanel(d) {
+  if (!d) return '';
+  const hm = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  const back = d.end ? `until ${hm(d.end)} EVE` : 'until the history import is complete';
+  const state = d.down ? 'On' : d.planned ? 'Planned' : 'Off';
+  const h = d.history;
+  const now = new Date(Date.now() + 3600e3), iso = now.toISOString().slice(0, 13) + ':00';
+  return `<div class="ph">Downtime<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${state}</span></div><div class="bpad">
+   ${d.down || d.planned ? `<div class="flash${d.down ? '' : ' ok'}">${d.down ? `Down since ${hm(d.start)} EVE, ${back}.` : `Planned for ${hm(d.start)} EVE, ${back}. Every page shows a notice until then.`}${d.import ? ' The history import runs flat out meanwhile.' : ''}</div>
+   ${d.down && d.import && h ? `<p class="sub">Reached ${esc(h.oldest || '–')} · ${n0(h.kills)} killmails · ${h.rate ? n0(Math.round(h.rate)) + ' a second' : '–'}${h.eta ? ' · about ' + histEta(h.eta) + ' to go' : ''}</p>` : ''}
+   <div class="extl"><button class="btn pri" type="button" data-dt="end">${d.down ? 'End downtime now' : 'Cancel the downtime'}</button><a class="btn" href="./?downtime-preview" target="_blank" rel="noopener">See the maintenance page</a><span class="sub" id="dtm" role="status"></span></div>`
+   : `<p class="sub" style="margin-top:0">Takes the killboard offline: visitors (and anything using the API) get a maintenance page with the import's progress, and nothing else runs for them. You still see the whole site while logged in as the owner. New kills keep arriving from zKillboard.</p>
+   ${d.owner ? '' : '<div class="flash err">Set OWNER_ID first: only the site owner can take the site down, and only the owner gets past the maintenance page.</div>'}
+   <form class="form" id="dtf" style="max-width:640px">
+    <div class="radio"><label><input type="radio" name="when" value="now" checked><span><b>Now</b></span></label>
+     <label><input type="radio" name="when" value="at"><span><b>Later</b>, at <input type="datetime-local" name="start" value="${iso}" class="msel" aria-label="Start, EVE time"> EVE</span></label></div>
+    <label class="chk"><input type="checkbox" name="import" checked> Run the history import flat out while the site is down</label>
+    <div class="radio"><label><input type="radio" name="until" value="done" checked><span><b>Until the import is complete</b><br><span class="hint">The site comes back by itself.</span></span></label>
+     <label><input type="radio" name="until" value="at"><span><b>Until</b> <input type="datetime-local" name="end" class="msel" aria-label="End, EVE time"> EVE</span></label></div>
+    <label>What the maintenance page says<span class="hint">Optional. Leave it empty for: we're importing every killmail since 2007 in one go.</span><textarea name="reason" rows="2" maxlength="400"></textarea></label>
+    <div class="extl"><button class="btn pri" type="submit">Take the site down</button><a class="btn" href="./?downtime-preview" target="_blank" rel="noopener">Preview the page</a><span class="sub" id="dtm" role="status"></span></div>
+   </form>
+   <p class="sub">From the server you can also run <code>php cron/downtime.php on</code> (or <code>off</code>, or <code>status</code>).</p>`}
+  </div>`;
+}
+function wireDt() {
+  const p = $('#dtp'); if (!p) return;
+  const show = () => location.reload();   // the notice under the header changes too
+  const utc = v => v ? Math.floor(Date.parse(v + ':00Z') / 1000) : 0;
+  $$('[data-dt]', p).forEach(b => b.onclick = async () => { if (!confirm(b.textContent + '?')) return; b.disabled = true; try { show(await post('admin_downtime', {do: b.dataset.dt})); } catch (x) { $('#dtm').textContent = x.message; b.disabled = false; } });
+  const f = $('#dtf'); if (!f) return;
+  f.onsubmit = async ev => { ev.preventDefault();
+    const start = f.when.value === 'now' ? 0 : utc(f.start.value), end = f.until.value === 'at' ? utc(f.end.value) : null;
+    if (f.when.value === 'at' && !start) { $('#dtm').textContent = 'Pick when it starts.'; return; }
+    if (f.until.value === 'at' && !end) { $('#dtm').textContent = 'Pick when it ends.'; return; }
+    if (!confirm(start ? 'Plan this downtime?' : 'Take the site down now? Visitors will see the maintenance page.')) return;
+    $('#dtm').textContent = 'Saving…';
+    try { show(await post('admin_downtime', {do: 'plan', start, end, reason: f.reason.value, import: f.import.checked})); } catch (x) { $('#dtm').textContent = x.message; } };
+}
 async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1] || '') {
   if (!SATABS.some(([k]) => k === tab)) tab = '';
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
@@ -2152,6 +2192,9 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
     <section class="admt" data-at="history" ${tab === 'history' ? '' : 'hidden'}>
    <div class="pn" id="histp">${histPanel(d.history)}</div>
     </section>
+    <section class="admt" data-at="downtime" ${tab === 'downtime' ? '' : 'hidden'}>
+   <div class="pn" id="dtp">${dtPanel(d.downtime)}</div>
+    </section>
     <section class="admt" data-at="backups" ${tab === 'backups' ? '' : 'hidden'}>
    <div class="pn" id="bkp">${bkPanel(d.backup)}</div>
     </section>
@@ -2169,7 +2212,7 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
     ev.preventDefault(); const f = ev.target; $('#accm').textContent = 'Saving…';
     try { const r = await post('admin_access', {mode: f.mode.value, list: f.list.value}); $('#accm').textContent = r.missed.length ? 'Saved. Not found: ' + r.missed.join(', ') : 'Saved.'; } catch (x) { $('#accm').textContent = x.message; }
   };
-  wireUpd();
+  wireUpd(); wireDt();
   if (d.update.requested || d.update.running) pollUpd();
   const bkb = $('#bknow');
   if (bkb) bkb.onclick = async () => { bkb.disabled = true; try { const r = await post('admin_backup', {do: 'now'}); $('#bkp').innerHTML = bkPanel(r.backup); } catch (x) { $('#bkm').textContent = x.message; bkb.disabled = false; } };
@@ -2620,6 +2663,18 @@ addEventListener('keydown', e => {
 // small screens stack table cells; give each cell its column name
 new MutationObserver(() => { for (const c of $$('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document.body, {childList: true, subtree: true});
 const tick = () => { $('#clk').textContent = new Date().toISOString().slice(11, 16); }; tick(); setInterval(tick, 15000);
+/* downtime: planned (everyone sees when it starts) or on (only the site owner can see the site, so tell them) */
+{ const el = $('#wldt'); let dt = null; try { dt = el ? JSON.parse(el.textContent) : null; } catch (x) {}
+  if (dt) {
+    const hm = t => new Date(t * 1000).toISOString().slice(11, 16), dd = t => new Date(t * 1000).toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
+    const back = dt.end ? `until ${hm(dt.end)} EVE` : dt.import ? 'until the history import is done' : '';
+    const txt = dt.down ? `<b>Downtime is on.</b> Visitors see the maintenance page ${back}; you're seeing the site because you're the owner. <a href="#/admin/downtime">Downtime settings</a>`
+      : `<b>Planned downtime:</b> the killboard goes offline ${dd(dt.start)} at ${hm(dt.start)} EVE (<span data-dtin></span>) ${back}.${dt.reason ? ' ' + esc(dt.reason) : ''}`;
+    document.querySelector('header.top').insertAdjacentHTML('afterend', `<div class="dtbar${dt.down ? ' on' : ''}" role="status"><div class="wrap">${txt}</div></div>`);
+    const tin = () => { const x = $('[data-dtin]'); if (!x) return; const m = Math.max(0, Math.round((dt.start - Date.now() / 1000) / 60)); x.textContent = m >= 120 ? `in ${Math.round(m / 60)} hours` : m >= 1 ? `in ${m} minute${m > 1 ? 's' : ''}` : 'any moment now';
+      if (dt.start <= Date.now() / 1000 + 5) setTimeout(() => location.reload(), 8000); };
+    tin(); setInterval(tin, 30000);
+  } }
 Promise.all([loadMe(), l10Ready]).then(route).then(navEnd);
 window.WL = {route};
 })();

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.44.0';
+const WL_VERSION = '1.45.0';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -46,6 +46,7 @@ require __DIR__ . '/fitsave.php';
 require __DIR__ . '/cloudflare.php';
 require __DIR__ . '/serverstats.php';
 require __DIR__ . '/backup.php';
+require __DIR__ . '/downtime.php';
 
 /**
  * The server log: data/logs/server-<year>-<month>.log, a line for each thing the server did on its own to stay quick

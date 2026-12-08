@@ -26,7 +26,7 @@ roll_prune();
 scan_prune(); rate_prune(); srv_prune(); since_prune(); file_cache_prune();
 systems_fill();
 zkb_refresh_queued(microtime(true) + 60);   // zKillboard figures pages showed while they were old
-$ws = war_sync(microtime(true) + 90);
+$ws = dt_import() ? ['details' => 0, 'kills' => 0] : war_sync(microtime(true) + 90);   // not while the import runs flat out
 if ($ws['details'] || $ws['kills']) wl_log("sync: wars {$ws['details']} updated, {$ws['kills']} war kills queued");
 hull_classes();
 $tm = types_meta_backfill(microtime(true) + 60);
@@ -38,7 +38,7 @@ if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('V
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
 // the nightly backup (it can take a while on a big database, so it comes last but one)
-backup_auto();
+if (!dt_import()) backup_auto();   // a backup reads the whole database: after the import, not during it
 
 // keep zKillboard summaries warm for boards
 foreach (db_all('SELECT kind, entity_id FROM boards') as $b) zkb_stats($b['kind'] === 'char' ? 'character' : 'corporation', (int)$b['entity_id']);

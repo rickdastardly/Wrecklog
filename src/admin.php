@@ -45,6 +45,7 @@ function admin_status(): array {
         'log' => $log, 'srvlog' => ['file' => 'data/logs/' . basename(srv_note_file()), 'lines' => log_tail(srv_note_file(), 60)], 'ownerLocked' => site_owner_id() > 0,
         'history' => hist_status(),
         'backup' => backup_status(),
+        'downtime' => dt_status() + ['owner' => site_owner_id() > 0],
         'update' => upd_check(),
     ];
 }

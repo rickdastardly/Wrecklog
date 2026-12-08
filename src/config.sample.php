@@ -41,6 +41,8 @@ return [
     // Import every killmail ever recorded, from EVE Ref's daily archives (data.everef.net/killmails),
     // working backwards from yesterday to history_from. Run cron/history.php for this (see README).
     'history_import' => true,
+    // Database cache for the history import while the site is down for it (Site admin › Downtime), in MB.
+    'import_cache_mb' => 1024,
     'history_from' => '2007-12-05',
     // zKillboard pages (200 kills each) pulled when someone opens a pilot, corp or alliance page, so anyone looked up
     // shows their recent kills straight away, board or not. Refreshed at most every 6 hours per page. 0 = never.
