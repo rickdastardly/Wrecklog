@@ -231,6 +231,38 @@ function pull_step(string $tag, float $until): array {
 }
 
 /** Listen to RedisQ for up to $seconds and keep the kills that touch a board. */
+/** Downtime import: RedisQ as usual, but each kill goes in a file (data/history/live) for the history writer to store. */
+function redisq_spool(int $seconds): int {
+    $end = time() + $seconds; $n = 0;
+    $dir = WL_ROOT . '/data/history/live'; if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $url = cfg('redisq_url') . '?' . http_build_query(['queueID' => cfg('redisq_queue'), 'ttw' => 5]);
+    while (time() < $end - 6) {
+        $r = http_req('GET', $url, ['Accept: application/json'], null, 15);
+        if ($r['status'] !== 200) { sleep(3); continue; }
+        $pkg = json_decode($r['body'], true)['package'] ?? null;
+        if (!$pkg) continue;
+        $id = (int)($pkg['killID'] ?? $pkg['killmail']['killmail_id'] ?? 0);
+        if ($id <= 0) continue;
+        file_put_contents("$dir/$id.json.part", json_encode($pkg)); rename("$dir/$id.json.part", "$dir/$id.json");
+        $n++;
+    }
+    return $n;
+}
+/** Store the live kills the feed kept in files during a downtime import (the history writer, or the feed after). */
+function live_spool_drain(float $until): int {
+    $n = 0;
+    foreach (glob(WL_ROOT . '/data/history/live/*.json') ?: [] as $f) {
+        if (microtime(true) > $until) break;
+        $pkg = json_decode((string)@file_get_contents($f), true);
+        $zkb = $pkg['zkb'] ?? [];
+        $id = (int)($pkg['killID'] ?? $pkg['killmail']['killmail_id'] ?? 0);
+        $km = $pkg['killmail'] ?? null;
+        if (!$km && !empty($zkb['hash']) && $id) $km = esi('GET', "/killmails/$id/{$zkb['hash']}/");
+        if (is_array($km) && (cfg('store_all', true) || km_touches_tracked($km))) { $km['_hash'] = $zkb['hash'] ?? ''; if (km_store($km, $zkb, 'zkb')) $n++; }
+        @unlink($f);
+    }
+    return $n;
+}
 function redisq_listen(int $seconds): int {
     $end = time() + $seconds; $kept = 0; $batch = [];
     $url = cfg('redisq_url') . '?' . http_build_query(['queueID' => cfg('redisq_queue'), 'ttw' => 5]);

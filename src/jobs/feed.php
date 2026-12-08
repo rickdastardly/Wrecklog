@@ -5,6 +5,17 @@ require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
 $lock = fopen(WL_ROOT . '/data/feed.lock', 'c');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
+// Downtime import: the history writer is the database's only writer, so its memory cache stays good (any other
+// process saving anything makes SQLite throw that cache away, and on this kind of disk reading it back is most of
+// the import's time). Live kills are kept in files meanwhile and the writer stores them first, every few seconds.
+if (dt_import()) {
+    @touch(WL_ROOT . '/data/stats/feed_at');
+    upd_run_pending();
+    $n = redisq_spool((int)($argv[1] ?? 55) - 3);
+    if ($n) wl_log("feed: $n live kills handed to the history writer");
+    exit(0);
+}
+live_spool_drain(microtime(true) + 20);   // any left from a downtime import
 kv_set('cron_feed_at', time());
 $start = microtime(true);
 $GLOBALS['WL_PRIO'] = true;   // live kills come first: a running history import steps aside while this saves (db_prio_mark)

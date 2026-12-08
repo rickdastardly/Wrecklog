@@ -300,6 +300,7 @@ function hist_run_par(float $until): array {
                 if ($procs[$d] === null) { $s['error'] = 'Could not start an import worker (proc_open).'; $s['errorAt'] = time(); hist_save($s); break 2; }
             }
             $s['day'] = $day;
+            live_spool_drain(microtime(true) + 5);   // the live kills the feed kept for us go in first
             // this day's chunks, in order, as they come
             // (whatever chunks are there, lowest first: each stands on its own, and one written twice adds nothing twice)
             $did = false;
