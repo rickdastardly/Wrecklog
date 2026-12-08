@@ -69,6 +69,91 @@ function hist_par_release_indexes(): void {
     srv_note(sprintf('Downtime import: page indexes built again (%d) in %.0f s', $n, microtime(true) - $t));
 }
 
+/* ---------- who was on which kill, held back during a downtime import ---------- */
+/*
+ * inv is kept in pilot order, so a kill's dozen rows go into a dozen different places of a table that ends up with
+ * over a billion rows, and each place has to be read in (on spinning disks, a few milliseconds each) and written out
+ * again. That was nearly all of the writer's time. During a downtime import they go onto the end of inv_hold instead,
+ * in the order they come (nothing to look up, nothing moved), and are put in pilot order once, when the import is
+ * done: a new inv is built from the old one and the held rows, front to back (inv_hold_merge). Until then the
+ * imported kills are on the board but not yet on pilot, corp and alliance pages, which nobody sees while it's down.
+ */
+function inv_hold_on(): bool {
+    return db_is_sqlite() && !empty($GLOBALS['WL_HIST_MAX']) && dt_import();
+}
+function inv_hold_make(): void {
+    db()->exec('CREATE TABLE IF NOT EXISTS inv_hold (eid INTEGER NOT NULL, kid INTEGER NOT NULL, r INTEGER NOT NULL)');   // cheap: once per chunk
+}
+function inv_hold_exists(): bool {
+    return db_is_sqlite() && (bool)db_val("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inv_hold'");
+}
+/** Roughly how many rows are held (rows only ever go on the end and come off the front, so the rowids say). */
+function inv_hold_count(): int {
+    if (!inv_hold_exists()) return 0;
+    $r = db_one('SELECT MIN(rowid) lo, MAX(rowid) hi FROM inv_hold');
+    return $r && $r['hi'] !== null ? (int)$r['hi'] - (int)$r['lo'] + 1 : 0;
+}
+/** For the downtime page: what the last step is doing. */
+function inv_merge_note(?array $m): void {
+    $f = WL_ROOT . '/data/stats/merge.json';
+    if ($m === null) { @unlink($f); return; }
+    if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true);
+    @file_put_contents("$f.tmp", json_encode($m)) !== false && @rename("$f.tmp", $f);
+}
+/**
+ * The held rows into inv. $all (the end of a downtime import, nobody else writing): a new inv, built in one go from the
+ * old one and the held rows merged in pilot order, then swapped in; stopped part way, it starts again next time.
+ * Otherwise (the downtime ended before the import did) a slice at a time into inv as it is, until $until, so the
+ * live feed gets its turns. True once nothing is held.
+ */
+function inv_hold_merge(bool $all, float $until = 0): bool {
+    if (!inv_hold_exists()) { inv_merge_note(null); return true; }
+    $p = db();
+    if ($all) {
+        $held = inv_hold_count(); $t = microtime(true);
+        inv_merge_note(['rows' => $held, 'start' => time()]);
+        srv_note(sprintf('Downtime import: putting %s held pilot rows in order (the last step)…', number_format($held)));
+        $p->exec('PRAGMA cache_size = -' . (hist_cache_mb() * 1024));
+        $p->exec('PRAGMA synchronous = OFF');
+        try { $p->exec('PRAGMA threads = 4'); } catch (Throwable $e) {}   // the sort can use more than one core
+        $p->exec('DROP TABLE IF EXISTS inv_new');
+        $p->exec('CREATE TABLE inv_new (eid INTEGER NOT NULL, kid INTEGER NOT NULL, r SMALLINT NOT NULL, PRIMARY KEY (eid, kid, r)) WITHOUT ROWID');
+        db_begin();
+        try {
+            // inv is in order already; only the held rows are sorted, and the two are merged as they go in
+            $p->exec('INSERT OR IGNORE INTO inv_new (eid, kid, r) SELECT eid, kid, r FROM inv UNION ALL SELECT eid, kid, r FROM inv_hold ORDER BY 1, 2, 3');
+            $p->exec('DROP TABLE inv');
+            $p->exec('ALTER TABLE inv_new RENAME TO inv');
+            $p->exec('DROP TABLE inv_hold');
+            db_commit();
+        } catch (Throwable $e) {
+            db_rollback();
+            try { $p->exec('DROP TABLE IF EXISTS inv_new'); } catch (Throwable $e2) {}
+            inv_merge_note(null);
+            srv_note('Downtime import: putting the pilot rows in order stopped (' . $e->getMessage() . '); it starts again on the next run');
+            throw $e;
+        }
+        inv_merge_note(null);
+        db_wal_tend(true);
+        srv_note(sprintf('Downtime import: %s pilot rows put in order in %.0f min', number_format($held), (microtime(true) - $t) / 60));
+        return true;
+    }
+    do {
+        $lo = db_val('SELECT MIN(rowid) FROM inv_hold');
+        if ($lo === null) { $p->exec('DROP TABLE IF EXISTS inv_hold'); inv_merge_note(null); return true; }
+        $hi = (int)$lo + 199999;
+        db_begin();
+        try {
+            db_q('INSERT OR IGNORE INTO inv (eid, kid, r) SELECT eid, kid, r FROM inv_hold WHERE rowid BETWEEN ? AND ? ORDER BY 1, 2, 3', [(int)$lo, $hi]);
+            db_q('DELETE FROM inv_hold WHERE rowid BETWEEN ? AND ?', [(int)$lo, $hi]);
+            db_commit();
+        } catch (Throwable $e) { db_rollback(); throw $e; }
+        db_wal_tend();
+        db_yield(200);
+    } while (microtime(true) < $until);
+    return false;
+}
+
 /* ---------- a worker: one day into chunk files ---------- */
 function hist_work_day(string $day): int {
     gc_disable();
@@ -177,8 +262,11 @@ function hist_par_apply(array $c): int {
             foreach ($ch as $r) { if (isset($have[(int)$r[0]])) continue; array_push($args, ...$r); $args[] = $raw[(int)$r[0]]; $n++; }
             if ($args) $p->prepare("$verb INTO killmails ($cols) VALUES " . implode(',', array_fill(0, count($args) / count(KM_COLS), $ph)))->execute($args);
         }
+        // who was on each kill: during a downtime import, onto the end of inv_hold (see inv_hold_on)
+        $into = "$verb INTO inv";
+        if (inv_hold_on()) { inv_hold_make(); $into = 'INSERT INTO inv_hold'; }
         $inv = $c['inv']; $args = []; $k = 0;
-        $put = function () use (&$args, &$k, $p, $verb) { if ($k) $p->prepare("$verb INTO inv (eid, kid, r) VALUES " . implode(',', array_fill(0, $k, '(?,?,?)')))->execute($args); $args = []; $k = 0; };
+        $put = function () use (&$args, &$k, $p, $into) { if ($k) $p->prepare("$into (eid, kid, r) VALUES " . implode(',', array_fill(0, $k, '(?,?,?)')))->execute($args); $args = []; $k = 0; };
         for ($i = 0, $m = count($inv); $i < $m; $i += 3) {
             if (isset($have[$inv[$i + 1]])) continue;
             $args[] = $inv[$i]; $args[] = $inv[$i + 1]; $args[] = $inv[$i + 2];

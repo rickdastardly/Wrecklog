@@ -472,7 +472,7 @@ function now_panel(string $scope = '', string $ck = 'nowpanel'): array {
         $hot[] = ['id' => (int)$r['s'], 'name' => $sy['name'] ?? '?', 'sec' => (float)($sy['sec'] ?? 0), 'region' => $sy['region'] ?? '', 'n' => (int)$r['n'], 'isk' => (float)$r['isk']];
     }
     $d = ['hours' => array_values($hours), 'fights' => $f, 'hot' => $hot];
-    kv_set($ck, ['at' => time(), 'd' => $d]);
+    if (!dt_import()) db_soft(fn() => kv_set($ck, ['at' => time(), 'd' => $d]));   // during a downtime import the history writer is the only writer
     return $d;
 }
 

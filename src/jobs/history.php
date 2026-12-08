@@ -49,6 +49,14 @@ if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['c
 $dt = dt_get();
 // the page indexes go back before anyone browses again: at the end of the import, or once the downtime is over
 if (kv_get('late_ix_held') && (hist_status()['complete'] || !dt_import())) hist_par_release_indexes();
-if ($dt && $dt['end'] === null && (int)$dt['start'] <= time() && hist_status()['complete']) dt_end('the history import is complete');
+// and the pilot rows the import held back (inv_hold_on) go into place: all at once at the end of the import, while the
+// site is still down; a slice every run if the downtime ended first
+if (db_is_sqlite() && inv_hold_exists()) {
+    try {
+        if (dt_import() && hist_status()['complete']) inv_hold_merge(true);
+        elseif (!dt_import()) inv_hold_merge(false, microtime(true) + max(5, $budget * 0.3));
+    } catch (Throwable $e) { wl_log('history: held pilot rows: ' . $e->getMessage()); }
+}
+if ($dt && $dt['end'] === null && (int)$dt['start'] <= time() && hist_status()['complete'] && !inv_hold_exists()) dt_end('the history import is complete');
 if ($s['kills'] > $before['kills']) wl_log('history: ' . ($s['kills'] - $before['kills']) . ' kills stored, now back to ' . ($s['oldest'] ?? '?'));
 if (PHP_SAPI === 'cli' && in_array('-v', $argv, true)) echo json_encode(hist_status() + ['flatOut' => !empty($GLOBALS['WL_HIST_MAX']), 'jit' => function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false)], JSON_PRETTY_PRINT), "\n";
