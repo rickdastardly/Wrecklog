@@ -1776,6 +1776,13 @@ function killFetch(id) {
   if (killPre.size > 30) killPre.delete(killPre.keys().next().value);
   return p;
 }
+/* the same for pilots, corps and alliances: their page's data starts loading on hover (kept 30 seconds by api()) */
+let preE = 0;
+['pointerover', 'focusin'].forEach(t => addEventListener(t, e => {
+  const a = e.target.closest?.('a[href^="#/character/"], a[href^="#/corporation/"], a[href^="#/alliance/"]'); if (!a) return;
+  const m = /^#\/(character|corporation|alliance)\/(\d+)$/.exec(a.getAttribute('href')); clearTimeout(preE);
+  if (m) preE = setTimeout(() => api('entity', {kind: m[1], id: m[2]}).catch(() => {}), t === 'pointerover' ? 140 : 0);
+}, {passive: true}));
 ['pointerover', 'touchstart', 'focusin'].forEach(t => addEventListener(t, e => {
   const a = e.target.closest?.('a[href^="#/kill/"]'); if (!a) return;
   const id = +a.getAttribute('href').slice(7); clearTimeout(preT);
@@ -2285,7 +2292,16 @@ async function loadMe() {
 
 /* ---------- router ---------- */
 let lastPath = null;
+/* a thin bar along the top while a page is on its way: shown only if it takes more than a moment */
+const ldBar = (() => { const b = document.createElement('div'); b.id = 'ldbar'; b.setAttribute('aria-hidden', 'true'); document.body.prepend(b); return b; })();
+let ldT = 0, ldN = 0;
+function ldStart() { const n = ++ldN; clearTimeout(ldT); ldT = setTimeout(() => { if (n === ldN) ldBar.className = 'on'; }, 120); return n; }
+function ldDone(n) { if (n !== ldN) return; clearTimeout(ldT); if (ldBar.className === 'on') { ldBar.className = 'done'; setTimeout(() => { if (n === ldN) ldBar.className = ''; }, 350); } }
 async function route() {
+  const ld = ldStart();
+  try { await routeGo(); } finally { ldDone(ld); }
+}
+async function routeGo() {
   const raw = location.hash.replace(/^#\/?/, ''), [path, qs] = raw.split('?'), q = new URLSearchParams(qs || ''), p = path.split('/').filter(Boolean);
   const S = sv(); if (S) S.setActive(false);
   if (p[0] !== 'kill') cur = null;
