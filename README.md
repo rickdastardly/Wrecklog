@@ -143,11 +143,14 @@ PHP needs the `curl`, `openssl`, `pdo_sqlite` (or `pdo_mysql`) and `mbstring` ex
 
 `cron/history.php` downloads one day of killmails at a time from EVE Ref (`data.everef.net/killmails`). It starts with yesterday and works back to `history_from` (2007-12-05 by default), so recent years are there first. The site admin page shows its progress and has Pause and "Import back to" controls.
 
-- **How long:** about one day of history per minute from cron, so a year takes roughly 6 hours and everything since 2007 takes several days. Over SSH you can speed it up by running it for an hour at a time with `php cron/history.php 3600`.
+- **How long:** it depends mostly on the disk. The admin page shows the pace in killmails a minute and how long the rest will take at that pace.
+- **Fast import:** Site admin › History import › **Import faster** lets the job work for 10 minutes at a time instead of about 40 seconds a minute, in bigger batches, with 256 MB of database cache. Pages still load meanwhile; saving something can take a moment longer. **Back to steady** returns to the normal pace. Over SSH you can also run it by hand for an hour at a time with `php cron/history.php 3600`.
+- **Downloads ahead:** the next two days download while the current one is being stored.
+- **On Windows:** Microsoft Defender scans every file Wrecklog writes, including the database. Excluding the data folder speeds the import up noticeably: `Add-MpPreference -ExclusionPath "C:\wrecklog\data"` in an administrator PowerShell. Only do this if nothing else puts files in that folder.
 - **Rankings after upgrading to 1.7.0:** kills stored before 1.7.0 are counted into the rankings by the same job, a little each minute alongside the import. Until it finishes, pages say how far it has got.
 - **How big:** see "Storage" below. Roughly 5–6 GB per year of recent history and on the order of 100 GB for everything since 2007. To start smaller, set `history_from` to something like `2024-01-01`; you can move it further back later from the admin page.
 - **Values:** EVE Ref's archives are CCP's killmails without zKillboard's ISK values, so imported kills are valued at today's market prices. zKillboard "points" are blank for them.
-- **Unpacking:** the archives are `.tar.bz2`. PHP's `bz2` extension does it; without it, the `tar` command is used. The admin page checks which one works.
+- **Unpacking:** the archives are `.tar.bz2`, read straight from the archive as a stream (PHP's `bz2` extension, or the `bzip2` command), so a day of tens of thousands of killmails is never unpacked into files on disk. Without either, the `tar` command unpacks them instead. The admin page checks which one works.
 
 On cPanel, add these under **Cron Jobs** and use the full path to PHP your host gives you (for example `/usr/local/bin/php`).
 

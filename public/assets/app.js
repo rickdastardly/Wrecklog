@@ -1940,6 +1940,11 @@ async function updWatch() {
 let updTimer = null;
 function pollUpd() { updWatch(); }
 
+/** How long the rest of the history import takes, in words: "3 days", "7 hours", "40 minutes". */
+function histEta(secs) {
+  const m = secs / 60, h = m / 60, d = h / 24;
+  return d >= 2 ? `${Math.round(d)} days` : h >= 2 ? `${Math.round(h)} hours` : `${Math.max(1, Math.round(m))} minutes`;
+}
 function histPanel(h) {
   if (!h || !h.enabled) return `<div class="ph">Full history import</div><p class="sub" style="padding:12px 14px;margin:0">Off. Set <code>history_import</code> to <code>true</code> in src/config.php to import every killmail since ${'2007'}.</p>`;
   const pct = Math.min(100, h.days / h.totalDays * 100);
@@ -1948,7 +1953,10 @@ function histPanel(h) {
    <div class="st"><div class="pbar" style="height:10px;margin-bottom:12px"><i style="width:${pct}%"></i></div>
     <div class="grid2 g4"><div><b class="num">${n0(h.kills)}</b><span>Killmails imported${h.expected ? ' of about ' + n0(h.expected) : ''}</span></div><div><b class="num">${n0(h.days)} / ${n0(h.totalDays)}</b><span>Days done</span></div><div><b class="num">${h.oldest ? esc(h.oldest) : '—'}</b><span>Covered back to</span></div><div><b class="num">${esc(h.from)}</b><span>Importing back to</span></div></div>
     ${h.error ? `<div class="flash err">${esc(h.error)}</div>` : ''}
-    <p class="sub" style="margin:12px 0">Every killmail from EVE Ref's daily archives, newest days first, at roughly one day per minute from the history cron job. Live kills keep arriving from zKillboard meanwhile. Imported kills are valued at today's market prices.</p>
+    ${h.rate && !h.complete ? `<p class="hrate"><b class="num">${n0(Math.round(h.rate * 60))}</b> killmails a minute${h.expected > h.kills ? ` · about <b>${histEta((h.expected - h.kills) / h.rate)}</b> to go at this pace` : ''}</p>` : ''}
+    <p class="sub" style="margin:12px 0">Every killmail from EVE Ref's daily archives, newest days first, read straight from each day's archive. Live kills keep arriving from zKillboard meanwhile. Imported kills are valued at today's market prices.</p>
+    ${h.complete ? '' : `<div class="hfast"><div><b>${h.fast ? 'Fast import is on' : 'Fast import'}</b><p class="sub">${h.fast ? 'The history job works for 10 minutes at a time instead of about 40 seconds a minute, in bigger batches, with more memory for the database. Pages still load; saving something can take a moment longer while it runs.' : 'Let the history job work almost non-stop, in bigger batches, until the import is done. Pages still load; saving something can take a moment longer while it runs.'}</p></div>
+     <button class="btn${h.fast ? '' : ' pri'}" type="button" data-hist="${h.fast ? 'steady' : 'fast'}">${h.fast ? 'Back to steady' : 'Import faster'}</button></div>`}
     <form class="extl" id="histf"><button class="btn" type="button" data-hist="${h.paused ? 'resume' : 'pause'}">${h.paused ? 'Resume' : 'Pause'}</button>
      <label class="sub" style="display:flex;gap:6px;align-items:center">Import back to <input type="date" name="from" min="2007-12-05" value="${esc(h.from)}" class="msel"></label><button class="btn" type="submit">Set</button><span class="sub" id="histm" role="status"></span></form></div>`;
 }
@@ -2070,8 +2078,8 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
   if (d.update.requested || d.update.running) pollUpd();
   const hf = $('#histf');
   if (hf) {
-    $$('[data-hist]', hf).forEach(b => b.onclick = async () => { await post('admin_history', {do: b.dataset.hist}); viewAdmin(); });
-    hf.onsubmit = async ev => { ev.preventDefault(); try { await post('admin_history', {do: 'from', from: hf.from.value}); viewAdmin(); } catch (x) { $('#histm').textContent = x.message; } };
+    $$('[data-hist]').forEach(b => b.onclick = async () => { await post('admin_history', {do: b.dataset.hist}); viewAdmin('history'); });
+    hf.onsubmit = async ev => { ev.preventDefault(); try { await post('admin_history', {do: 'from', from: hf.from.value}); viewAdmin('history'); } catch (x) { $('#histm').textContent = x.message; } };
   }
   $$('[data-bf]').forEach(b => b.onclick = async () => { await post('admin_board', {board: +b.dataset.bf, do: 'backfill'}); b.textContent = 'Queued'; b.disabled = true; });
   $$('[data-bd]').forEach(b => b.onclick = async () => { if (!confirm('Remove this board and its notes? Killmails stay stored.')) return; await post('admin_board', {board: +b.dataset.bd, do: 'delete'}); viewAdmin(); });

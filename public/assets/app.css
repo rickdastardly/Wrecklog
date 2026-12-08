@@ -1161,3 +1161,9 @@ html.cb .br{--bA:#5fb4d6;--bB:#f0e442}
  .btr{grid-template-columns:minmax(0,1fr)}.btt{justify-items:start;order:-1}.btr>span:empty{display:none}.bty{grid-template-columns:32px minmax(0,1fr) 3em 3em 5.5em}}
 @media(max-width:600px){.bp{grid-template-columns:36px minmax(0,1fr) auto 24px;gap:2px 8px;padding:5px 6px}.bp>.brl:last-child{display:none}.bp .th{width:36px;height:36px}
  .bpv>span:first-child{display:grid;justify-items:end}.brtabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.brtabs a{flex:none}}
+
+/* history import: pace, and fast import */
+.hrate{margin:12px 0 4px;font-size:0.9375rem}.hrate b{color:var(--hi)}
+.hfast{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:10px 12px;margin:0 0 12px;border:1px solid var(--ln2);border-left:3px solid var(--ac);background:color-mix(in srgb,var(--ac) 7%,var(--pa))}
+.hfast p{margin:2px 0 0;max-width:70ch}.hfast .btn{flex:none}
+@media(max-width:600px){.hfast{flex-direction:column;align-items:flex-start}}

@@ -372,6 +372,7 @@ try {
             $s = hist_state();
             $do = (string)($body['do'] ?? '');
             if ($do === 'pause' || $do === 'resume') $s['paused'] = $do === 'pause';
+            elseif ($do === 'fast' || $do === 'steady') $s['fast'] = $do === 'fast';
             elseif ($do === 'from') {
                 $f = (string)($body['from'] ?? '');
                 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $f) || $f < '2007-12-05' || $f > gmdate('Y-m-d')) fail('Pick a date between 2007-12-05 and today.');
