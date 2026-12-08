@@ -1191,3 +1191,11 @@ a.trow[href^="#/kill/"]:hover,a.lrow:hover,.btk:hover,a.bty:hover,.bp:hover{back
 .bp.lost:hover{background-color:color-mix(in srgb,var(--loss,#c0392b) 32%,transparent)}
 html.rm .krow,html.rm .mvc{transition:none}html.rm .mvc:hover{transform:none}
 html.hc .krow:hover{outline:2px solid var(--hi);outline-offset:-2px}
+
+/* page loading: a thin bar along the top, and the "Loading…" text only once a page is actually slow */
+#ldbar{position:fixed;top:0;left:0;right:0;height:3px;z-index:200;pointer-events:none;transform:scaleX(0);transform-origin:0 50%;background:linear-gradient(90deg,var(--ac),var(--ac2,var(--ac)));box-shadow:0 0 8px var(--ac);opacity:0}
+#ldbar.on{opacity:1;animation:ldgo 8s cubic-bezier(.1,.7,.2,1) forwards}
+#ldbar.done{opacity:0;transform:scaleX(1);transition:opacity .3s .05s}
+@keyframes ldgo{from{transform:scaleX(.05)}to{transform:scaleX(.92)}}
+.skel{animation:skin .2s .3s both}@keyframes skin{from{opacity:0}to{opacity:1}}
+html.rm #ldbar.on{animation:none;transform:scaleX(.6)}html.rm .skel{animation:none}

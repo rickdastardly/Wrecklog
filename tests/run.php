@@ -1061,6 +1061,10 @@ ok(str_contains($cssS, 'body.has-bg .krow:hover,body.has-bg .krow:focus-visible{
 ok(str_contains(file_get_contents("$root/src/db.php"), "\$busy = @filemtime(\$f) >= time() - 3;") && str_contains(file_get_contents("$root/public/api.php"), 'db_page_live();'), 'background writers pause longer while pages are being asked for, so a page that saves something gets in');
 ok(str_contains(file_get_contents("$root/src/ingest.php"), "foreach (\$later as [\$id, \$h, \$zkb]) queue_add(\$id, \$h, \$zkb, 'zkb', 2, \$tag);"), 'a history page queues its 200 mails in one transaction');
 
+$jsF = file_get_contents("$root/public/assets/app.js");
+ok(str_contains($jsF, "try { await routeGo(); } finally { ldDone(ld); }") && str_contains(file_get_contents("$root/public/assets/app.css"), '.skel{animation:skin .2s .3s both}') && str_contains($jsF, "api('entity', {kind: m[1], id: m[2]})"),
+    'a thin loading bar on slow pages, no "Loading…" flash on quick ones, and pilot and corp pages start loading on hover');
+
 echo "Front page: reasons to come back\n";
 $fb = front_build();
 $topT = (int)db_val('SELECT MAX(t) FROM killmails WHERE public = 1 AND npc = 0');
