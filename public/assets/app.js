@@ -1433,11 +1433,14 @@ async function viewBattle(key, q) {
 }
 
 /* ---------- kill page: fitting wheel laid out like the client's fitting window ---------- */
-const GRP = {hi: {c: -90, col: '#5fb4d6'}, mid: {c: 0, col: '#d6a446'}, lo: {c: 90, col: '#8fb86a'}, rig: {c: 150, col: '#a98bd6'}, sub: {c: -165, col: '#d07a5a'}, drone: {c: 180, col: '#7fd1c0'}};
-const GK = ['hi', 'mid', 'lo', 'rig', 'sub', 'drone'];
-const SLOT_C = {hi: '#5fb4d6', mid: '#d6a446', lo: '#8fb86a', rig: '#a98bd6', sub: '#c8d0d7'};
-const SL = {hi: 'High slot', mid: 'Mid slot', lo: 'Low slot', rig: 'Rig slot', sub: 'Subsystem', drone: 'Drone bay', fighter: 'Fighter bay', cargo: 'Cargo', implant: 'Implant', hold: 'Other hold', other: 'Other'};
-const SLG = {hi: 'High slots', mid: 'Mid slots', lo: 'Low slots', rig: 'Rig slots', sub: 'Subsystems', drone: 'Drone bay', fighter: 'Fighter bay', cargo: 'Cargo', implant: 'Implants', hold: 'Other holds', other: 'Other'};
+// a pod's wheel holds its implants: attribute enhancers (slots 1-5) along the top, hardwirings (slots 6-10) along the bottom
+const GRP = {hi: {c: -90, col: '#5fb4d6'}, mid: {c: 0, col: '#d6a446'}, lo: {c: 90, col: '#8fb86a'}, rig: {c: 150, col: '#a98bd6'}, sub: {c: -165, col: '#d07a5a'}, drone: {c: 180, col: '#7fd1c0'},
+  imp: {c: -90, col: '#d6a446'}, hw: {c: 90, col: '#5fb4d6'}};
+const GK = ['hi', 'mid', 'lo', 'rig', 'sub', 'drone', 'imp', 'hw'];
+const SLOT_C = {hi: '#5fb4d6', mid: '#d6a446', lo: '#8fb86a', rig: '#a98bd6', sub: '#c8d0d7', imp: '#d6a446', hw: '#5fb4d6'};
+const SL = {hi: 'High slot', mid: 'Mid slot', lo: 'Low slot', rig: 'Rig slot', sub: 'Subsystem', drone: 'Drone bay', fighter: 'Fighter bay', cargo: 'Cargo', implant: 'Implant', imp: 'Implant slot', hw: 'Hardwiring slot', hold: 'Other hold', other: 'Other'};
+const SLG = {hi: 'High slots', mid: 'Mid slots', lo: 'Low slots', rig: 'Rig slots', sub: 'Subsystems', drone: 'Drone bay', fighter: 'Fighter bay', cargo: 'Cargo', implant: 'Implants', imp: 'Implants, slots 1–5', hw: 'Hardwirings, slots 6–10', hold: 'Other holds', other: 'Other'};
+const isPod = k => k.ship.id === 670 || k.ship.id === 33328 || k.ship.group === 'Capsule';
 const SP = 12.6, RR = 45;
 const pt = (a, r) => [50 + r * Math.cos(a * Math.PI / 180), 50 + r * Math.sin(a * Math.PI / 180)];
 const arc = (r, a0, a1) => { const [x0, y0] = pt(a0, r), [x1, y1] = pt(a1, r); return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`; };
@@ -1448,12 +1451,17 @@ const sv = () => window.SV && window.SV.ok ? window.SV : null;
 
 function buildFit(k) {
   const mods = [], charges = [];
-  k.items.forEach((it, i) => { it.i = i; it.st = it.qd > 0 ? 'o' : 'x'; it.q = it.qd + it.qx; (it.charge && GK.includes(it.slot) && it.slot !== 'drone' ? charges : mods).push(it); });
+  const pod = isPod(k);
+  k.items.forEach((it, i) => { it.i = i; it.st = it.qd > 0 ? 'o' : 'x'; it.q = it.qd + it.qx;
+    // on a pod, implants with a known slot go on the wheel: 1-5 on the top arc, 6-10 on the bottom
+    if (pod && it.slot === 'implant' && it.ix != null) { it.slot = it.ix < 5 ? 'imp' : 'hw'; it.ix = it.ix % 5; }
+    (it.charge && GK.includes(it.slot) && it.slot !== 'drone' ? charges : mods).push(it); });
   charges.forEach(c => { const m = mods.find(m => m.flag === c.flag && !m.charge && GK.includes(m.slot)); if (m) m.c = c; else mods.push(c); });
-  const fit = mods.filter(m => ['hi', 'mid', 'lo', 'rig', 'sub'].includes(m.slot));
+  const fit = mods.filter(m => ['hi', 'mid', 'lo', 'rig', 'sub', 'imp', 'hw'].includes(m.slot));
   const drones = mods.filter(m => m.slot === 'drone');
   drones.forEach((d, j) => d.dix = j);
-  const lay = {...k.layout, drone: Math.min(5, drones.length)};
+  // a pod has no fitting slots, only its ten implant slots
+  const lay = pod ? {imp: 5, hw: 5} : {...k.layout, drone: Math.min(5, drones.length)};
   return {fit, drones, lay};
 }
 function layout(k) {
@@ -1509,7 +1517,7 @@ function factsHTML(k) {
   const L = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && isLauncher(m)).length, T = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && !isLauncher(m)).length;
   return `<h3>Killmail</h3><div class="grid2">${g(n0(k.victim.damage), 'Damage taken') + g(k.attackers.length, 'Pilots involved') + g(esc(top?.char?.name || top?.ship?.name || '—'), `Top damage · ${top ? (top.dmg / tot * 100).toFixed(1) : 0}%`) + g((npc / tot * 100).toFixed(1) + '%', 'Damage from NPCs') + g(k.points || '—', 'zKillboard points') + g(esc(k.near || '—'), 'Nearest celestial')}</div>
   <h3>Value</h3>${k.breakdown ? valBar(k) : ''}<div class="grid2">${g(isk(k.value.hull), 'Hull (market average)') + g(isk(k.value.fitted), 'Fitted value')}<div><b class="num" style="color:var(--killt)">${isk(k.value.dropped)}</b><span>Dropped</span></div><div><b class="num" style="color:var(--losst)">${isk(k.value.destroyed)}</b><span>Destroyed</span></div></div>
-  <h3>Fit</h3><div class="grid2">${g(T + (k.hull.turrets != null ? ' / ' + k.hull.turrets : ''), 'Turrets fitted / hardpoints') + g(L + (k.hull.launchers != null ? ' / ' + k.hull.launchers : ''), 'Launchers fitted / hardpoints')}<div style="grid-column:1/-1"><span>${used || 'No fitted modules on this mail.'}</span></div></div>
+  <h3>${isPod(k) ? 'Implants' : 'Fit'}</h3>${isPod(k) ? `<div class="grid2">${g(k.fit.filter(m => m.slot === 'imp').length + ' / 5', SLG.imp) + g(k.fit.filter(m => m.slot === 'hw').length + ' / 5', SLG.hw)}</div>` : `<div class="grid2">${g(T + (k.hull.turrets != null ? ' / ' + k.hull.turrets : ''), 'Turrets fitted / hardpoints') + g(L + (k.hull.launchers != null ? ' / ' + k.hull.launchers : ''), 'Launchers fitted / hardpoints')}<div style="grid-column:1/-1"><span>${used || 'No fitted modules on this mail.'}</span></div></div>`}
   ${hullHTML(k)}`;
 }
 /** The victim's other recent losses and the final blow pilot's other recent kills. */
@@ -1562,7 +1570,7 @@ function hullHTML(k) {
 }
 function itemsHTML(k) {
   const by = g => k.items.filter(m => m.slot === g).sort((a, b) => a.flag - b.flag || a.charge - b.charge);
-  const order = ['hi', 'mid', 'lo', 'rig', 'sub', 'drone', 'fighter', 'cargo', 'implant', 'hold', 'other'];
+  const order = ['imp', 'hw', 'hi', 'mid', 'lo', 'rig', 'sub', 'drone', 'fighter', 'cargo', 'implant', 'hold', 'other'];
   const row = m => `<button type="button" class="it ${m.st}${m.charge ? ' chg' : ''}" data-i="${m.i}"><span class="iic">${iconOf(m, 32)}</span><span>${esc(m.name)}${m.in ? ` <span class="sub">in ${esc(m.in)}</span>` : ''}${m.bpc ? ' <span class="sub">(copy)</span>' : ''}</span><span class="num">${m.q > 1 ? '×' + n0(m.q) : ''}</span><span class="num" style="text-align:right">${isk(m.price * m.q)}</span></button>`;
   return `<div class="it" style="font-weight:600;color:var(--hi)"><span class="iic">${im(pic.icon(k.ship.id, 32), 30, '', 'mi')}</span><span>${esc(k.ship.name)}</span><span></span><span class="num" style="text-align:right">${isk(k.value.hull)}</span></div>` +
     order.map(g => { const ms = by(g); return ms.length ? `<div class="ig">${SLG[g]}</div>` + ms.map(row).join('') : ''; }).join('') +
@@ -1594,6 +1602,7 @@ function eft(k) {
   return [`[${k.ship.name}, ${who}'s ${k.ship.name}]`, ...by('lo').map(line), '', ...by('mid').map(line), '', ...by('hi').map(line), '', ...by('rig').map(line), '', ...by('sub').map(line), '', ...k.drones.map(m => `${m.name} x${m.q}`), '', ...k.items.filter(m => m.slot === 'cargo').map(m => `${m.name} x${m.q}`)].join('\n').replace(/\n{3,}/g, '\n\n');
 }
 function hpPips(k) {
+  if (isPod(k)) return '';
   const L = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && isLauncher(m)).length, T = k.fit.filter(m => m.slot === 'hi' && isWeapon(m) && !isLauncher(m)).length;
   const row = (n, of, lbl, svg) => (n || of) ? `<div class="hpr" title="${n} of ${of || n} ${lbl}">${svg}<span>${'<i></i>'.repeat(n)}${'<i style="opacity:.25"></i>'.repeat(Math.max(0, (of || 0) - n))}</span></div>` : '';
   return row(T, k.hull.turrets, 'turret hardpoints used', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="15" r="5"/><path d="M12 10V3M9 10V5M15 10V5"/></svg>') + row(L, k.hull.launchers, 'launcher hardpoints used', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2c3 3 4 7 4 12l-4 3-4-3c0-5 1-9 4-12z"/></svg>');

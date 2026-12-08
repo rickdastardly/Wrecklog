@@ -304,6 +304,20 @@ km_store($drop, ['hash' => str_repeat('c', 40), 'totalValue' => 3e8, 'points' =>
 $cy = $tplK; $cy['killmail_id'] = 990000011; $cy['killmail_time'] = gmdate('Y-m-d\TH:i:s\Z', time() - 3 * 86400);
 $cy['victim']['items'] = [['item_type_id' => 28646, 'flag' => 27, 'quantity_destroyed' => 1, 'singleton' => 0], ['item_type_id' => 11578, 'flag' => 28, 'quantity_destroyed' => 1, 'singleton' => 0]];
 km_store($cy, ['hash' => str_repeat('d', 40), 'totalValue' => 2e8, 'points' => 1, 'solo' => false, 'npc' => false], 'zkb');
+// a pod: implants by their slot number (attribute 331), attribute enhancers 1-5 on top, hardwirings 6-10 below
+db_q('INSERT OR REPLACE INTO groups_ (id, name, category_id) VALUES (9930, ?, 20)', ['Cyberimplant']);
+foreach ([[9930001, 'Test Memory Augmentation', 1], [9930007, 'Test Hardwiring', 7]] as [$tid, $tn, $sl])
+    db_q('INSERT OR REPLACE INTO types (id, name, group_id, attrs, updated) VALUES (?, ?, 9930, ?, ?)', [$tid, $tn, json_encode(['331' => $sl, 'mg' => 0, 'd2' => 1]), time()]);
+$pod = $tplK; $pod['killmail_id'] = 990000012; $pod['killmail_time'] = gmdate('Y-m-d\TH:i:s\Z', time() - 4 * 86400);
+$pod['victim']['ship_type_id'] = 670;
+$pod['victim']['items'] = [['item_type_id' => 9930001, 'flag' => 89, 'quantity_destroyed' => 1, 'singleton' => 0], ['item_type_id' => 9930007, 'flag' => 89, 'quantity_dropped' => 1, 'singleton' => 0]];
+km_store($pod, ['hash' => str_repeat('e', 40), 'totalValue' => 1e7, 'points' => 1, 'solo' => false, 'npc' => false], 'zkb');
+$pi = array_values(array_filter(kill_page(990000012, null)['items'], fn($i) => $i['slot'] === 'implant'));
+usort($pi, fn($a, $b) => $a['ix'] <=> $b['ix']);
+ok(count($pi) === 2 && $pi[0]['ix'] === 0 && $pi[1]['ix'] === 6, 'pod implants keep their slot numbers (1 and 7)');
+$appJs = file_get_contents("$root/public/assets/app.js");
+ok(str_contains($appJs, 'isPod') && str_contains($appJs, "imp: {c: -90") && str_contains($appJs, "hw: {c: 90"), 'pod wheel: implants on top, hardwirings below');
+kill_delete([990000012]); db_q('DELETE FROM types WHERE id IN (9930001, 9930007)'); db_q('DELETE FROM groups_ WHERE id = 9930');
 db_q("DELETE FROM kv WHERE k LIKE 'threat:%'");
 $th = threat_profile('character', 825291091, true);
 $labels = array_column($th['tags'], 'label');
@@ -1142,7 +1156,19 @@ if (db_is_sqlite()) {
     kv_set('softtest', ['ok' => 1]); ok(kv_get('softtest') === ['ok' => 1] && db_val("SELECT COUNT(*) FROM kv WHERE k = 'lockholder'") == 0, 'and saves normally once it is free'); db_q("DELETE FROM kv WHERE k LIKE 'softtest%'");
 }
 $hist = file_get_contents("$root/src/history.php");
-ok(str_contains($hist, '$slice = $fast ? 1.0 : 0.25; $pause = $fast ? 10 : 40;') && str_contains($hist, 'if (microtime(true) - $t0 > $slice) { stat_flush(); db_commit(); db_yield($pause); db_begin();') && str_contains(file_get_contents("$root/src/db.php"), "PRAGMA mmap_size"), 'the history import commits every quarter second and pauses, so pages get their turn; reads use memory-mapped pages');
+// live kills come first: the feed leaves a mark while it waits for or holds the write lock, and imports step aside
+$pm = WL_ROOT . "/data/stats/prio"; @unlink($pm);
+$GLOBALS['WL_PRIO'] = true; db_begin(); clearstatcache(); $marked = is_file($pm); db_commit(); clearstatcache(); $cleared = !is_file($pm);
+db_prio(function () use ($pm, &$inPrio) { clearstatcache(); $inPrio = is_file($pm); }); clearstatcache(); $afterPrio = !is_file($pm);
+$selfWant = db_prio_wanted(); unset($GLOBALS['WL_PRIO']);
+ok($marked && $cleared && $inPrio && $afterPrio && !$selfWant, 'the feed marks its writes for other jobs, and clears the mark when done');
+usleep(60000); touch($pm); $want = db_prio_wanted();
+usleep(60000); touch($pm, time() - 60); clearstatcache(); $stale = db_prio_wanted();
+@unlink($pm); usleep(60000);
+ok($want && !$stale && !db_prio_wanted(), "other jobs see the mark; one left over from a stopped feed is ignored");
+$histFeed = file_get_contents("$root/src/jobs/feed.php");
+ok(str_contains($histFeed, "\$GLOBALS['WL_PRIO'] = true") && str_contains(file_get_contents("$root/src/esi.php"), "db_batch(function () use (\$res)"), 'the feed job takes priority; names are saved in one go');
+ok(str_contains($hist, '$slice = $fast ? 1.0 : 0.25; $pause = $fast ? 10 : 40;') && str_contains($hist, '> $slice || ($el > .02 && db_prio_wanted())) { stat_flush(); db_commit(); db_yield($pause); db_begin();') && str_contains(file_get_contents("$root/src/db.php"), "PRAGMA mmap_size"), 'the history import commits every quarter second and pauses, so pages get their turn; reads use memory-mapped pages');
 ok(str_contains($js, 'const API_TTL = {') && str_contains($js, 'apiCache.clear();') && str_contains($js, "if (a === 'pull') apiCache.clear();"), 'pages already seen open instantly for a short while (cleared by any change)');
 $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true) - 0.25;
 @unlink(srv_dir() . '/req-' . gmdate('YmdH') . '.tsv');

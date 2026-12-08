@@ -44,7 +44,8 @@ function names_need(array $ids): void {
 function names_ask(array $ids, int $depth = 0): void {
     $res = esi_quiet('POST', '/universe/names', $ids);
     if (is_array($res)) {
-        foreach ($res as $r) db_upsert('names', ['id' => $r['id'], 'cat' => $r['category'], 'name' => $r['name'], 'updated' => time()], ['id']);
+        // up to 1000 names: saved together, so a background job takes its turn at the database once, not once per name
+        db_batch(function () use ($res) { foreach ($res as $r) db_upsert('names', ['id' => $r['id'], 'cat' => $r['category'], 'name' => $r['name'], 'updated' => time()], ['id']); });
         return;
     }
     if ($res === false) return;   // ESI is down or busy: try again another time
@@ -108,7 +109,7 @@ function entity_info(string $kind, int $id): ?array {
 /* ---------- types, groups, systems ---------- */
 /* dogma attributes kept per type: slot counts, hardpoints, hull base stats, resonances, subsystem slot modifiers */
 const DOGMA_KEEP = [14, 13, 12, 1137, 1367, 101, 102, 1374, 1375, 1376, 263, 265, 9, 482, 37, 552, 76, 192, 48, 11, 283, 1271, 4,
-    271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 111, 109, 1154, 633, 1692];
+    271, 274, 273, 272, 267, 270, 269, 268, 113, 110, 111, 109, 1154, 633, 1692, 331];   // 331: which implant slot (1-10)
 /* meta groups (attribute 1692): what kind of module it is, shown as a small tag on fits */
 const META_GROUPS = [1 => 'Tech I', 2 => 'Tech II', 3 => 'Storyline', 4 => 'Faction', 5 => 'Officer', 6 => 'Deadspace', 14 => 'Tech III',
     15 => 'Abyssal', 17 => 'Premium', 19 => 'Limited Time', 52 => 'Structure Faction', 53 => 'Structure Tech II', 54 => 'Structure Tech I'];
@@ -118,19 +119,20 @@ function type_attrs(array $t): array {
     foreach ($t['dogma_attributes'] ?? [] as $a) if (in_array((int)$a['attribute_id'], DOGMA_KEEP, true)) $attrs[(int)$a['attribute_id']] = $a['value'];
     if (isset($t['capacity'])) $attrs['cargo'] = $t['capacity'];
     $attrs['mg'] = (int)($attrs[1692] ?? 0);
+    $attrs['d2'] = 1;   // stored with the implant slot (331) kept: types stored before 1.43 lack it
     return $attrs;
 }
 /**
  * Types stored before meta groups were kept don't know theirs yet: ask ESI again for those, until $until.
  * Returns how many were refreshed.
  */
-function types_meta(array $ids, float $until): int {
+function types_meta(array $ids, float $until, string $mark = '"mg"'): int {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
     if (!$ids) return 0;
     $in = implode(',', array_fill(0, count($ids), '?'));
     $n = 0;
     foreach (db_all("SELECT id, attrs FROM types WHERE id IN ($in)", $ids) as $r) {
-        if ($r['attrs'] && str_contains($r['attrs'], '"mg"')) continue;
+        if ($r['attrs'] && str_contains($r['attrs'], $mark)) continue;
         if (microtime(true) >= $until) break;
         $t = esi('GET', "/universe/types/{$r['id']}");
         if (!$t) continue;
