@@ -53,7 +53,7 @@ function stat_add(array $km, array $m, int $sign = 1): void {
     if (($sys = (int)$km['solar_system_id']) > 0) $add[STAT_SYS . ":$sys"] = [$sign, $isk, 0, 0, 0, 0, 0];
     stat_buf($p, $add);
     if ($sign > 0 || item_counted($m)) stat_items($km, $sign, $p);
-    if (count($STAT_BUF) > 20000 && !db_in_tx()) stat_flush();
+    if (count($STAT_BUF) > 20000 && !db_in_tx() && empty($GLOBALS['WL_STAT_HOLD'])) stat_flush();   // a history worker hands its counts to the writer instead
 }
 /** Add a mail's counts ("kind:eid" => the 7 STAT_COLS) to the buffer, for month $p and for all time. */
 function stat_buf(int $p, array $add): void {

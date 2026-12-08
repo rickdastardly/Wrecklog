@@ -21,8 +21,11 @@ if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['c
     // flat out: almost an hour at a time (the runs started meanwhile see the lock and leave), longer transactions, no
     // waiting for pages, a big database cache (import_cache_mb, 1 GB by default) and more days downloading ahead
     $GLOBALS['WL_HIST_FAST'] = true; $GLOBALS['WL_HIST_MAX'] = true;
-    if (db_is_sqlite()) db()->exec('PRAGMA cache_size = -' . (max(256, (int)cfg('import_cache_mb', 1024)) * 1024));
-    $s = hist_run(microtime(true) + max(5, (int)(getenv('WL_HIST_SECS') ?: 3300)));
+    if (db_is_sqlite()) db()->exec('PRAGMA cache_size = -' . (max(256, (int)cfg('import_cache_mb', 4096)) * 1024));
+    // with several worker processes preparing days (src/histpar.php), this one only writes; import_workers 1 turns that off
+    $until = microtime(true) + max(5, (int)(getenv('WL_HIST_SECS') ?: 3300));
+    hist_par_hold_indexes();
+    $s = function_exists('proc_open') && (int)cfg('import_workers', 0) !== 1 ? hist_run_par($until) : hist_run($until);
 } elseif (!empty($before['fast']) && !$before['paused'] && $before['enabled'] && !hist_status()['complete']) {
     // fast import: keep going for 10 minutes at a time (the runs started meanwhile see the lock and leave), give the
     // database a bigger memory cache, and leave the catch-up counting for later
@@ -40,6 +43,8 @@ if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['c
 }
 // downtime "until the import is complete": that's now
 $dt = dt_get();
+// the page indexes go back before anyone browses again: at the end of the import, or once the downtime is over
+if (kv_get('late_ix_held') && (hist_status()['complete'] || !dt_import())) hist_par_release_indexes();
 if ($dt && $dt['end'] === null && (int)$dt['start'] <= time() && hist_status()['complete']) dt_end('the history import is complete');
 if ($s['kills'] > $before['kills']) wl_log('history: ' . ($s['kills'] - $before['kills']) . ' kills stored, now back to ' . ($s['oldest'] ?? '?'));
 if (PHP_SAPI === 'cli' && in_array('-v', $argv, true)) echo json_encode(hist_status() + ['flatOut' => !empty($GLOBALS['WL_HIST_MAX']), 'jit' => function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false)], JSON_PRETTY_PRINT), "\n";

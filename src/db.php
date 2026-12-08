@@ -345,7 +345,8 @@ const DB_LATE_INDEXES = [
     'km_tv' => 'killmails (t, public, npc, value, ship_type_id, system_id, dropped, src)',
     'km_sysid' => 'killmails (system_id, id)',   // a system's kills newest first, without sorting all of them
 ];
-function db_late_indexes(): int {
+function db_late_indexes(bool $now = false): int {
+    if (!$now && kv_get('late_ix_held')) return 0;   // a downtime import set them aside: it builds them at its end (hist_par_release_indexes)
     $made = (array)kv_get('late_ix', []);
     $n = 0;
     foreach (DB_LATE_INDEXES as $name => $on) {

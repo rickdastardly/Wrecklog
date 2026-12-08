@@ -310,22 +310,28 @@ function inv_where(array $spec, string $side, string $alias = 'k'): string {
 
 /* ---------- writing ---------- */
 /** Insert one killmail with its index rows. $m: value, fitted, dropped, destroyed, points, solo, npc, public, src, keep, hash, location. Caller holds the transaction. */
-function km_put(array $km, array $m): bool {
-    $id = (int)$km['killmail_id'];
+/** A mail's killmails row, all but raw (the packed body). */
+function km_row(array $km, array $m): array {
     $v = $km['victim']; $att = $km['attackers'] ?? [];
     $fb = null; foreach ($att as $a) if (!empty($a['final_blow'])) { $fb = $a; break; }
     $fb ??= $att[0] ?? [];
     $t = strtotime($km['killmail_time']);
     $hash = (string)($m['hash'] ?? '');
-    $ok = db_insert_ignore('killmails', [
-        'id' => $id, 'hash' => preg_match('/^[0-9a-f]{40}$/', $hash) ? hex2bin($hash) : '', 't' => $t, 'system_id' => (int)$km['solar_system_id'],
+    return [
+        'id' => (int)$km['killmail_id'], 'hash' => preg_match('/^[0-9a-f]{40}$/', $hash) ? hex2bin($hash) : '', 't' => $t, 'system_id' => (int)$km['solar_system_id'],
         'ship_type_id' => (int)$v['ship_type_id'], 'v_char' => $v['character_id'] ?? null, 'v_corp' => $v['corporation_id'] ?? null, 'v_ally' => $v['alliance_id'] ?? null,
         'damage' => (int)($v['damage_taken'] ?? 0), 'value' => round((float)$m['value']), 'fitted' => round((float)$m['fitted']), 'dropped' => round((float)$m['dropped']), 'destroyed' => round((float)$m['destroyed']),
         'points' => (int)($m['points'] ?? 0), 'solo' => (int)$m['solo'], 'npc' => (int)$m['npc'], 'n_att' => count($att),
         'fb_char' => $fb['character_id'] ?? null, 'fb_corp' => $fb['corporation_id'] ?? null, 'fb_ally' => $fb['alliance_id'] ?? null, 'fb_ship' => $fb['ship_type_id'] ?? null,
-        'public' => (int)$m['public'], 'src' => $m['src'], 'location_id' => $m['location'] ?? null, 'raw' => $m['raw'] ?? km_pack($km), 'added' => time(), 'keep' => (int)$m['keep'],
-    ]);
-    if (!$ok) return false;
+        'public' => (int)$m['public'], 'src' => $m['src'], 'location_id' => $m['location'] ?? null, 'added' => time(), 'keep' => (int)$m['keep'],
+    ];
+}
+function km_put(array $km, array $m): bool {
+    $id = (int)$km['killmail_id'];
+    $t = strtotime($km['killmail_time']);
+    $row = km_row($km, $m);
+    $row['raw'] = $m['raw'] ?? km_pack($km);
+    if (!db_insert_ignore('killmails', $row)) return false;
     $rows = inv_rows($km);
     foreach (array_chunk($rows, 150) as $chunk) {
         $sql = (db_is_sqlite() ? 'INSERT OR IGNORE' : 'INSERT IGNORE') . ' INTO inv (eid, kid, r) VALUES ' . implode(',', array_fill(0, count($chunk), '(?,?,?)'));

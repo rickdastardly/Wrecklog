@@ -1174,6 +1174,31 @@ dt_end('test');
 ok(!dt_active() && !is_file(dt_file()), 'ending downtime brings the site back');
 @unlink(WL_ROOT . '/data/stats/history.json');
 
+echo "History import in parallel\n";
+// the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same
+$tpl = array_map(fn($r) => km_unpack($r), db_all('SELECT * FROM killmails WHERE id < 900000000 ORDER BY id LIMIT 40'));
+$mk = function (int $base) use ($tpl) { $o = []; foreach ($tpl as $i => $k) { $k['killmail_id'] = $base + $i; $k['killmail_time'] = '2013-02-0' . (1 + $i % 3) . 'T1' . ($i % 10) . ':00:00Z'; $o[] = $k; } return $o; };
+$statSum = fn() => db_one('SELECT SUM(k) k, SUM(ki) ki, SUM(kf) kf, SUM(l) l, SUM(li) li, SUM(kp) kp, SUM(ks) ks, COUNT(*) n FROM stat');
+$s0 = $statSum(); hist_insert($mk(7100000000)); $s1 = $statSum();
+$GLOBALS['WL_PRICE_MAP'] = []; foreach (db_all('SELECT type_id, price FROM prices') as $r) $GLOBALS['WL_PRICE_MAP'][(int)$r['type_id']] = (float)$r['price'];
+$ch = hist_work_chunk($mk(7200000000)); unset($GLOBALS['WL_PRICE_MAP'], $GLOBALS['WL_STAT_HOLD']);
+$s2a = $statSum(); $nB = hist_par_apply(unserialize(serialize($ch))); $s2 = $statSum();
+$d1 = array_map(fn($k) => $s1[$k] - $s0[$k], ['k', 'ki', 'kf', 'l', 'li', 'kp', 'ks']); $d2 = array_map(fn($k) => $s2[$k] - $s2a[$k], ['k', 'ki', 'kf', 'l', 'li', 'kp', 'ks']);
+ok($nB === count($tpl) && $d1 === $d2, 'a worker\'s chunk counts into the rankings exactly as storing the mails one by one does');
+$cmp = true;
+foreach ($tpl as $i => $k) {
+    $a = db_one('SELECT * FROM killmails WHERE id = ?', [7100000000 + $i]); $b = db_one('SELECT * FROM killmails WHERE id = ?', [7200000000 + $i]);
+    $ua = km_unpack($a); $ub = km_unpack($b); $ua['killmail_id'] = $ub['killmail_id'] = 0;
+    foreach (['t', 'system_id', 'ship_type_id', 'v_char', 'value', 'fitted', 'dropped', 'destroyed', 'solo', 'npc', 'n_att', 'fb_char', 'public', 'src'] as $c) if ($a[$c] != $b[$c]) $cmp = false;
+    if ($ua != $ub) $cmp = false;
+    if ((int)db_val('SELECT COUNT(*) FROM inv WHERE kid = ?', [$a['id']]) !== (int)db_val('SELECT COUNT(*) FROM inv WHERE kid = ?', [$b['id']])) $cmp = false;
+}
+ok($cmp, 'and the mails themselves, their packed bodies and their index rows are the same');
+ok(hist_par_apply($ch) === 0 && count(hist_work_chunk($mk(7200000000))['rows']) === 0, 'a chunk written twice, or a day read again, adds nothing twice');
+unset($GLOBALS['WL_STAT_HOLD']);
+$ids = array_merge(range(7100000000, 7100000000 + count($tpl) - 1), range(7200000000, 7200000000 + count($tpl) - 1)); kill_delete($ids);
+ok(hist_par_workers() >= 2 && hist_par_workers() <= 8 && str_contains(file_get_contents("$root/src/jobs/history.php"), 'hist_run_par($until)'), 'while the site is down, the import runs with worker processes (2 to 8)');
+
 echo "Site admin tabs\n";
 ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 

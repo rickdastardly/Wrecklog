@@ -219,6 +219,7 @@ function prices_refresh(bool $force = false): void {
     kv_set('prices_at', time());
 }
 function price_of(int $type): float {
+    if (isset($GLOBALS['WL_PRICE_MAP'])) return $GLOBALS['WL_PRICE_MAP'][$type] ?? 0.0;   // a history worker loads them all at once
     static $c = [];
     if (!empty($c[$type])) return $c[$type];
     $p = (float)(db_val('SELECT price FROM prices WHERE type_id = ?', [$type]) ?? 0);

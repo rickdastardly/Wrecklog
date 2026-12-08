@@ -923,7 +923,19 @@ function search(string $q, bool $full = false): array {
 
 /** Kills in one system or of one ship type, for the system and ship pages. */
 function where_rows(string $what, int $id, int $before, string $filter = ''): array {
-    $w = match ($what) { 'system' => 'k.system_id = ' . $id, 'region' => 'k.system_id IN (SELECT id FROM systems WHERE region_id = ' . $id . ')', default => 'k.ship_type_id = ' . $id };
     $bt = $before ? ' AND k.id < ' . (int)$before : '';
-    return kill_rows(db_all("SELECT k.* FROM killmails k WHERE $w AND k.public = 1" . list_filter_sql($filter) . "$bt ORDER BY k.id DESC LIMIT 50"));
+    $f = list_filter_sql($filter);
+    if ($what === 'region') {
+        // each system's newest 50 (straight from km_sysid), then the newest 50 of those. Asked as one query with
+        // "system IN (the region's systems)", SQLite would walk the whole killmails table from the newest down
+        // until it found 50: for a quiet region on a full history that was close to a minute
+        $ids = [];
+        foreach (db_all('SELECT id FROM systems WHERE region_id = ?', [$id]) as $sy)
+            foreach (db_all("SELECT k.id FROM killmails k WHERE k.system_id = ? AND k.public = 1$f$bt ORDER BY k.id DESC LIMIT 50", [(int)$sy['id']]) as $r) $ids[] = (int)$r['id'];
+        rsort($ids);
+        $ids = array_slice($ids, 0, 50);
+        return $ids ? kill_rows(db_all('SELECT k.* FROM killmails k WHERE k.id IN (' . implode(',', $ids) . ') ORDER BY k.id DESC')) : [];
+    }
+    $w = $what === 'system' ? 'k.system_id = ' . $id : 'k.ship_type_id = ' . $id;
+    return kill_rows(db_all("SELECT k.* FROM killmails k WHERE $w AND k.public = 1$f$bt ORDER BY k.id DESC LIMIT 50"));
 }
