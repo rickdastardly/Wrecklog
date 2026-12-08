@@ -1104,3 +1104,60 @@ html.rm .koi img{transition:none}
 @media(max-width:1000px){.fhero{grid-template-columns:minmax(0,1fr)}.kotd{min-height:180px}}
 @media(max-width:600px){.kotd{grid-template-columns:minmax(0,1fr) 40%;padding-left:14px}.kol{left:14px}.kon{font-size:1.0625rem}.mywg{grid-template-columns:repeat(2,minmax(0,1fr))}}
 html.hc .kotd{background:var(--pa)}
+/* ---------- battle reports (1.38): two sides next to each other, a row per pilot ---------- */
+.br{--bA:#5fb4d6;--bB:#e0a144}
+html.cb .br{--bA:#5fb4d6;--bB:#f0e442}
+.brhead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:end;margin:20px 0 10px}
+.brhead h1{margin:2px 0 0;font-size:clamp(1.6rem,3.6vw,2.4rem)}
+.brk{display:flex;gap:26px}.brk div{display:grid}.brk b{font:600 1.5rem/1.1 "Saira Semi Condensed",sans-serif;color:var(--hi)}.brk span{font-size:0.8438rem;color:var(--dim)}
+.brtools{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}.brtools .btn{min-height:32px}
+.bred{margin:0 0 12px}.bwin{display:grid;grid-template-columns:minmax(200px,1fr) auto auto 38px;gap:8px;align-items:end;margin-bottom:8px}
+.bwin label{display:grid;gap:2px;font-size:0.8125rem;color:var(--dim)}
+.bwin input[type=datetime-local]{min-height:38px;background:var(--in);border:1px solid var(--fld,var(--ln2));color:var(--hi);padding:0 8px;font:0.9375rem Barlow,sans-serif;color-scheme:dark}
+.bwin .brm{min-height:38px;padding:0}
+.brsplit .sub{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:500}.brsplit .split{height:12px}
+.brc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.brcards{margin-top:12px}
+.brt{border-top:3px solid var(--bc)}.bA{--bc:var(--bA)}.bB{--bc:var(--bB)}
+.brth{display:flex;align-items:baseline;gap:10px;padding:10px 14px 6px}.brth h2{margin:0;font-size:1.25rem;color:var(--bc)}
+.brts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:4px 14px 12px}
+.brts div{display:grid}.brts span{font-size:0.8125rem;color:var(--dim)}.brts b{font:600 1.1875rem/1.2 "Saira Semi Condensed",sans-serif;color:var(--hi)}
+.brg{border-top:1px solid var(--ln);max-height:220px;overflow:auto}
+.brgr{display:grid;grid-template-columns:24px 2.2em minmax(0,1fr) auto;gap:8px;align-items:center;padding:4px 8px 4px 14px;border-bottom:1px solid var(--row)}
+.brgn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brgr .num{text-align:right}
+.brmv{min-height:30px;min-width:34px;padding:0}
+.brtabs{margin-top:18px}
+.brcol{border-top:2px solid var(--bc);background:color-mix(in srgb,var(--pa) 88%,transparent);min-width:0}
+.bp{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr) auto 26px 26px;gap:4px 8px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--row)}
+.bp[style*="--w"]::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:color-mix(in srgb,var(--bc) 13%,transparent);pointer-events:none}
+.bp>*{position:relative}
+.bp.lost{background:color-mix(in srgb,var(--loss,#c0392b) 22%,transparent)}
+.bp .th{width:40px;height:40px}
+.bpn{display:grid;min-width:0}.bpn>a{font-weight:600;color:var(--hi);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bpn .sub{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:0.8438rem}
+.bpx{display:inline-flex;gap:2px}.bpx img{border:1px solid var(--ln)}
+.bpod{font-size:0.75rem;padding:0 5px;border:1px solid var(--ln2)}
+.bpv{display:grid;justify-items:end;text-align:right;font-size:0.8438rem}.bpl{font-weight:600;color:var(--losst)}
+.brl{display:block;width:26px;height:26px}.brl img{display:block;border:1px solid var(--ln)}
+.bty{display:grid;grid-template-columns:32px minmax(0,1fr) 4.5em 3.5em 6.5em;gap:8px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--row);color:var(--ink)}
+.bty.bth{font-size:0.8125rem;color:var(--dim);padding-block:7px}.bty>span:nth-child(n+3){text-align:right}.bty.bth>span:nth-child(2){text-align:left}
+.bty .n{display:grid;font-weight:500;color:var(--hi)}.bty .n .sub{font-weight:400}.bty .th{width:32px;height:32px}
+.bty.lost>span:nth-child(4),.bty .bti{color:var(--losst)}
+.bti{position:relative;padding-bottom:4px}.bti i{position:absolute;right:0;bottom:0;height:2px;background:var(--losst)}
+.btl{display:grid;gap:4px}
+.btr{display:grid;grid-template-columns:minmax(0,1fr) 5.5em minmax(0,1fr);gap:10px;align-items:center}
+.btt{display:grid;justify-items:center;color:var(--dim);font-size:0.875rem}
+.btk{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 10px;border:1px solid var(--ln);background:color-mix(in srgb,var(--loss,#c0392b) 20%,var(--pa));color:var(--ink)}
+.btr>.btk:first-child{border-right:3px solid var(--bA)}.btr>.btk:last-child{border-left:3px solid var(--bB)}
+.btk .n{display:grid;min-width:0}.btk .n b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--hi)}.btk .v{color:var(--gold);font-weight:600}.btk .th{width:36px;height:36px}
+.bfly{margin-top:14px;display:grid;gap:4px}
+.bfr{display:grid;grid-template-columns:minmax(0,1fr) 9em minmax(0,1fr);gap:10px;align-items:center}
+.bfa,.bfb{display:flex;align-items:center;gap:6px;height:22px}.bfa{justify-content:flex-end}
+.bfa i,.bfb i{display:block;height:14px;min-width:0}.bfa i{background:var(--bA)}.bfb i{background:var(--bB)}
+.bfk{text-align:center;font-size:0.875rem;color:var(--ink)}
+@media(max-width:900px){.brhead{grid-template-columns:minmax(0,1fr)}.brts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.brc{grid-template-columns:minmax(0,1fr)}.bwin{grid-template-columns:minmax(0,1fr) 38px}.bwin label{grid-column:1}.bwin .bws{grid-column:1/-1}
+ .btr{grid-template-columns:minmax(0,1fr)}.btt{justify-items:start;order:-1}.btr>span:empty{display:none}.bty{grid-template-columns:32px minmax(0,1fr) 3em 3em 5.5em}}
+@media(max-width:600px){.bp{grid-template-columns:36px minmax(0,1fr) auto 24px;gap:2px 8px;padding:5px 6px}.bp>.brl:last-child{display:none}.bp .th{width:36px;height:36px}
+ .bpv>span:first-child{display:grid;justify-items:end}.brtabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.brtabs a{flex:none}}

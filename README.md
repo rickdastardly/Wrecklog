@@ -38,6 +38,12 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
   - top lists (ships flown, ships killed, systems, opponents, killers, top pilots) and kills by hour
   - battles
 - **Battle reports** group kills in the same system that are less than 15 minutes apart. Sides are worked out from who shot whom.
+  Laid out like the reports fleet commanders use: the two sides next to each other, each with ISK lost, efficiency, ships lost, damage dealt and its alliances and corps (with how many pilots each brought, and an arrow to move one to the other side). Below are tabs:
+  - **Involved**: every pilot in a row with their ship, the damage they did (and their share of their side's), how many killmails they're on, and, if they died, what it cost, how much damage they tanked and a link to their pod.
+  - **Ship types**: how many of each hull flew, how many died and the ISK lost.
+  - **Timeline**: losses in order, on their side of the page.
+  - **Damage**: the pilots ranked by damage done.
+  - **Composition**: each side's fleet by hull class, side against side.
 - **Front page** opens with the day in numbers (kills and ISK in the last 24 hours, and how that compares with the day before) beside the **kill of the day**. Below that: the live feed (it refreshes itself, and while the tab is in the background new kills are counted in its title), the most valuable kills, one panel of top pilots, corps, alliances, ships and systems, and the boards on the site.
 - **Since your last visit**: the browser remembers when it last opened the front page (only that time is kept, in the browser) and shows how many kills and how much ISK went by since then, up to 3 days, with the biggest kill.
 - **Your week**: logged-in pilots see their last 7 days against the 7 before (kills, losses, ISK destroyed, efficiency and their best kill).
@@ -63,7 +69,7 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
 - **Activity calendar** on every pilot, corp and alliance: a year of days, green for kills and red where losses outnumber kills.
 - **Battle reports** show each side's fleet makeup by hull class; **kill pages** group the attackers by alliance or corp, with their share of the damage and the hulls they flew.
 - **Link previews**: **Copy link** on kills, pilots, corps, alliances, battle reports and campaigns gives a `share.php` link. Pasted into Discord or Slack it unfolds into a card with the ship or portrait, the value and who was involved, then opens the page.
-- **Battle report builder** (Battles › Build a battle report): pick up to 10 systems and a window of up to 48 hours. Every report has **Adjust systems and times**, and a ⇄ button on each corp or alliance to move it to the other side when the automatic split gets it wrong. The address keeps everything, so the corrected report can be shared.
+- **Battle report builder** (Battles › Build a battle report): pick up to 10 systems and a window of up to 48 hours. Every report has **Adjust systems and times**, where each system gets its own window (so a fight that moves from system to system is one report), and a ⇄ button on each corp or alliance to move it to the other side when the automatic split gets it wrong. The address keeps everything, so the corrected report can be shared.
 - **Compare** (`#/compare`, or the Compare button on any pilot, corp or alliance): up to four side by side, all time, last 3 months and last 7 days, with the best figure in each row highlighted.
 - **Weekly summary on Discord**: tick it in a board's settings and every Monday the board's webhook gets last week's kills, losses, efficiency, best kill, worst loss and (for corps) top pilots.
 - **RSS feeds**: `rss.php` for the latest kills, `rss.php?kind=character&id=…` for anyone (also `corporation`, `alliance`, `system`, `region`, `ship`; add `&side=kills` or `&side=losses`). Pages link to their feed.

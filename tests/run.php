@@ -319,6 +319,21 @@ $cal = activity_days('character', 825291091, true);
 ok(array_sum(array_column($cal, 'k')) > 0 && !array_filter($cal, fn($d) => $d['d'] < intdiv(time(), 86400) - 371), 'activity calendar: kills per day, last year only');
 $bb = battle_custom([(int)$bk['system_id']], (int)$bk['t'] - 3600, (int)$bk['t'] + 60, null);
 ok(array_sum($bb['teams']['A']['comp']) + array_sum($bb['teams']['B']['comp']) > 0, 'battle report: fleet makeup by hull class');
+$bp = array_merge($bb['teams']['A']['pilots'], $bb['teams']['B']['pilots']);
+ok($bp && isset($bp[0]['ship'], $bp[0]['losses'], $bp[0]['mails'], $bp[0]['fb']) && array_key_exists('pod', $bp[0]) && isset($bb['teams']['A']['dmg'], $bb['teams']['A']['types']) && isset($bb['timeline'][0]['tanked']),
+    'battle report: every pilot has their ship, losses (with damage tanked), pod, damage and killmails; sides have damage dealt and ship types');
+$lostP = array_values(array_filter($bp, fn($p) => $p['losses']));
+ok(!$lostP || ($lostP[0]['losses'][0]['kill'] > 0 && $lostP[0]['ship']['id'] === $lostP[0]['losses'][0]['ship']), 'a pilot who lost a ship is listed in the ship they lost');
+$ty = $bb['teams']['A']['types'] ?: $bb['teams']['B']['types'];
+ok($ty && isset($ty[0]['n'], $ty[0]['lost'], $ty[0]['isk'], $ty[0]['cls']), 'ship types per side: how many flew, how many died, ISK lost');
+ok(isset($bb['teams']['A']['groups'][0]['n']) || isset($bb['teams']['B']['groups'][0]['n']), 'each alliance or corp on a side says how many pilots it brought');
+$bw = battle_windows([[(int)$bk['system_id'], (int)$bk['t'] - 3600, (int)$bk['t'] + 60], [30000142, (int)$bk['t'] - 60, (int)$bk['t'] + 60], [(int)$bk['system_id'], 50, 40]], null);
+ok($bw && count($bw['windows']) === 2 && $bw['windows'][0]['to'] === (int)$bk['t'] + 60 && $bw['count'] === $cb['count'], 'a report over systems with their own time windows; backwards windows are dropped');
+$cap = battle_windows([[(int)$bk['system_id'], (int)$bk['t'] - 47 * 3600, (int)$bk['t'] + 20 * 3600]], null);
+ok($cap && $cap['windows'][0]['to'] === (int)$bk['t'] + 3600, 'each window is capped at 48 hours');
+$jsB = file_get_contents("$root/public/assets/app.js");
+ok(str_contains($jsB, "const BR_TABS = [['involved', 'Involved'], ['summary', 'Ship types'], ['timeline', 'Timeline'], ['damage', 'Damage'], ['comp', 'Composition']];") && str_contains($jsB, 'location.hash = `#/battle/custom?w=${w.join(\',\')}`;')
+    && str_contains(file_get_contents("$root/public/api.php"), "battle_windows(array_map(fn(\$x) => explode(':', \$x)"), 'battle report tabs, and an editor for systems with their own times');
 
 echo "History import\n";
 // two days of archives in EVE Ref's format (one ESI killmail per JSON file), and a missing day in between

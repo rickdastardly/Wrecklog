@@ -229,7 +229,9 @@ try {
             $pk = $_GET['pov'] ?? null; $pid = int_arg('povid');
             $okPov = isset(ENT_COL[$pk]) || ($pk === 'account' && $u && $pid === (int)$u['character_id']);
             $swap = array_slice(array_filter(array_map('intval', explode(',', (string)($_GET['swap'] ?? '')))), 0, 100);
-            if (($_GET['key'] ?? '') === 'custom') $r = battle_custom(explode(',', (string)($_GET['sys'] ?? '')), int_arg('from'), int_arg('to'), $u, $okPov ? $pk : null, $pid ?: null, $swap);
+            if (($_GET['key'] ?? '') === 'custom' && ($_GET['w'] ?? '') !== '')   // system:from:to, comma separated
+                $r = battle_windows(array_map(fn($x) => explode(':', $x), array_slice(explode(',', (string)$_GET['w']), 0, 10)), $u, $okPov ? $pk : null, $pid ?: null, $swap);
+            elseif (($_GET['key'] ?? '') === 'custom') $r = battle_custom(explode(',', (string)($_GET['sys'] ?? '')), int_arg('from'), int_arg('to'), $u, $okPov ? $pk : null, $pid ?: null, $swap);
             elseif (preg_match('/^(\d+)-(\d+)$/', (string)($_GET['key'] ?? ''), $m)) $r = battle_report((int)$m[1], (int)$m[2], $u, $okPov ? $pk : null, $pid ?: null, $swap);
             else fail('Bad battle id.');
             if (!$r) fail('No fight found there.', 404);
