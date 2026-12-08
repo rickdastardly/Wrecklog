@@ -1354,32 +1354,82 @@ function compBar(comp) {
   return `<div class="comp"><div class="compb">${e.map(([k, n]) => `<i style="width:${n / tot * 100}%;background:${(CLC[k] || CLC.other)[1]}" title="${(CLC[k] || CLC.other)[0]}: ${n}"></i>`).join('')}</div>
    <div class="compl">${e.map(([k, n]) => `<span><i style="background:${(CLC[k] || CLC.other)[1]}"></i>${(CLC[k] || CLC.other)[0]} <b class="num">${n}</b></span>`).join('')}</div></div>`;
 }
+/* a battle report laid out the way fleet commanders read them: the two sides next to each other, every pilot in a row
+   with their ship, damage and what they lost, and tabs for ship types, the timeline, damage and fleet makeup */
+const BR_TABS = [['involved', 'Involved'], ['summary', 'Ship types'], ['timeline', 'Timeline'], ['damage', 'Damage'], ['comp', 'Composition']];
 async function viewBattle(key, q) {
   main().innerHTML = '<div class="skel" role="status">Building the battle report…</div>';
   const pov = (q.get('pov') || '').split(':');
   const swap = (q.get('swap') || '').split(',').filter(Boolean);
-  const b = await api('battle', {key, pov: pov[0] || '', povid: pov[1] || '', swap: swap.join(','), sys: q.get('sys') || '', from: q.get('from') || '', to: q.get('to') || ''});
+  const tab = BR_TABS.some(t => t[0] === q.get('tab')) ? q.get('tab') : 'involved';
+  const b = await api('battle', {key, pov: pov[0] || '', povid: pov[1] || '', swap: swap.join(','), w: q.get('w') || '', sys: q.get('sys') || '', from: q.get('from') || '', to: q.get('to') || ''});
   const sysName = b.systems ? b.systems.map(s => esc(s.name)).join(', ') : esc(b.sys.name);
   const A = b.teams.A, B = b.teams.B, tot = A.isk + B.isk || 1;
-  const name = t => { const g = t.groups.slice(0, 3).map(x => esc(x.name)).join(', '); return g + (t.groups.length > 3 ? ` +${t.groups.length - 3}` : '') || '—'; };
-  const T = (t, o, label, cls) => `<div class="pn team ${cls}"><div class="ph">${label} · ${name(t)}</div>
-    ${t.comp && Object.keys(t.comp).length ? compBar(t.comp) : ''}
-    <div class="grps">${t.groups.map(g => `<span class="pch">${g.cat && pic[g.cat] ? im(pic[g.cat](g.id, 64), 22) : ''}<span>${esc(g.name)}</span><button type="button" data-swap="${g.id}" title="Move ${esc(g.name)} to the other side" aria-label="Move ${esc(g.name)} to the other side">⇄</button></span>`).join('')}</div>
-    <div class="tkv"><div><b class="num">${isk(t.isk)}</b><span>ISK lost</span></div><div><b class="num">${t.lost.length}</b><span>Ships lost</span></div><div><b class="num">${t.pilots.length}</b><span>Pilots</span></div><div><b class="num">${(o.isk + t.isk ? o.isk / (o.isk + t.isk) * 100 : 0).toFixed(1)}%</b><span>ISK efficiency</span></div></div>
-    <div class="ig">Losses</div>${t.lost.length ? t.lost.map(k => `<a class="lrow" href="#/kill/${k.id}">${shipImg(k.ship.id, 44)}<div><div class="n">${esc(k.ship.name)}</div><div class="s">${esc(k.v.char?.name || k.v.corp?.name || '')} · ${hm(k.t)} · final blow ${esc(k.fb.char?.name || 'NPC')}</div></div><div class="v num">${isk(k.value)}</div></a>`).join('') : '<p class="empty">No losses.</p>'}
-    <div class="ig">Pilots</div>${t.pilots.map(p => `<div class="prow${p.dead ? ' dead' : ''}">${im(pic.character(p.id, 64), 28)}${p.ships.map(s => im(pic.icon(s.id, 32), 28, s.name)).join('')}<a class="pn2" href="#/character/${p.id}" style="color:inherit">${esc(p.name)}</a><span class="sub">${esc(p.corp?.name || '')}${p.ships.length ? ' · ' + p.ships.map(s => esc(s.name)).join(', ') : ''}${p.dead ? ' · lost ' + p.dead : ''}${p.dmg ? ' · ' + n0(p.dmg) + ' dmg' : ''}</span></div>`).join('')}</div>`;
-  main().innerHTML = `<div class="wrap"><div class="khead" style="margin-bottom:0"><div><div class="sub"><a href="#/battles">Battles</a> › ${sysName}</div><h1>Battle in ${sysName}</h1>
-    <div class="sub" style="margin-top:6px">${b.systems ? b.systems.map(secH).join(' · ') : `${secH(b.sys)}, ${esc(b.sys.region)}`} · ${tEVE(b.start).slice(0, 10)} ${hm(b.start)}–${hm(b.end)} ${TZ()} · ${Math.max(1, Math.round((b.end - b.start) / 60))} minutes</div>
-    <div class="tags"><span class="chip">${b.count} destroyed</span><button class="btn" id="b-brlink" type="button" style="min-height:28px">Copy link</button><a class="btn" style="min-height:28px" href="#/battles?sys=${(b.systems || [b.sys]).map(s => s.id).join(',')}&from=${b.start - 900}&to=${b.end + 900}">Adjust systems and times</a>${swap.length ? `<button class="btn" id="b-reset" type="button" style="min-height:28px">Reset sides</button>` : ''}</div></div>
-    <div class="val"><div class="sub">ISK destroyed</div><b class="num">${isk(b.isk)} ISK</b></div></div>
-   <div class="pn" style="padding:12px 16px;margin-top:14px"><div class="sub" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span class="ta" style="color:var(--tc)">Side A lost ${isk(A.isk)}</span><span class="tb" style="color:var(--tc)">Side B lost ${isk(B.isk)}</span></div><div class="split" style="height:18px"><i style="width:${A.isk / tot * 100}%;background:#5fb4d6"></i><i style="width:${B.isk / tot * 100}%;background:#e0a144"></i></div>
-    <p class="sub" style="margin:8px 0 0">Built from killmails stored on ${esc(SITE)}, so it covers fights involving its boards rather than every loss in the system.</p></div>
-   <div class="teams">${T(A, B, 'Side A', 'ta')}${T(B, A, 'Side B', 'tb')}</div>
-   <div class="pn" style="margin:14px 0 0"><div class="ph">Timeline</div>${b.timeline.map(k => `<a class="tl ${k.side === 'A' ? 'ta' : 'tb'}" href="#/kill/${k.id}"><span class="num sub">${hm(k.t)}</span><i></i><span><b style="color:var(--hi)">${esc(k.v.char?.name || k.v.corp?.name || '')}</b>'s ${esc(k.ship.name)} destroyed <span class="sub">· ${k.n} involved, final blow ${esc(k.fb.char?.name || 'NPC')}</span></span><span class="num" style="color:var(--gold)">${isk(k.value)}</span></a>`).join('')}</div></div>`;
+  const pilots = A.pilots.length + B.pilots.length, mins = Math.max(1, Math.round((b.end - b.start) / 60));
+  const dur = mins >= 120 ? `${(mins / 60).toFixed(1).replace(/\.0$/, '')} hours` : `${mins} minutes`;
+  const eff = (t, o) => o.isk + t.isk ? o.isk / (o.isk + t.isk) * 100 : 0;
+  const link = (ps) => { const p = new URLSearchParams(q); Object.entries(ps).forEach(([k, v]) => v === '' || v == null ? p.delete(k) : p.set(k, v)); return `#/battle/${key}${[...p].length ? '?' + p : ''}`; };
+  const logo = (e, kind) => e ? `<a href="#/${kind}/${e.id}" class="brl" title="${esc(e.name)}">${im(pic[kind](e.id, 64), 26, e.name)}</a>` : '<span class="brl"></span>';
+  const team = (t, o, s) => `<section class="pn brt b${s}" aria-label="Side ${s}"><div class="brth"><h2>Side ${s}</h2><span class="sub">${n0(t.pilots.length)} pilots</span></div>
+    <div class="brts"><div><span>ISK lost</span><b class="num">${isk(t.isk)}</b></div><div><span>Efficiency</span><b class="num">${eff(t, o).toFixed(1)}%</b></div>
+     <div><span>Ships lost</span><b class="num">${n0(t.lost.length)}</b></div><div><span>Damage dealt</span><b class="num">${n0(t.dmg)}</b></div></div>
+    <div class="brg">${t.groups.map(g => `<div class="brgr">${g.cat && pic[g.cat] ? im(pic[g.cat](g.id, 64), 24) : '<span style="width:24px"></span>'}<span class="num sub">${g.n}</span><span class="brgn">${g.cat ? `<a href="#/${g.cat}/${g.id}">${esc(g.name)}</a>` : esc(g.name)}${g.cat === 'corporation' ? ' <span class="sub">corp</span>' : ''}</span>
+      <button type="button" class="btn brmv" data-swap="${g.id}" title="Move ${esc(g.name)} to the other side" aria-label="Move ${esc(g.name)} to the other side"><span aria-hidden="true">${s === 'A' ? '→' : '←'}</span></button></div>`).join('')}</div></section>`;
+  // one pilot: ship, name, what they did, what they lost
+  const prow = (p, t, byDmg) => { const lost = p.losses.length, L = p.losses[0];
+    const share = t.dmg ? p.dmg / t.dmg * 100 : 0;
+    return `<div class="bp${lost ? ' lost' : ''}"${byDmg ? ` style="--w:${share.toFixed(1)}%"` : ''}>
+     ${L ? `<a href="#/kill/${L.kill}" title="${esc(L.name)} lost: open the killmail">${shipImg(p.ship?.id, 40)}</a>` : shipImg(p.ship?.id, 40)}
+     <div class="bpn"><a href="#/character/${p.id}" translate="no">${esc(p.name)}</a><span class="sub">${esc(p.ship?.name || '')}${p.ships.length ? ` <span class="bpx">${p.ships.map(x => im(pic.icon(x.id, 32), 18, x.name)).join('')}</span>` : ''}${p.pod ? ` <a class="bpod" href="#/kill/${p.pod.kill}">pod</a>` : ''}</span></div>
+     <div class="bpv">${L ? `<span><span class="sub">${n0(L.tanked)} tanked</span> <span class="bpl num">${isk(p.losses.reduce((a, l) => a + l.value, 0) + (p.pod ? p.pod.value : 0))}</span></span>` : p.pod ? `<span class="bpl num">${isk(p.pod.value)}</span>` : ''}
+      <span class="sub num">${p.dmg ? `${n0(p.dmg)} (${share.toFixed(1)}%)` : ''} <span title="Killmails they're on">[${p.mails}]</span></span></div>
+     ${logo(p.corp, 'corporation')}${logo(p.ally, 'alliance')}</div>`; };
+  const cols = (f) => `<div class="brc">${['A', 'B'].map(s => `<div class="brcol b${s}">${f(b.teams[s], s)}</div>`).join('')}</div>`;
+  const pane = {
+    involved: () => cols(t => t.pilots.length ? t.pilots.map(p => prow(p, t)).join('') : '<p class="empty">No pilots.</p>'),
+    damage: () => cols(t => t.pilots.length ? [...t.pilots].sort((x, y) => y.dmg - x.dmg || y.mails - x.mails).map(p => prow(p, t, true)).join('') : '<p class="empty">No pilots.</p>'),
+    summary: () => cols(t => { const mx = Math.max(1, ...t.types.map(y => y.isk));
+      return `<div class="bty bth"><span></span><span>Ship type</span><span>Involved</span><span>Lost</span><span>ISK lost</span></div>${t.types.map(y => `<a class="bty${y.lost ? ' lost' : ''}" href="#/ship/${y.id}">${shipImg(y.id, 32)}<span class="n">${esc(y.name)}<span class="sub">${esc(y.group)}</span></span><span class="num">${y.n}</span><span class="num">${y.lost || ''}</span><span class="num bti">${y.isk ? `${isk(y.isk)}<i style="width:${(y.isk / mx * 100).toFixed(1)}%"></i>` : ''}</span></a>`).join('')}`; }),
+    timeline: () => `<div class="btl">${b.timeline.map(k => { const card = `<a class="btk" href="#/kill/${k.id}">${shipImg(k.ship.id, 36)}<span class="n"><b translate="no">${esc(k.v.char?.name || k.v.corp?.name || '')}</b><span class="sub">${esc(k.ship.name)} · <span>${n0(k.tanked)} tanked</span></span></span><span class="num v">${isk(k.value)}</span></a>`;
+      return `<div class="btr">${k.side === 'A' ? card : '<span></span>'}<span class="btt num">${hm(k.t)}${b.systems && b.systems.length > 1 ? `<span class="sub" translate="no">${esc(k.sys?.name || '')}</span>` : ''}</span>${k.side === 'B' ? card : '<span></span>'}</div>`; }).join('') || '<p class="empty">No losses.</p>'}</div>`,
+    comp: () => { const keys = [...new Set([...Object.keys(A.comp), ...Object.keys(B.comp)])].sort((x, y) => ((B.comp[y] || 0) + (A.comp[y] || 0)) - ((B.comp[x] || 0) + (A.comp[x] || 0)));
+      const mx = Math.max(1, ...keys.map(k => Math.max(A.comp[k] || 0, B.comp[k] || 0)));
+      return `<div class="brc"><div class="brcol bA">${compBar(A.comp)}</div><div class="brcol bB">${compBar(B.comp)}</div></div>
+       <div class="bfly" role="table" aria-label="Ships by hull class, side A against side B">${keys.map(k => `<div class="bfr" role="row"><span class="bfa" role="cell"><b class="num">${A.comp[k] || ''}</b><i style="width:${((A.comp[k] || 0) / mx * 100).toFixed(1)}%"></i></span><span class="bfk" role="rowheader">${(CLC[k] || CLC.other)[0]}</span><span class="bfb" role="cell"><i style="width:${((B.comp[k] || 0) / mx * 100).toFixed(1)}%"></i><b class="num">${B.comp[k] || ''}</b></span></div>`).join('')}</div>`; },
+  };
+  const wins = b.windows || [];
+  main().innerHTML = `<div class="wrap br"><div class="brhead"><div><div class="sub"><a href="#/battles">Battles</a> › ${sysName}</div><h1>Battle in ${sysName}</h1>
+    <div class="sub" style="margin-top:6px">${b.systems ? b.systems.map(secH).join(' · ') : `${secH(b.sys)}, ${esc(b.sys.region)}`} · ${tEVE(b.start).slice(0, 10)} ${hm(b.start)}–${hm(b.end)} ${TZ()} · <span>${dur}</span> · <span>ended ${ago(b.end)}</span></div></div>
+    <div class="brk"><div><b class="num" style="color:var(--gold)">${isk(b.isk)}</b><span>ISK destroyed</span></div><div><b class="num">${n0(pilots)}</b><span>Pilots</span></div><div><b class="num">${n0(b.count)}</b><span>Killmails</span></div></div></div>
+   <div class="brtools"><button class="btn" id="b-brlink" type="button">Copy link</button><button class="btn" id="b-edit" type="button" aria-expanded="false" aria-controls="bred">Adjust systems and times</button>${swap.length ? '<button class="btn" id="b-reset" type="button">Reset sides</button>' : ''}</div>
+   <form class="pn bred" id="bred" hidden><div class="ph">Systems and times <span class="sub" style="text-transform:none;letter-spacing:0">EVE time</span></div><div class="bpad"><div id="bwins"></div>
+    <div class="row"><button class="btn" type="button" id="b-add">Add a system</button><button class="btn pri" type="submit">Update report</button><span class="msg" role="status"></span></div>
+    <p class="hint">Each system has its own window, up to 48 hours, so a fight that moves from one system to the next is one report.</p></div></form>
+   <div class="brsplit"><div class="sub"><span style="color:var(--bA)">Side A lost ${isk(A.isk)}</span><span style="color:var(--bB)">Side B lost ${isk(B.isk)}</span></div><div class="split"><i style="width:${A.isk / tot * 100}%;background:var(--bA)"></i><i style="width:${B.isk / tot * 100}%;background:var(--bB)"></i></div></div>
+   <div class="brc brcards">${team(A, B, 'A')}${team(B, A, 'B')}</div>
+   <div class="tabs brtabs" role="tablist" aria-label="Battle report">${BR_TABS.map(([k, l]) => `<a role="tab" class="tabl" href="${link({tab: k === 'involved' ? '' : k})}" aria-selected="${k === tab}">${l}</a>`).join('')}</div>
+   <div class="brpane" role="tabpanel">${pane[tab]()}</div>
+   <p class="sub" style="margin:14px 0 0">Built from killmails stored on ${esc(SITE)}, so it covers fights involving its boards rather than every loss in the system.</p></div>`;
   $('#b-brlink').onclick = async ev => { const url = shareUrl('battle', location.hash); passLink(url, ev.target); };
-  const setSwap = list => { const p = new URLSearchParams(q); if (list.length) p.set('swap', list.join(',')); else p.delete('swap'); location.hash = `#/battle/${key}${[...p].length ? '?' + p : ''}`; };
+  const setSwap = list => { location.hash = link({swap: list.join(',')}); };
   $$('[data-swap]').forEach(x => x.onclick = () => { const g = x.dataset.swap; setSwap(swap.includes(g) ? swap.filter(s => s !== g) : [...swap, g]); });
   if ($('#b-reset')) $('#b-reset').onclick = () => setSwap([]);
+  // the systems and times editor: one row per system, each with its own window
+  const f = $('#bred'), rows = [];
+  const toInp = t => tUTC(t).replace(' ', 'T'), fromInp = v => Math.floor(Date.parse(v + ':00Z') / 1000);
+  const addRow = (w) => { const el = document.createElement('div'); el.className = 'bwin';
+    el.innerHTML = `<div class="bws"></div><label>From<input type="datetime-local" name="from" value="${toInp(w.from)}" required></label><label>To<input type="datetime-local" name="to" value="${toInp(w.to)}" required></label><button type="button" class="btn brm" aria-label="Remove this system">×</button>`;
+    $('#bwins').append(el);
+    const sy = (b.systems || [b.sys]).find(x => x.id === w.sys);
+    const r = {el, pk: picker($('.bws', el), {cats: ['system'], items: sy ? [{kind: 'system', id: sy.id, name: sy.name}] : [], max: 1, placeholder: 'Add a system'})};
+    rows.push(r); $('.brm', el).onclick = () => { if (rows.length < 2) return; rows.splice(rows.indexOf(r), 1); el.remove(); }; };
+  (wins.length ? wins : [{sys: b.sys.id, from: b.start - 600, to: b.end + 600}]).forEach(addRow);
+  $('#b-add').onclick = () => { if (rows.length >= 10) return; const last = rows[rows.length - 1]; addRow({sys: 0, from: fromInp($('[name=from]', last.el).value), to: fromInp($('[name=to]', last.el).value)}); };
+  $('#b-edit').onclick = e => { f.hidden = !f.hidden; e.currentTarget.setAttribute('aria-expanded', !f.hidden); };
+  f.onsubmit = e => { e.preventDefault(); const m = $('.msg', f);
+    const w = rows.map(r => { const s = r.pk.get()[0], a = fromInp($('[name=from]', r.el).value), z = fromInp($('[name=to]', r.el).value); return s && a && z > a ? `${s.id}:${a}:${z}` : null; });
+    if (w.some(x => !x)) { m.textContent = 'Every row needs a system, and a "to" time after its "from" time.'; return; }
+    location.hash = `#/battle/custom?w=${w.join(',')}`; };
 }
 
 /* ---------- kill page: fitting wheel laid out like the client's fitting window ---------- */

@@ -592,19 +592,40 @@ function battle_report(int $sys, int $start, ?array $u, ?string $povKind = null,
     $kills = array_values(array_filter($rows, fn($r) => in_array((int)$r['id'], $fight['ids'], true)));
     $sy = system_info($sys);
     return ['key' => "$sys-{$fight['start']}", 'sys' => ['id' => $sys, 'name' => $sy['name'] ?? '?', 'sec' => (float)($sy['sec'] ?? 0), 'region' => $sy['region'] ?? ''], 'systems' => null,
+        'windows' => [['sys' => $sys, 'from' => $fight['start'] - 600, 'to' => $fight['end'] + 600]],
         'start' => $fight['start'], 'end' => $fight['end'], 'isk' => $fight['isk']] + battle_build($kills, $u, $povKind, $povId, $swap);
 }
 
 /** A battle report over chosen systems and times: for fights that move between systems or last longer than one cluster. */
 function battle_custom(array $systems, int $from, int $to, ?array $u, ?string $povKind = null, ?int $povId = null, array $swap = []): ?array {
-    $systems = array_slice(array_values(array_unique(array_filter(array_map('intval', $systems)))), 0, 10);
-    if (!$systems || $to <= $from) return null;
-    $to = min($to, $from + 48 * 3600);
-    $rows = db_all('SELECT * FROM killmails WHERE system_id IN (' . implode(',', $systems) . ') AND t BETWEEN ? AND ? ORDER BY t LIMIT 3000', [$from, $to]);
-    $rows = array_values(array_filter($rows, fn($r) => kill_visible($r, $u)));
+    return battle_windows(array_map(fn($s) => [(int)$s, $from, $to], $systems), $u, $povKind, $povId, $swap);
+}
+
+/**
+ * A battle report over up to 10 systems, each with its own time window (at most 48 hours each), like a fleet that
+ * fights in one system, then moves on to the next.
+ */
+function battle_windows(array $wins, ?array $u, ?string $povKind = null, ?int $povId = null, array $swap = []): ?array {
+    $ok = [];
+    foreach ($wins as $w) {
+        [$sy, $a, $b] = array_map('intval', array_values($w) + [0, 0, 0]);
+        if ($sy <= 0 || $b <= $a) continue;
+        $ok[$sy . ':' . $a] = [$sy, $a, min($b, $a + 48 * 3600)];
+        if (count($ok) >= 10) break;
+    }
+    if (!$ok) return null;
+    $rows = []; $seen = [];
+    foreach ($ok as [$sy, $a, $b]) foreach (db_all('SELECT * FROM killmails WHERE system_id = ? AND t BETWEEN ? AND ? ORDER BY t LIMIT 3000', [$sy, $a, $b]) as $r) {
+        if (isset($seen[(int)$r['id']]) || !kill_visible($r, $u)) continue;
+        $seen[(int)$r['id']] = 1; $rows[] = $r;
+    }
     if (!$rows) return null;
-    $sys = array_map(function ($id) { $s = system_info($id); return ['id' => $id, 'name' => $s['name'] ?? '?', 'sec' => (float)($s['sec'] ?? 0), 'region' => $s['region'] ?? '']; }, $systems);
-    return ['key' => 'custom', 'sys' => $sys[0], 'systems' => $sys, 'start' => (int)$rows[0]['t'], 'end' => (int)$rows[count($rows) - 1]['t'],
+    usort($rows, fn($x, $y) => $x['t'] <=> $y['t']);
+    $rows = array_slice($rows, 0, 3000);
+    $sysIds = array_values(array_unique(array_map(fn($w) => $w[0], $ok)));
+    $sys = array_map(function ($id) { $s = system_info($id); return ['id' => $id, 'name' => $s['name'] ?? '?', 'sec' => (float)($s['sec'] ?? 0), 'region' => $s['region'] ?? '']; }, $sysIds);
+    return ['key' => 'custom', 'sys' => $sys[0], 'systems' => $sys, 'windows' => array_map(fn($w) => ['sys' => $w[0], 'from' => $w[1], 'to' => $w[2]], array_values($ok)),
+        'start' => (int)$rows[0]['t'], 'end' => (int)$rows[count($rows) - 1]['t'],
         'isk' => array_sum(array_map(fn($r) => (float)$r['value'], $rows))] + battle_build($rows, $u, $povKind, $povId, $swap);
 }
 
@@ -652,39 +673,75 @@ function battle_build(array $kills, ?array $u, ?string $povKind, ?int $povId, ar
     $kr = kill_rows($kills);
     $teams = ['A' => ['isk' => 0, 'lost' => [], 'pilots' => [], 'groups' => []], 'B' => ['isk' => 0, 'lost' => [], 'pilots' => [], 'groups' => []]];
     $charIds = []; $shipIds = [];
+    $blank = fn($corp, $ally) => ['ships' => [], 'dead' => [], 'losses' => [], 'pod' => null, 'corp' => (int)$corp, 'ally' => (int)$ally, 'dmg' => 0, 'kb' => 0, 'fb' => 0];
     foreach ($kills as $i => $k) {
         $s = $side[$grp($k['v_corp'], $k['v_ally'])] ?? 'B';
-        $kr[$i]['side'] = $s;
+        $kr[$i]['side'] = $s; $kr[$i]['tanked'] = (int)$k['damage'];
         $teams[$s]['isk'] += (float)$k['value']; $teams[$s]['lost'][] = $i;
         $teams[$s]['groups'][$grp($k['v_corp'], $k['v_ally'])] = 1;
+        $shipIds[] = (int)$k['ship_type_id'];
         if ($k['v_char']) {
             $p = &$teams[$s]['pilots'][(int)$k['v_char']];
-            $p ??= ['ships' => [], 'dead' => [], 'corp' => (int)$k['v_corp'], 'ally' => (int)$k['v_ally'], 'dmg' => 0, 'kb' => 0];
+            $p ??= $blank($k['v_corp'], $k['v_ally']);
+            $loss = ['kill' => (int)$k['id'], 'ship' => (int)$k['ship_type_id'], 'value' => (float)$k['value'], 'tanked' => (int)$k['damage']];
+            if (hull_class_of((int)$k['ship_type_id']) === 'pod' || (int)$k['ship_type_id'] === 670 || (int)$k['ship_type_id'] === 33328) $p['pod'] = $loss; else $p['losses'][] = $loss;
             $p['dead'][] = (int)$k['ship_type_id']; $charIds[] = (int)$k['v_char']; unset($p);
         }
         foreach ($byKill[(int)$k['id']] ?? [] as $a) {
             $as = $side[$grp($a['corp_id'], $a['ally_id'])] ?? 'A';
             $teams[$as]['groups'][$grp($a['corp_id'], $a['ally_id'])] = 1;
             $p = &$teams[$as]['pilots'][(int)$a['char_id']];
-            $p ??= ['ships' => [], 'dead' => [], 'corp' => (int)$a['corp_id'], 'ally' => (int)$a['ally_id'], 'dmg' => 0, 'kb' => 0];
-            if ($a['ship_type_id'] && !in_array((int)$a['ship_type_id'], $p['ships'], true)) $p['ships'][] = (int)$a['ship_type_id'];
-            $p['dmg'] += (int)$a['damage']; $p['kb'] += 1; $charIds[] = (int)$a['char_id']; $shipIds[] = (int)$a['ship_type_id']; unset($p);
+            $p ??= $blank($a['corp_id'], $a['ally_id']);
+            if ($a['ship_type_id']) $p['ships'][(int)$a['ship_type_id']] = ($p['ships'][(int)$a['ship_type_id']] ?? 0) + 1;
+            $p['dmg'] += (int)$a['damage']; $p['kb'] += 1; $p['fb'] += (int)$a['final_blow'];
+            $charIds[] = (int)$a['char_id']; $shipIds[] = (int)$a['ship_type_id']; unset($p);
         }
     }
-    $nm = names_map(array_merge($charIds, array_merge(...array_map(fn($t) => array_keys($t['groups']), array_values($teams)))));
+    $allGroups = array_merge(...array_map(fn($t) => array_keys($t['groups']), array_values($teams)));
+    $corpAlly = [];
+    foreach ($teams as $t) foreach ($t['pilots'] as $p) { $corpAlly[] = $p['corp']; $corpAlly[] = $p['ally']; }
+    $nm = names_map(array_merge($charIds, $allGroups, array_filter($corpAlly)));
     $tm = types_map($shipIds);
+    $cats = [];
+    foreach (array_chunk(array_values(array_unique($allGroups)), 400) as $ch) foreach (db_all('SELECT id, cat FROM names WHERE id IN (' . implode(',', array_map('intval', $ch)) . ')') as $r) $cats[(int)$r['id']] = $r['cat'];
+    // bigger hulls first, the way a fleet is read: titans down to frigates, pods last
+    $rank = array_flip(['titan', 'super', 'cap', 'freighter', 'bs', 'bc', 'cruiser', 'dessie', 'frig', 'indy', 'struct', 'other', 'pod']);
+    $clsOf = fn(int $t) => $t ? (hull_class_of($t) ?? ($t === 670 || $t === 33328 ? 'pod' : 'other')) : 'other';
     $outTeams = [];
     foreach ($teams as $s => $t) {
-        $pil = [];
-        foreach ($t['pilots'] as $cid => $p) $pil[] = ['id' => $cid, 'name' => $nm[$cid] ?? (string)$cid, 'corp' => ent_ref(names_map([$p['corp']]), $p['corp']), 'ally' => $p['ally'] ? ent_ref(names_map([$p['ally']]), $p['ally']) : null,
-            'ships' => array_map(fn($x) => ['id' => $x, 'name' => $tm[$x]['n'] ?? ''], $p['ships']), 'dead' => count($p['dead']), 'dmg' => $p['dmg'], 'mails' => $p['kb']];
-        usort($pil, fn($a, $b) => $b['dead'] <=> $a['dead'] ?: $b['dmg'] <=> $a['dmg']);
-        $groups = array_map(fn($g) => ['id' => $g, 'name' => $nm[$g] ?? (string)$g, 'cat' => db_val('SELECT cat FROM names WHERE id = ?', [$g])], array_keys($t['groups']));
+        $pil = []; $types = []; $gCount = []; $dmgAll = 0;
+        foreach ($t['pilots'] as $cid => $p) {
+            arsort($p['ships']);
+            $flown = array_keys($p['ships']);
+            // the hull they're listed in: the one they lost, else the one they were on most mails in
+            $main = $p['losses'][0]['ship'] ?? ($flown[0] ?? ($p['pod']['ship'] ?? 0));
+            $all = array_values(array_unique(array_merge([$main], $flown, array_column($p['losses'], 'ship'))));
+            foreach ($all as $sh) if ($sh) {
+                $ty = &$types[$sh]; $ty ??= ['id' => $sh, 'name' => $tm[$sh]['n'] ?? '', 'group' => $tm[$sh]['g'] ?? '', 'cls' => $clsOf($sh), 'n' => 0, 'lost' => 0, 'isk' => 0.0, 'dmg' => 0];
+                $ty['n']++; $ty['dmg'] += $sh === $main ? $p['dmg'] : 0; unset($ty);
+            }
+            foreach (array_merge($p['losses'], $p['pod'] ? [$p['pod']] : []) as $l) {
+                $ty = &$types[$l['ship']]; $ty ??= ['id' => $l['ship'], 'name' => $tm[$l['ship']]['n'] ?? '', 'group' => $tm[$l['ship']]['g'] ?? '', 'cls' => $clsOf($l['ship']), 'n' => 1, 'lost' => 0, 'isk' => 0.0, 'dmg' => 0];
+                $ty['lost']++; $ty['isk'] += $l['value']; unset($ty);
+            }
+            $g = $grp($p['corp'], $p['ally']); $gCount[$g] = ($gCount[$g] ?? 0) + 1;
+            $dmgAll += $p['dmg'];
+            $pil[] = ['id' => $cid, 'name' => $nm[$cid] ?? (string)$cid, 'corp' => ent_ref($nm, $p['corp']), 'ally' => $p['ally'] ? ent_ref($nm, $p['ally']) : null,
+                'ship' => $main ? ['id' => $main, 'name' => $tm[$main]['n'] ?? '', 'cls' => $clsOf($main)] : null,
+                'ships' => array_map(fn($x) => ['id' => $x, 'name' => $tm[$x]['n'] ?? ''], array_values(array_filter($all, fn($x) => $x && $x !== $main))),
+                'losses' => array_map(fn($l) => $l + ['name' => $tm[$l['ship']]['n'] ?? ''], $p['losses']), 'pod' => $p['pod'],
+                'dead' => count($p['dead']), 'dmg' => $p['dmg'], 'mails' => $p['kb'], 'fb' => $p['fb']];
+        }
+        usort($pil, fn($a, $b) => ($rank[$a['ship']['cls'] ?? 'other'] ?? 11) <=> ($rank[$b['ship']['cls'] ?? 'other'] ?? 11) ?: strcmp($a['ship']['name'] ?? '', $b['ship']['name'] ?? '') ?: strcasecmp($a['name'], $b['name']));
+        $types = array_values($types);
+        usort($types, fn($a, $b) => ($rank[$a['cls']] ?? 11) <=> ($rank[$b['cls']] ?? 11) ?: $b['n'] <=> $a['n'] ?: strcmp($a['name'], $b['name']));
+        $groups = array_map(fn($g) => ['id' => $g, 'name' => $nm[$g] ?? (string)$g, 'cat' => $cats[$g] ?? null, 'n' => $gCount[$g] ?? 0], array_keys($t['groups']));
+        usort($groups, fn($a, $b) => $b['n'] <=> $a['n'] ?: strcasecmp($a['name'], $b['name']));
         // what each side brought: every ship a pilot flew or lost, by hull class
         $comp = [];
-        foreach ($t['pilots'] as $p) foreach (array_unique(array_merge($p['ships'], $p['dead'])) as $sh) { $cl = hull_class_of((int)$sh) ?? 'other'; $comp[$cl] = ($comp[$cl] ?? 0) + 1; }
+        foreach ($t['pilots'] as $p) foreach (array_unique(array_merge(array_keys($p['ships']), $p['dead'])) as $sh) { $cl = hull_class_of((int)$sh) ?? 'other'; $comp[$cl] = ($comp[$cl] ?? 0) + 1; }
         arsort($comp);
-        $outTeams[$s] = ['isk' => $t['isk'], 'lost' => array_map(fn($i) => $kr[$i], $t['lost']), 'pilots' => $pil, 'groups' => $groups, 'comp' => $comp];
+        $outTeams[$s] = ['isk' => $t['isk'], 'dmg' => $dmgAll, 'lost' => array_map(fn($i) => $kr[$i], $t['lost']), 'pilots' => $pil, 'groups' => $groups, 'comp' => $comp, 'types' => $types];
     }
     return ['count' => count($kills), 'teams' => $outTeams, 'timeline' => $kr];
 }
