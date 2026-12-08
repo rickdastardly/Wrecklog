@@ -2155,6 +2155,7 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
     </section>
     <section class="admt" data-at="log" ${tab === 'log' ? '' : 'hidden'}>
    <div class="pn"><div class="ph">Recent log</div><pre style="border:0;max-height:360px">${esc(d.log.join('\n') || 'Nothing logged yet.')}</pre></div>
+   ${d.srvlog ? `<div class="pn"><div class="ph">Server log</div><p class="hint" style="margin:8px 14px 0">What the server did to stay quick, like starting the database's write-ahead log over. Kept for good, a file a month, in <code>${esc(d.srvlog.file)}</code>.</p><pre style="border:0;max-height:360px">${esc(d.srvlog.lines.join('\n') || 'Nothing yet this month.')}</pre></div>` : ''}
     </section>
    </div></div></div>`;
   // tabs switch in place (no reload); the address still says which, so a link or a reload lands on it

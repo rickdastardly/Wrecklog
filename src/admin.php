@@ -42,7 +42,7 @@ function admin_status(): array {
             'visibility' => $b['visibility'], 'by' => $nm[(int)$b['created_by']] ?? '', 'created' => (int)$b['created'], 'backfill' => $b['backfill_done'] ? 'done' : 'page ' . $b['backfill_page'], 'discord' => (bool)$b['webhook']], $boards),
         'users' => array_map(fn($u) => ['id' => (int)$u['character_id'], 'name' => $u['name'], 'corp' => $nm[(int)$u['corp_id']] ?? '', 'main' => $u['main_id'] ? ($nm[(int)$u['main_id']] ?? '') : null,
             'admin' => site_owner_id() ? (int)$u['character_id'] === site_owner_id() : (bool)$u['is_admin'], 'sync' => !empty($u['refresh']), 'last' => (int)$u['last_login']], $users),
-        'log' => $log, 'ownerLocked' => site_owner_id() > 0,
+        'log' => $log, 'srvlog' => ['file' => 'data/logs/' . basename(srv_note_file()), 'lines' => log_tail(srv_note_file(), 60)], 'ownerLocked' => site_owner_id() > 0,
         'history' => hist_status(),
         'backup' => backup_status(),
         'update' => upd_check(),
