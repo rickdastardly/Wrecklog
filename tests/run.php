@@ -1132,7 +1132,7 @@ $pw = pilot_week(825291091);
 ok(isset($pw['now']['k'], $pw['now']['l'], $pw['now']['ik'], $pw['before']['k']) && array_key_exists('best', $pw), "a pilot's week against the week before, with their best kill");
 kv_set('otd', ['k' => 'otd:2000-01-01', 'd' => [['year' => 1999]]]);
 @unlink(front_file()); $fr1 = front(null); $fr2 = front_read();
-ok(is_array($fr2) && $fr2['d'] == $fr1 && !front_refresh() && front_refresh(true) && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'front_refresh()'), 'the front page is read from a file the feed job keeps fresh, never worked out while someone waits (after the first time)');
+ok(is_array($fr2) && $fr2['d'] == $fr1 && !front_refresh() && front_refresh(true) && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'front_refresh_start()') && is_file("$root/src/jobs/front.php"), 'the front page is read from a file the feed job keeps fresh, never worked out while someone waits (after the first time)');
 ok(on_this_day() !== [['year' => 1999]] && kv_get('otd')['k'] === 'otd:' . gmdate('Y-m-d'), 'on this day is worked out again each day');
 $api = file_get_contents("$root/public/api.php");
 ok(str_contains($api, "case 'my_week':\n            if (!\$u) fail('Log in first.', 401);") && str_contains($api, "'since', 'my_week'"), 'your week is only for the pilot logged in; both are plain reads');

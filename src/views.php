@@ -810,13 +810,25 @@ function front(?array $u): array {
 function front_refresh(bool $force = false): bool {
     $c = front_read();
     if (!$force && $c && $c['at'] > time() - 50) return false;
-    // the number of killmails stored is a count of every row: again every 30 minutes, not every minute
+    // the number of killmails stored is a count of every row: again every 30 minutes, not every minute, and not at all
+    // during a downtime import (the import's own count instead): on a database that busy it takes minutes
     $keep = $c && ($c['totalAt'] ?? 0) > time() - 1800 && isset($c['d']['total']) ? (int)$c['d']['total'] : null;
-    $d = front_build($keep);
-    front_write($d, $keep === null ? time() : (int)$c['totalAt']);
+    if ($keep === null && dt_import()) $keep = max((int)($c['d']['total'] ?? 0), (int)(hist_state()['kills'] ?? 0));
+    $d = front_build($keep, $c['d'] ?? null);
+    front_write($d, $keep === null ? time() : (int)($c['totalAt'] ?? time()));
     return true;
 }
-function front_build(?int $total = null): array {
+/** The feed job starts this in its own process (src/jobs/front.php), so building the page never holds up live kills. */
+function front_refresh_start(): void {
+    $c = front_read();
+    if ($c && $c['at'] > time() - 50) return;
+    if (!function_exists('proc_open')) { front_refresh(); return; }
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
+    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/front.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
+    if (!is_resource($p)) front_refresh();   // left to run otherwise; it ends by itself
+}
+function front_build(?int $total = null, ?array $prev = null): array {
     $day = time() - 86400;
     $tot = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ?', [$day]);
     // the day before, to compare with: only kills that came in live, on both days. The history import fills in whole past
@@ -842,7 +854,8 @@ function front_build(?int $total = null): array {
         'day' => ['kills' => (int)$tot['n'], 'isk' => (float)$tot['isk']],
         'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk'], 'liveKills' => (int)$live['n'], 'liveIsk' => (float)$live['isk']],
         'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
-        'otd' => on_this_day(),
+        'otd' => ($prev['otdDay'] ?? '') === gmdate('Y-m-d') && isset($prev['otd']) ? $prev['otd'] : on_this_day(),   // once a day
+        'otdDay' => gmdate('Y-m-d'),
         'total' => $total ?? (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1'),
         'big' => kill_rows($big), 'bigStruct' => kill_rows($bigS), 'comments' => comments_recent(), 'now' => now_panel(),
         'drops' => array_map(fn($r, $k) => $r + ['dropped' => (float)$k['dropped']], kill_rows($drops), $drops),
