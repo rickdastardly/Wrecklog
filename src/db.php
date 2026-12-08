@@ -200,9 +200,13 @@ function db_wal_tend(bool $now = false): void {
     $big = !empty($GLOBALS['WL_HIST_MAX']) && dt_import();   // downtime import: checkpoints are made here, not after every save (see db())
     if ($w < ($big ? 134217728 : 67108864)) return;
     static $quiet = 0, $sum = ['n' => 0, 'big' => 0, 'long' => 0.0, 'since' => 0];
-    $p = db(); $t = microtime(true); $mode = $w > 536870912 ? 'TRUNCATE' : 'RESTART'; $r = null; $err = '';
+    // A downtime import never waits for readers (the feed job building the front page, a worker checking what's
+    // stored): PASSIVE copies what it can and returns, and the log starts over by itself on the next save once nothing
+    // is reading it. RESTART waited up to 15 s for those readers after every chunk. Only a log past 1 GB waits, briefly.
+    $p = db(); $t = microtime(true); $r = null; $err = '';
+    $mode = $big ? ($w > 1073741824 ? 'TRUNCATE' : 'PASSIVE') : ($w > 536870912 ? 'TRUNCATE' : 'RESTART');
     try {
-        $p->exec('PRAGMA busy_timeout = ' . ($big ? 15000 : 2000));   // a downtime import waits longer: the feed's and the workers' reads finish quickly
+        $p->exec('PRAGMA busy_timeout = ' . ($big ? ($mode === 'PASSIVE' ? 0 : 3000) : 2000));
         $r = $p->query("PRAGMA wal_checkpoint($mode)")->fetch(PDO::FETCH_NUM);
     } catch (Throwable $e) { $err = $e->getMessage(); }
     finally { $p->exec('PRAGMA busy_timeout = 60000'); }
