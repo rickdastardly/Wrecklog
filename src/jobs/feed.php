@@ -10,7 +10,8 @@ if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 // the import's time). Live kills are kept in files meanwhile and the writer stores them first, every few seconds.
 if (dt_import()) {
     @touch(WL_ROOT . '/data/stats/feed_at');
-    upd_run_pending();
+    $GLOBALS['WL_PRIO'] = true; db_prio_mark(true); upd_run_pending(); db_prio_mark(false);   // an "Update now" gets its turn at the database
+    $GLOBALS['WL_PRIO'] = false;
     $n = live_spool((int)($argv[1] ?? 55) - 8);
     if ($n) wl_log("feed: $n live kills handed to the history writer");
     front_refresh_start();   // for the owner (reads only, in its own process)

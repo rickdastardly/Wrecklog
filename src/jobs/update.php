@@ -4,6 +4,9 @@
 //   php cron/update.php --apply  install it now
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
+// a running import (or any background job) steps aside while this saves, like it does for the live feed: during a
+// downtime import the writer barely lets go of the database, and the updater gave up with "database is locked"
+$GLOBALS['WL_PRIO'] = true; db_prio_mark(true); register_shutdown_function(fn() => db_prio_mark(false));
 $s = upd_check(true);
 if (empty($s['configured'])) exit("Set update_repo (or UPDATE_REPO in .env) first.\n");
 if ($s['error']) exit("Could not check: {$s['error']}\n");
