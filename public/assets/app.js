@@ -1070,6 +1070,8 @@ const sumCat = c => c === 6 ? 'ship' : c === 87 ? 'fighter' : [22, 23, 40, 65].i
 async function viewEntity(kind, id, tab) {
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
   const acct = kind === 'account';
+  // ask for the side panels at the same time as the page itself (api() hands the same answer to their later calls)
+  if (!acct) for (const a of ['statbox', 'calendar', 'facts', 'summary']) api(a, {kind, id}).catch(() => {});
   const e = acct ? await api('account') : await api('entity', {kind, id});
   if (acct) id = e.id;
   const b = e.board, z = e.zkb;

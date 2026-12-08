@@ -254,11 +254,29 @@ function redisq_listen(int $seconds): int {
 }
 
 /** zKillboard's all-time stats for an entity (the Summary box), cached for 12 hours. */
+/** Fetch the zKillboard figures pages asked for while showing older ones. Run by the sync job. */
+function zkb_refresh_queued(float $until): int {
+    $done = [];
+    foreach (array_keys((array)kv_get('zq', [])) as $key) {
+        if (microtime(true) > $until) break;
+        $done[$key] = 1;
+        [$kind, $id] = array_pad(explode(':', (string)$key), 2, 0);
+        if (in_array($kind, ['character', 'corporation', 'alliance'], true) && (int)$id > 0) zkb_stats($kind, (int)$id);   // keeps the old figures if zKillboard fails
+    }
+    if ($done) kv_set('zq', array_diff_key((array)kv_get('zq', []), $done));   // anything pages added meanwhile stays
+    return count($done);
+}
 function zkb_stats(string $kind, int $id, bool $allowFetch = true): ?array {
     $key = "zstats:$kind:$id";
     $c = kv_get($key);
     if ($c && $c['at'] > time() - 43200) return $c['d'];
     if (!$allowFetch) return $c['d'] ?? null;
+    // a page with older figures shows those straight away (zKillboard can take seconds to answer) and the sync job
+    // fetches fresh ones (zkb_refresh_queued); only a first look waits for zKillboard
+    if ($c && PHP_SAPI !== 'cli') {
+        db_soft(function () use ($kind, $id) { $q = (array)kv_get('zq', []); $q["$kind:$id"] = 1; kv_set('zq', array_slice($q, -300, null, true)); });
+        return $c['d'];
+    }
     $type = ['character' => 'characterID', 'corporation' => 'corporationID', 'alliance' => 'allianceID'][$kind];
     $r = http_req('GET', ZKB . "/api/stats/$type/$id/", ['Accept: application/json'], null, 8);
     $j = $r['status'] === 200 ? json_decode($r['body'], true) : null;

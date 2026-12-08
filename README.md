@@ -465,6 +465,12 @@ Site admin opens with a **Server** panel that updates itself while it's open:
 - While the history import or the feed is saving killmails, a page that only reads never waits on them: small saves it would make on the way (caches, names fetched from ESI) are skipped if the database is busy, and made next time. The background jobs keep each save short (a quarter of a second) and pause between them.
 - SQLite reads use memory-mapped pages and a larger cache.
 - The browser keeps what it has just loaded for a short while (15 seconds to 2 minutes, depending on the page), so going back to a page is instant. Any change you make clears it.
+- **Big pilots, corps and alliances:** kill lists read their index rows newest first and stop at 50, instead of collecting every row they have first. Anything over a time window (the last 7 days, a year's calendar, a month's report) reads only rows from mails in that window: killmail ids grow with time, so the window is also a range of ids. All-time totals on a page come from the running totals in `stat`. On a test database with an entity on 640,000 mails, a pilot or corp page went from several seconds to a few hundred milliseconds, and its kill list from a quarter of a second to a few milliseconds.
+- **Short server-side caches:** a page's side panels (top lists, months, calendar, intel, local summary) are kept for 5–10 minutes, place headers for 5, trophies for an hour, and a filtered first page of the kill feed for 30 seconds, so the next visitor gets them at once. A finished battle report is kept for 6 hours as a gzipped file in `data/cache` (a minute while the fight is on); the sync job clears files older than 2 days.
+- **Smaller answers:** API answers go out gzipped (a kill list is roughly a sixth of the size), which matters most when the site runs over a tunnel from a home connection. A battle report no longer sends every lost ship twice.
+- **zKillboard's figures:** a page whose zKillboard totals are older than 12 hours shows them straight away and the sync job fetches new ones; only a pilot nobody has looked at yet waits for zKillboard.
+- **Slow query log:** any database query a page waits over 300 ms for is written to `data/logs/slow-<date>.log` with the page that asked (kept 14 days), so a slow board can be looked into.
+- **A system's kills** are listed through `km_sysid` (system, id), built once by the feed job like the others.
 
 ## Locking Site admin to your character
 
