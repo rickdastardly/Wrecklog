@@ -330,7 +330,7 @@ function hist_warm_start(): void {
  * steps in if the log gets past 1 GB). It stops by itself when the run it was started for ends or the downtime does.
  */
 function hist_ckpt_file(): string { return hist_par_dir() . '/checkpointer'; }
-function hist_ckpt_alive(): bool { clearstatcache(true, hist_ckpt_file()); return @filemtime(hist_ckpt_file()) >= time() - 5; }
+function hist_ckpt_alive(): bool { clearstatcache(true, hist_ckpt_file()); return @filemtime(hist_ckpt_file()) >= time() - 30; }
 function hist_ckpt_start(float $until): void {
     if (!db_is_sqlite() || hist_ckpt_alive()) return;
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null'; $log = hist_par_dir() . '/workers.log';
@@ -344,20 +344,29 @@ function hist_ckpt_run(int $until): void {
     $p->exec('PRAGMA synchronous = OFF');   // like the writer: the operating system writes it out moments later
     $p->exec('PRAGMA busy_timeout = 0');
     $wal = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')) . '-wal';
-    $n = 0; $pages = 0; $took = 0.0; $since = time(); $chk = 0;
+    $n = 0; $pages = 0; $took = 0.0; $since = time(); $chk = 0; $resets = 0; $failed = 0;
     echo gmdate('H:i:s'), " checkpointer started\n";
     while (time() < $until) {
         @touch(hist_ckpt_file());
         if (time() - $chk >= 10) { $chk = time(); dt_get(true); if (!dt_import()) break; }
         clearstatcache(true, $wal);
-        if ((int)@filesize($wal) > 33554432) {
+        $w = (int)@filesize($wal);
+        if ($w > 33554432) {
             $t = microtime(true);
             try { $r = $p->query('PRAGMA wal_checkpoint(PASSIVE)')->fetch(PDO::FETCH_NUM); $n++; $pages += (int)($r[2] ?? 0); } catch (Throwable $e) {}
+            @touch(hist_ckpt_file());
+            // the log only starts over once all of it is in the database: past 768 MB, copy the little that's left and
+            // start it over. That holds the writer up for a moment (it waits for the writer's current chunk to end)
+            if ($w > 805306368) {
+                $p->exec('PRAGMA busy_timeout = 8000');
+                try { $r = $p->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetch(PDO::FETCH_NUM); if ((int)$r[0]) $failed++; else $resets++; } catch (Throwable $e) { $failed++; }
+                $p->exec('PRAGMA busy_timeout = 0');
+            }
             $took += microtime(true) - $t;
         }
         if (time() - $since >= 600) {
-            echo gmdate('H:i:s'), sprintf(" checkpointer: %d checkpoints in the last %d min, %.0f MB copied in %.0f s\n", $n, round((time() - $since) / 60), $pages * 4096 / 1048576, $took);
-            $n = 0; $pages = 0; $took = 0.0; $since = time();
+            echo gmdate('H:i:s'), sprintf(" checkpointer: %d checkpoints in the last %d min, %.0f MB copied in %.0f s, log started over %d times (%d tries had to wait)\n", $n, round((time() - $since) / 60), $pages * 4096 / 1048576, $took, $resets, $failed);
+            $n = 0; $pages = 0; $took = 0.0; $since = time(); $resets = 0; $failed = 0;
         }
         usleep(500000);
     }

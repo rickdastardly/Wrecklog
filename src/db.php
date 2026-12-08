@@ -204,12 +204,10 @@ function db_wal_tend(bool $now = false): void {
     clearstatcache(true, $f);
     $w = (int)@filesize($f);
     $big = !empty($GLOBALS['WL_HIST_MAX']) && dt_import();   // downtime import: checkpoints are made here, not after every save (see db())
-    // ...or rather by the checkpointer process alongside (hist_ckpt_run), while there is one. It copies the log into the
-    // database as the writer goes, but the log only starts over once everything in it is copied, which the writer has
-    // to wait for: so it does that every 768 MB (copying what little is left, then starting the log over) instead of
-    // after every chunk
+    // ...or rather by the checkpointer process alongside (hist_ckpt_run), while there is one: it copies the log into the
+    // database as the writer goes and starts it over every 768 MB. The writer only steps in if the log passes 2 GB.
     $ck = $big && function_exists('hist_ckpt_alive') && hist_ckpt_alive();
-    if ($ck && $w < 805306368) return;
+    if ($ck && $w < 2147483648) return;
     if ($w < ($big ? 134217728 : 67108864)) return;
     static $quiet = 0, $sum = ['n' => 0, 'big' => 0, 'long' => 0.0, 'since' => 0];
     // A downtime import never waits for readers (the feed job building the front page, a worker checking what's
