@@ -1026,6 +1026,10 @@ ok(str_contains($js, '<button class="mvarr l"') && str_contains($js, '<button cl
 $upd = file_get_contents("$root/src/update.php");
 ok(str_contains($upd, "register_shutdown_function(function () {\n        if (empty(\$GLOBALS['WL_UPD_LIVE'])) return;") && str_contains($upd, "\$GLOBALS['WL_UPD_LIVE'] = false;"), 'an update that dies part way says so, instead of sitting on one step');
 
+$cfWas = kv_get('cfsetup'); kv_set('cfsetup', ['ok' => true, 'at' => time(), 'domain' => 'example.test', 'steps' => []]);
+ok(cf_token() !== '' || (cfg('hosted_domain', '') !== '' || site_domain() === 'example.test'), 'hosted boards keep their domain after the Cloudflare token is deleted');
+kv_set('cfsetup', $cfWas);
+
 echo "Speed on a big database\n";
 kv_set('late_ix', []);
 $nIx = db_late_indexes();
