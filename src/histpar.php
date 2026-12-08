@@ -187,6 +187,36 @@ function hist_par_stat(array $buf): void {
     stat_flush();
 }
 
+/**
+ * The writer's real cost on a big database is reading: every mail adds a dozen rows to inv, each in a different place
+ * (it's ordered by pilot), and every page it lands on has to come off the disk the first time. Reading the whole
+ * database file through once, start to end, is quick (it's one long read, not millions of small ones) and leaves it
+ * in the machine's memory, so after a few minutes the inserts stop waiting on the disk. A worker does it (--warm)
+ * when a downtime import starts, if there's memory for it; the writer carries on meanwhile.
+ */
+function hist_warm(): void {
+    $db = preg_replace('/^sqlite:/', '', (string)cfg('db_dsn'));
+    $t = microtime(true); $n = 0;
+    foreach ([$db, "$db-wal"] as $f) {
+        $h = @fopen($f, 'rb');
+        if (!$h) continue;
+        while (!feof($h)) { $b = fread($h, 16 << 20); if ($b === false || $b === '') break; $n += strlen($b); }
+        fclose($h);
+    }
+    echo gmdate('H:i:s'), sprintf(" database read into memory: %.1f GB in %.0f s\n", $n / 1073741824, microtime(true) - $t);
+}
+function hist_warm_start(): void {
+    if (!db_is_sqlite() || (int)kv_get('hist_warm_at', 0) > time() - 6 * 3600) return;
+    $size = (int)@filesize(preg_replace('/^sqlite:/', '', (string)cfg('db_dsn')));
+    $ram = sys_ram_mb();
+    if ($ram && $size / 1048576 > $ram * 0.6) return;   // wouldn't fit: it would only push other things out
+    kv_set('hist_warm_at', time());
+    $log = hist_par_dir() . '/workers.log';
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/histwork.php', '--warm'], [0 => ['file', $null, 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, WL_ROOT);
+    if (is_resource($p)) $GLOBALS['WL_WARM'] = $p;   // left to run; it ends by itself
+}
+
 /** Start a worker on a day (unless one has it already). */
 function hist_par_spawn(string $day) {
     $dir = hist_par_dir();
@@ -221,7 +251,8 @@ function hist_run_par(float $until): array {
     $s['cursor'] ??= gmdate('Y-m-d', time() - 86400);
     $recent = gmdate('Y-m-d', time() - (ROLL_DAYS + 1) * 86400);
     $procs = []; $t0 = microtime(true); $k0 = $s['kills']; $saved = 0; $fails = [];
-    $next = (int)($s['pchunk'][$s['cursor']] ?? 1);
+    unset($s['pchunk']);
+    hist_warm_start();
     try {
         $chk = time();
         while (microtime(true) < $until) {
@@ -232,13 +263,12 @@ function hist_run_par(float $until): array {
             if ($day > $recent) {   // the last couple of weeks: one at a time, with the front page counters
                 hist_save($s);
                 $s = hist_run(min($until, microtime(true) + 60));
-                $next = 1;
                 if (($s['cursor'] ?? '') > $recent && ($s['error'] ?? null)) break;
                 continue;
             }
             $totals = hist_totals();
             $key = str_replace('-', '', $day);
-            if ($totals && $key <= max(array_keys($totals)) && empty($totals[$key])) { $s = hist_advance($s, $day, 0); unset($s['pchunk']); $next = 1; continue; }
+            if ($totals && $key <= max(array_keys($totals)) && empty($totals[$key])) { $s = hist_advance($s, $day, 0); continue; }
             // keep the workers busy: this day and the next ones
             $want = array_merge([$day], hist_next_days($day, $s['from'], $totals, $W - 1));
             foreach ($want as $d) {
@@ -253,22 +283,24 @@ function hist_run_par(float $until): array {
             }
             $s['day'] = $day;
             // this day's chunks, in order, as they come
+            // (whatever chunks are there, lowest first: each stands on its own, and one written twice adds nothing twice)
             $did = false;
-            while (is_file($f = sprintf('%s/%s.%04d', $dir, $day, $next))) {
+            $chunks = array_filter(glob("$dir/$day.0*") ?: [], fn($f) => preg_match('/\.\d{4}$/', $f));
+            sort($chunks);
+            foreach ($chunks as $f) {
                 $c = @unserialize((string)file_get_contents($f));
-                if (!is_array($c)) break;   // still being renamed into place
+                if (!is_array($c)) continue;
                 $s['kills'] += hist_par_apply($c);
-                @unlink($f); $next++; $did = true;
-                $s['pchunk'] = [$day => $next];
+                @unlink($f); $did = true;
                 db_yield(0);   // the live feed goes first
                 if (time() - $saved >= 5) { $saved = time(); hist_par_rate($s, $t0, $k0); hist_save($s); }
                 if (microtime(true) >= $until) break 2;
             }
             $done = is_file("$dir/$day.done") ? json_decode((string)@file_get_contents("$dir/$day.done"), true) : null;
-            if ($done && $next > (int)$done['chunks']) {
+            if ($done && !$did && !array_filter(glob("$dir/$day.0*") ?: [], fn($f) => preg_match('/\.\d{4}$/', $f))) {
                 foreach (glob("$dir/$day.*") ?: [] as $f) if (!str_ends_with($f, '.lock')) @unlink($f);
                 @unlink("$dir/$day.lock"); @unlink(WL_ROOT . "/data/history/$day.tar.bz2");
-                $s = hist_advance($s, $day, (int)$done['kills']); unset($s['pchunk']); $next = 1;
+                $s = hist_advance($s, $day, (int)$done['kills']);
                 continue;
             }
             if (!$did) usleep(25000);
