@@ -207,6 +207,12 @@ function db_wal_tend(bool $now = false): void {
     // ...or rather by the checkpointer process alongside (hist_ckpt_run), while there is one: it copies the log into the
     // database as the writer goes and starts it over every 768 MB. The writer only steps in if the log passes 2 GB.
     $ck = $big && function_exists('hist_ckpt_alive') && hist_ckpt_alive();
+    // A hard limit: past 3 GB the writer stops and waits for whatever is reading (up to 30 s) and starts the log over
+    // itself. Readers that never let up once let it grow to 48 GB, and after a restart SQLite had to read all of it
+    // back before anything could use the database.
+    static $forcedAt = 0;
+    $force = $big && $w > 3221225472 && time() - $forcedAt >= 120;
+    if ($force) $forcedAt = time();
     if ($ck && $w < 2147483648) return;
     if ($w < ($big ? 134217728 : 67108864)) return;
     static $quiet = 0, $sum = ['n' => 0, 'big' => 0, 'long' => 0.0, 'since' => 0];
@@ -214,9 +220,10 @@ function db_wal_tend(bool $now = false): void {
     // stored): PASSIVE copies what it can and returns, and the log starts over by itself on the next save once nothing
     // is reading it. RESTART waited up to 15 s for those readers after every chunk. Only a log past 1 GB waits, briefly.
     $p = db(); $t = microtime(true); $r = null; $err = '';
-    $mode = $big ? ($ck || $w > 1073741824 ? 'TRUNCATE' : 'PASSIVE') : ($w > 536870912 ? 'TRUNCATE' : 'RESTART');
+    $mode = $big ? ($ck || $force || $w > 1073741824 ? 'TRUNCATE' : 'PASSIVE') : ($w > 536870912 ? 'TRUNCATE' : 'RESTART');
+    if ($force) srv_note(sprintf('Write-ahead log at %.1f GB: the import waits for readers to finish and starts it over', $w / 1073741824));
     try {
-        $p->exec('PRAGMA busy_timeout = ' . ($big ? 0 : 2000));   // the import never waits for this: if it can't now, it tries again in 10 s
+        $p->exec('PRAGMA busy_timeout = ' . ($force ? 30000 : ($big ? 0 : 2000)));   // otherwise the import never waits for this: if it can't now, it tries again in 10 s
         $r = $p->query("PRAGMA wal_checkpoint($mode)")->fetch(PDO::FETCH_NUM);
     } catch (Throwable $e) { $err = $e->getMessage(); }
     finally { $p->exec('PRAGMA busy_timeout = 60000'); }
