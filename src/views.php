@@ -838,9 +838,11 @@ function front_refresh(bool $force = false): bool {
 /** The feed job starts this in its own process (src/jobs/front.php), so building the page never holds up live kills. */
 function front_refresh_start(): void {
     $c = front_read();
-    // during a downtime import only the owner sees it, and its reading holds up the import's log (a long read keeps
-    // the write-ahead log from being copied and started over): every 30 minutes then, not every minute
-    if ($c && $c['at'] > time() - (dt_import() ? 1800 : 50)) return;
+    // not during a downtime import: only the owner sees it then, and on a database that busy building it took over
+    // 10 minutes, all of it one long read that kept the import's write-ahead log from being copied and started over
+    // (it grew past 15 GB). The owner sees the one from before the import until it's over.
+    if ($c && dt_import()) return;
+    if ($c && $c['at'] > time() - 50) return;
     if (!function_exists('proc_open')) { front_refresh(); return; }
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
