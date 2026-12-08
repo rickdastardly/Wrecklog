@@ -700,6 +700,7 @@ function front(?array $u): array {
 function front_build(): array {
     $day = time() - 86400;
     $tot = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ?', [$day]);
+    $prev = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND t < ?', [$day - 86400, $day]);
     // quiet boards: widen the window so the front page is never empty
     $days = 7;
     foreach ([7, 30, 90, 0] as $days) if ((int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1 AND npc = 0 AND t >= ?', [$days ? time() - $days * 86400 : 0]) >= 5) break;
@@ -711,14 +712,79 @@ function front_build(): array {
     $drops = db_all('SELECT * FROM killmails WHERE public = 1 AND t >= ? AND dropped > 0 ORDER BY dropped DESC LIMIT 8', [$week]);
     $boards = db_all("SELECT * FROM boards WHERE visibility = 'public' ORDER BY created DESC LIMIT 24");
     $nm = names_map(array_column($boards, 'entity_id'));
+    // the kill of the day: the most valuable ship (not a structure) in the last 24 hours, or the best of the period when it's quiet
+    $kotd = db_one("SELECT * FROM killmails WHERE public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn) ORDER BY value DESC LIMIT 1", [$day]);
+    $kotdDay = (bool)$kotd;
+    $kotd = $kotd ?: ($big[0] ?? null);
     return [
         'day' => ['kills' => (int)$tot['n'], 'isk' => (float)$tot['isk']],
+        'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk']],
+        'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
+        'otd' => on_this_day(),
         'total' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1'),
         'big' => kill_rows($big), 'bigStruct' => kill_rows($bigS), 'comments' => comments_recent(), 'now' => now_panel(),
         'drops' => array_map(fn($r, $k) => $r + ['dropped' => (float)$k['dropped']], kill_rows($drops), $drops),
         'tops' => tops(null, null, $days, false), 'days' => $days,
         'boards' => array_map(fn($b) => ['kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'id' => (int)$b['entity_id'], 'name' => $nm[(int)$b['entity_id']] ?? ''], $boards),
     ];
+}
+
+/**
+ * On this day in earlier years: the most valuable kill stored for today's date (EVE time) in each past year, newest year
+ * first, at most four. Worked out once a day.
+ */
+function on_this_day(): array {
+    $key = 'otd:' . gmdate('Y-m-d');
+    $c = kv_get('otd');
+    if (is_array($c) && ($c['k'] ?? '') === $key) return $c['d'];
+    $oldest = (int)db_val('SELECT MIN(t) FROM killmails WHERE public = 1');
+    $out = [];
+    $y = (int)gmdate('Y'); $m = (int)gmdate('n'); $dd = (int)gmdate('j');
+    for ($back = 1; $back <= 20 && count($out) < 4; $back++) {
+        if ($m === 2 && $dd === 29 && !checkdate(2, 29, $y - $back)) continue;
+        $a = gmmktime(0, 0, 0, $m, $dd, $y - $back);
+        if ($oldest && $a + 86400 < $oldest) break;
+        $k = db_one('SELECT * FROM killmails WHERE public = 1 AND npc = 0 AND t >= ? AND t < ? ORDER BY value DESC LIMIT 1', [$a, $a + 86400]);
+        if ($k) $out[] = ['year' => $y - $back, 'kill' => kill_rows([$k])[0]];
+    }
+    kv_set('otd', ['k' => $key, 'd' => $out]);
+    return $out;
+}
+
+/**
+ * What happened since a visitor's last visit (they keep the time in their browser): how many kills, the ISK and the
+ * biggest one. Looks back at most 3 days, and is worked out once a minute for any given minute.
+ */
+function since_visit(int $t): array {
+    $now = time();
+    $t = max($now - 3 * 86400, min($now, intdiv($t, 60) * 60));
+    $key = "since:$t";
+    $c = kv_get($key);
+    if (is_array($c) && $c['at'] > $now - 60) return $c['d'];
+    $r = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t > ?', [$t]);
+    $top = db_one('SELECT * FROM killmails WHERE public = 1 AND npc = 0 AND t > ? ORDER BY value DESC LIMIT 1', [$t]);
+    $d = ['from' => $t, 'n' => (int)$r['n'], 'isk' => (float)$r['isk'], 'top' => $top ? kill_rows([$top])[0] : null];
+    kv_set($key, ['at' => $now, 'd' => $d]);
+    return $d;
+}
+
+/** Forget "since your last visit" answers for times that are now too old to be asked about. Run by the sync job. */
+function since_prune(): void {
+    $cut = time() - 3 * 86400 - 3600;
+    foreach (db_all("SELECT k FROM kv WHERE k LIKE 'since:%'") as $r) if ((int)substr($r['k'], 6) < $cut) db_q('DELETE FROM kv WHERE k = ?', [$r['k']]);
+}
+
+/** A pilot's last 7 days against the 7 before: kills, losses, ISK both ways, solo kills and their best kill. Public mails only. */
+function pilot_week(int $char): array {
+    $c = ent_spec('character', $char);
+    $span = function (int $a, int $b) use ($c) {
+        $k = db_one('SELECT COUNT(*) n, COALESCE(SUM(k.value),0) isk, COALESCE(SUM(k.solo),0) solo FROM killmails k WHERE k.public = 1 AND k.npc = 0 AND k.t >= ? AND k.t < ? AND ' . inv_where($c, 'kills'), [$a, $b]);
+        $l = db_one('SELECT COUNT(*) n, COALESCE(SUM(k.value),0) isk FROM killmails k WHERE k.public = 1 AND k.t >= ? AND k.t < ? AND ' . inv_where($c, 'losses'), [$a, $b]);
+        return ['k' => (int)$k['n'], 'ik' => (float)$k['isk'], 'solo' => (int)$k['solo'], 'l' => (int)$l['n'], 'il' => (float)$l['isk']];
+    };
+    $now = time();
+    $best = db_one('SELECT k.* FROM killmails k WHERE k.public = 1 AND k.npc = 0 AND k.t >= ? AND ' . inv_where($c, 'kills') . ' ORDER BY k.value DESC LIMIT 1', [$now - 7 * 86400]);
+    return ['now' => $span($now - 7 * 86400, $now + 60), 'before' => $span($now - 14 * 86400, $now - 7 * 86400), 'best' => $best ? kill_rows([$best])[0] : null];
 }
 
 function search(string $q, bool $full = false): array {

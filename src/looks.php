@@ -9,8 +9,16 @@ const BG_SCENES = ['deep-space' => 'Deep space', 'amarr-dawn' => 'Amarr dawn', '
 /** The colour of each scene's light, used to tint a ship so it looks lit by the nebula behind it. */
 const BG_TINT = ['deep-space' => '#5aa8ff', 'amarr-dawn' => '#ffb85a', 'crimson-rift' => '#ff6a4a', 'jove-veil' => '#a98cff',
     'emerald-drift' => '#5fe0b0', 'grey-void' => '#b8c4d4', 'caldari-frost' => '#7fdcff', 'minmatar-rust' => '#ff9a5a'];
-/** Ships for backdrops, drawn from CCP's image server over a scene. */
-const BG_SHIPS = [11567 => 'Avatar', 671 => 'Erebus', 3764 => 'Leviathan', 23773 => 'Ragnarok', 17738 => 'Machariel', 17736 => 'Nightmare'];
+/** Ships for backdrops, over a scene: one on the right, and optionally a second on the left, turned to face it. */
+const BG_SHIP_GROUPS = [
+    'Titans' => [11567 => 'Avatar', 671 => 'Erebus', 3764 => 'Leviathan', 23773 => 'Ragnarok', 42126 => 'Vanquisher', 42241 => 'Molok', 45649 => 'Komodo'],
+    'Supercarriers' => [23919 => 'Aeon', 23913 => 'Nyx', 23917 => 'Wyvern', 22852 => 'Hel', 3514 => 'Revenant', 42125 => 'Vendetta'],
+    'Pirate battleships' => [17738 => 'Machariel', 17736 => 'Nightmare', 17740 => 'Vindicator', 17920 => 'Bhaalgorn', 17918 => 'Rattlesnake',
+        33820 => 'Barghest', 33472 => 'Nestor', 47271 => 'Leshak', 44996 => 'Marshal'],
+];
+const BG_SHIPS = BG_SHIP_GROUPS['Titans'] + BG_SHIP_GROUPS['Supercarriers'] + BG_SHIP_GROUPS['Pirate battleships'];
+/** Bumped when cut-outs are drawn differently (2: seen along the hull, bow toward the page's middle), so they're redrawn. */
+const SHIP_BAKE = 2;
 /** Bumped when the built-in scenes are redrawn, so browsers and Cloudflare fetch the new pictures. */
 const BG_REV = '3';
 const BG_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
@@ -26,9 +34,11 @@ function look_norm($raw): array {
     $b = $r['bg'] ?? [];
     $kind = in_array($b['kind'] ?? '', ['scene', 'ship', 'upload'], true) ? $b['kind'] : 'none';
     $bg = ['kind' => $kind, 'id' => (string)($b['id'] ?? ''), 'scene' => isset(BG_SCENES[$b['scene'] ?? '']) ? $b['scene'] : 'deep-space',
-        'file' => preg_match('/^[\w-]+\.(jpg|png|webp)$/', (string)($b['file'] ?? '')) ? $b['file'] : '', 'dim' => max(30, min(92, (int)($b['dim'] ?? 55)))];
+        'file' => preg_match('/^[\w-]+\.(jpg|png|webp)$/', (string)($b['file'] ?? '')) ? $b['file'] : '', 'dim' => max(30, min(92, (int)($b['dim'] ?? 55))),
+        'id2' => isset(BG_SHIPS[(int)($b['id2'] ?? 0)]) ? (string)(int)$b['id2'] : ''];
     if ($kind === 'scene' && !isset(BG_SCENES[$bg['id']])) $bg['kind'] = 'none';
     if ($kind === 'ship' && !isset(BG_SHIPS[(int)$bg['id']])) $bg['kind'] = 'none';
+    if ($bg['id2'] === $bg['id']) $bg['id2'] = '';
     if ($kind === 'upload' && $bg['file'] === '') $bg['kind'] = 'none';
     $theme = ($r['theme'] ?? '') === 'custom' || isset(THEMES[$r['theme'] ?? '']) ? $r['theme'] : 'wrecklog';
     return [
@@ -85,6 +95,11 @@ function look_apply(array $cur, array $in): array {
         if ($kind === 'ship') {
             if (!isset(BG_SHIPS[(int)($b['id'] ?? 0)])) throw new RuntimeException('Pick one of the listed ships.');
             $nb['id'] = (string)(int)$b['id'];
+            if (array_key_exists('id2', $b)) {
+                $two = (int)$b['id2'];
+                if ($two && !isset(BG_SHIPS[$two])) throw new RuntimeException('Pick one of the listed ships.');
+                $nb['id2'] = $two && $two !== (int)$nb['id'] ? (string)$two : '';
+            }
             if (isset($b['scene'])) { if (!isset(BG_SCENES[$b['scene']])) throw new RuntimeException('Unknown scene.'); $nb['scene'] = $b['scene']; }
         }
         if ($kind === 'upload' && $nb['file'] === '') throw new RuntimeException('Upload a picture first.');
@@ -92,7 +107,7 @@ function look_apply(array $cur, array $in): array {
         if (isset($b['dim'])) $nb['dim'] = max(30, min(92, (int)$b['dim']));
         if ($nb !== $cur['bg']) {
             $new['bg'] = $nb;
-            $ch[] = match ($kind) { 'none' => 'removed the background', 'scene' => 'background to ' . BG_SCENES[$nb['id']], 'ship' => 'background to the ' . BG_SHIPS[(int)$nb['id']], default => 'background to their own picture' }
+            $ch[] = match ($kind) { 'none' => 'removed the background', 'scene' => 'background to ' . BG_SCENES[$nb['id']], 'ship' => 'background to the ' . BG_SHIPS[(int)$nb['id']] . ($nb['id2'] !== '' ? ' and ' . BG_SHIPS[(int)$nb['id2']] : ''), default => 'background to their own picture' }
                 . ($nb['dim'] !== $cur['bg']['dim'] && $kind !== 'none' ? " ({$nb['dim']}% darkened)" : '');
         }
     }
@@ -126,7 +141,9 @@ function look_bg_urls(array $look): array {
         'scene' => ['scene' => $base . 'assets/bg/' . $b['id'] . '.jpg?r=' . BG_REV],
         'ship' => ['scene' => $base . 'assets/bg/' . $b['scene'] . '.jpg?r=' . BG_REV, 'tint' => BG_TINT[$b['scene']] ?? '#8fb8d8']
             + (($cut = ship_cut((int)$b['id'])) ? ['ship' => $base . 'bg.php?f=' . $cut['file'] . '&v=' . $cut['v'], 'cut' => true]
-                : ['ship' => 'https://images.evetech.net/types/' . (int)$b['id'] . '/render?size=1024']),
+                : ['ship' => 'https://images.evetech.net/types/' . (int)$b['id'] . '/render?size=1024'])
+            + ($b['id2'] !== '' ? (($cut = ship_cut((int)$b['id2'])) ? ['ship2' => $base . 'bg.php?f=' . $cut['file'] . '&v=' . $cut['v'], 'cut2' => true]
+                : ['ship2' => 'https://images.evetech.net/types/' . (int)$b['id2'] . '/render?size=1024']) : []),
         'upload' => ['scene' => $base . 'bg.php?f=' . rawurlencode($b['file'])],
         default => [],
     };
@@ -146,8 +163,8 @@ function look_body(array $look): array {
     $u = look_bg_urls($look);
     $cls = '';
     if ($u) {
-        $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' . (!empty($u['cut']) ? ' bg-cut' : '') : '');
-        $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "');--bgtint:{$u['tint']}" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
+        $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' . (!empty($u['cut']) ? ' bg-cut' : '') : '') . (isset($u['ship2']) ? ' bg-ship2' . (!empty($u['cut2']) ? ' bg-cut2' : '') : '');
+        $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "');--bgtint:{$u['tint']}" : '') . (isset($u['ship2']) ? ";--bgship2:url('" . $u['ship2'] . "')" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
     }
     return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls];
 }
@@ -247,13 +264,14 @@ function main_icon_set(?string $data): ?string {
 /** The choices an editor offers. */
 function look_options(): array {
     return ['themes' => THEMES, 'scenes' => BG_SCENES, 'tints' => BG_TINT,
-        'ships' => array_map(fn($id, $n) => ['id' => $id, 'name' => $n, 'cut' => ship_cut($id)['v'] ?? null], array_keys(BG_SHIPS), BG_SHIPS)];
+        'ships' => array_merge(...array_map(fn($g, $list) => array_map(fn($id, $n) => ['id' => $id, 'name' => $n, 'group' => $g, 'cut' => ($c = ship_cut($id)) ? $c['file'] . '&v=' . $c['v'] : null],
+            array_keys($list), $list), array_keys(BG_SHIP_GROUPS), BG_SHIP_GROUPS))];
 }
 
 /* ---------- ship cut-outs: a backdrop ship without CCP's render background ---------- */
 /** The stored cut-out for one of the backdrop ships, if the site admin's browser has made one. */
 function ship_cut(int $id): ?array {
-    $f = "ship-$id.webp";
+    $f = 'ship-' . $id . '-' . SHIP_BAKE . '.webp';
     $p = WL_ROOT . '/data/backgrounds/' . $f;
     return isset(BG_SHIPS[$id]) && is_file($p) ? ['file' => $f, 'v' => (string)filemtime($p)] : null;
 }
@@ -279,8 +297,9 @@ function ship_cut_save(int $id, string $data): void {
     imagesavealpha($im, true);
     $dir = WL_ROOT . '/data/backgrounds';
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
-    $f = "$dir/ship-$id.webp";
+    $f = "$dir/ship-$id-" . SHIP_BAKE . '.webp';
     if (!imagewebp($im, "$f.tmp", 86)) { imagedestroy($im); throw new RuntimeException("The cut-out couldn't be saved."); }
     imagedestroy($im);
     rename("$f.tmp", $f);
+    foreach (array_merge(glob("$dir/ship-$id.webp") ?: [], glob("$dir/ship-$id-*.webp") ?: []) as $old) if ($old !== $f) @unlink($old);   // drawn the old way
 }

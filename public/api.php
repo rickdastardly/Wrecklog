@@ -42,7 +42,7 @@ if ($SITE) {
 }
 // Reads may be GET; anything that changes something must be a POST with the page's token, so a link or a picture
 // on another site can never make a logged-in visitor do it.
-const API_READS = ['me', 'front', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
+const API_READS = ['me', 'front', 'since', 'my_week', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
@@ -84,6 +84,14 @@ try {
 
         case 'front':
             out($SITE ? site_front($SITE) : front($u));
+
+        case 'since':
+            if ($SITE) out(null);
+            out(since_visit(int_arg('t')));
+
+        case 'my_week':
+            if (!$u) fail('Log in first.', 401);
+            out(pilot_week((int)$u['character_id']));
 
         case 'feed':
             if ($SITE) out(['kills' => entity_kills($SITE['kind'], (int)$SITE['eid'], 'all', (string)($_GET['f'] ?? ''), int_arg('before'), false)]);
