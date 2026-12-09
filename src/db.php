@@ -94,11 +94,24 @@ function db_batch(callable $f): void {
 function db_in_tx(): bool { return db_is_sqlite() ? !empty($GLOBALS['WL_TX']) : db()->inTransaction(); }
 function db_is_sqlite(?PDO $p = null): bool { return ($p ?? db())->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'; }
 
-function db_q(string $sql, array $args = []): PDOStatement { db_prio_keep(); $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); db_slow($sql, $t); return $s; }
-function db_all(string $sql, array $args = []): array { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetchAll(); db_slow($sql, $t); return $r; }
+/*
+ * Arguments go to the database typed: PDO's own execute($args) sends every value as text, and SQLite then converts it
+ * for each row it compares against an integer column, which made a scan with "eid >= ?" about nine times slower.
+ */
+function db_exec_typed(PDOStatement $s, array $args): void {
+    if (!$args) { $s->execute(); return; }
+    $i = 0;
+    foreach ($args as $k => $v) {
+        $key = is_int($k) ? ++$i : (str_starts_with((string)$k, ':') ? $k : ":$k");
+        $s->bindValue($key, $v, is_int($v) ? PDO::PARAM_INT : (is_bool($v) ? PDO::PARAM_INT : ($v === null ? PDO::PARAM_NULL : PDO::PARAM_STR)));
+    }
+    $s->execute();
+}
+function db_q(string $sql, array $args = []): PDOStatement { db_prio_keep(); $t = hrtime(true); $s = db()->prepare($sql); db_exec_typed($s, $args); db_slow($sql, $t); return $s; }
+function db_all(string $sql, array $args = []): array { $t = hrtime(true); $s = db()->prepare($sql); db_exec_typed($s, $args); $r = $s->fetchAll(); db_slow($sql, $t); return $r; }
 function db_one(string $sql, array $args = []): ?array { $r = db_all_first($sql, $args); return $r ?: null; }
-function db_val(string $sql, array $args = []) { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetchColumn(); db_slow($sql, $t); return $r === false ? null : $r; }
-function db_all_first(string $sql, array $args): array|false { $t = hrtime(true); $s = db()->prepare($sql); $s->execute($args); $r = $s->fetch(); db_slow($sql, $t); return $r; }
+function db_val(string $sql, array $args = []) { $t = hrtime(true); $s = db()->prepare($sql); db_exec_typed($s, $args); $r = $s->fetchColumn(); db_slow($sql, $t); return $r === false ? null : $r; }
+function db_all_first(string $sql, array $args): array|false { $t = hrtime(true); $s = db()->prepare($sql); db_exec_typed($s, $args); $r = $s->fetch(); db_slow($sql, $t); return $r; }
 /*
  * Slow queries: one a page waited over 300 ms for goes in data/logs/slow-<date>.log (kept 14 days) with the page or
  * API call that asked, so a slow board can be looked into. Background jobs aren't timed (their queries are long on purpose).
