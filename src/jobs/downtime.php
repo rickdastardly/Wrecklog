@@ -17,6 +17,8 @@ $show = function () {
         $s['end'] ? 'until ' . gmdate('Y-m-d H:i', $s['end']) . ' EVE' : 'until the history import is complete', $s['import'] ? ', importing flat out' : '', ".\n";
     if ($h = $s['history']) printf("Import: reached %s, %s killmails, %s a second%s.\n", $h['oldest'] ?? '-', number_format($h['kills']), $h['rate'] ? number_format($h['rate']) : '-',
         $h['eta'] ? ', about ' . round($h['eta'] / 3600, 1) . ' hours to go' : '');
+    if ($m = $s['merge'] ?? null) printf("Last step: putting %s pilot rows in order%s, started %s.\n", number_format((int)$m['rows']),
+        isset($m['parts']) ? sprintf(', part %d of %d', min($m['part'] + 1, $m['parts']), $m['parts']) : '', gmdate('H:i', (int)$m['start']) . ' EVE');
 };
 switch ($args[0] ?? 'status') {
     case 'on':

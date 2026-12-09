@@ -212,7 +212,7 @@ function draw(st){
  document.getElementById('nr').textContent=h.rate&&!h.complete?nf.format(Math.round(h.rate)):'–';
  var left=h.eta;document.getElementById('ne').textContent=h.complete?'Done':left?'About '+span(left):'–';
  document.getElementById('nel').textContent=h.complete?'finishing up':'to go at this pace';
- var m=st.merge;if(m&&m.rows){document.getElementById('reach').textContent='Last step: putting '+big(m.rows)+' pilot rows in order, '+span(Math.max(60,Date.now()/1000-m.start))+' so far';document.getElementById('ne').textContent='Nearly';document.getElementById('nel').textContent='the last step can take an hour or two'}
+ var m=st.merge;if(m&&m.rows){var pt=m.parts?(', part '+Math.min(m.part+1,m.parts)+' of '+m.parts):'';document.getElementById('reach').textContent='Last step: putting '+big(m.rows)+' pilot rows in order'+pt+', '+span(Math.max(60,Date.now()/1000-m.start))+' so far';document.getElementById('ne').textContent='Nearly';document.getElementById('nel').textContent=m.parts&&m.part>0?('about '+span((Date.now()/1000-m.start)/m.part*(m.parts-m.part))+' to go'):'the last step can take an hour or two'}
 }
 draw(S);
 setInterval(function(){document.getElementById('clk').textContent=eve(Date.now()/1000)},1000);
