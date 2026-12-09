@@ -160,8 +160,9 @@ function inv_hold_merge(bool $all, float $until = 0): bool {
             db_begin();
             try {
                 // inv is in order already (its key); the held rows for the range are found by one pass and sorted
-                db_q('INSERT OR IGNORE INTO inv_new (eid, kid, r) SELECT eid, kid, r FROM inv WHERE eid >= ? AND eid < ? UNION ALL SELECT eid, kid, r FROM inv_hold WHERE eid >= ? AND eid < ? ORDER BY 1, 2, 3',
-                    [$b[$i], $b[$i + 1], $b[$i], $b[$i + 1]]);
+                // the bounds written into the query as numbers: compared as text they cost a conversion for every row
+                $lo = (int)$b[$i]; $hi = (int)$b[$i + 1];
+                $p->exec("INSERT OR IGNORE INTO inv_new (eid, kid, r) SELECT eid, kid, r FROM inv WHERE eid >= $lo AND eid < $hi UNION ALL SELECT eid, kid, r FROM inv_hold WHERE eid >= $lo AND eid < $hi ORDER BY 1, 2, 3");
                 $st['next'] = $i + 1;
                 kv_set('inv_merge', $st);
                 db_commit();
