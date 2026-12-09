@@ -93,6 +93,28 @@ function inv_hold_count(): int {
     $r = db_one('SELECT MIN(rowid) lo, MAX(rowid) hi FROM inv_hold');
     return $r && $r['hi'] !== null ? (int)$r['hi'] - (int)$r['lo'] + 1 : 0;
 }
+/**
+ * Entity-id boundaries that split the rows into about $n equal parts: from a sample of the held rows (they're numbered
+ * in the order they came, so picking numbers at random is a fair sample). First and last bounds take in everything.
+ */
+function inv_merge_bounds(int $n): array {
+    $r = db_one('SELECT MIN(rowid) lo, MAX(rowid) hi FROM inv_hold');
+    $lo = (int)($r['lo'] ?? 0); $hi = (int)($r['hi'] ?? 0);
+    $ids = [];
+    if ($hi > $lo) {
+        $pick = []; for ($k = 0; $k < 20000; $k++) $pick[] = mt_rand($lo, $hi);
+        foreach (array_chunk(array_unique($pick), 500) as $c)
+            foreach (db_all('SELECT eid FROM inv_hold WHERE rowid IN (' . implode(',', array_fill(0, count($c), '?')) . ')', $c) as $x) $ids[] = (int)$x['eid'];
+    }
+    sort($ids);
+    $b = [PHP_INT_MIN];
+    for ($k = 1; $k < $n && $ids; $k++) {
+        $v = $ids[intdiv(count($ids) * $k, $n)];
+        if ($v > end($b)) $b[] = $v;
+    }
+    $b[] = PHP_INT_MAX;
+    return $b;
+}
 /** For the downtime page: what the last step is doing. */
 function inv_merge_note(?array $m): void {
     $f = WL_ROOT . '/data/stats/merge.json';
@@ -110,32 +132,59 @@ function inv_hold_merge(bool $all, float $until = 0): bool {
     if (!inv_hold_exists()) { inv_merge_note(null); return true; }
     $p = db();
     if ($all) {
+        /*
+         * In parts, by pilot (entity id) range, each part saved on its own: the new inv is built front to back, one
+         * range at a time (the old rows for the range, plus the held rows sorted, merged as they go in), and how far
+         * it got is saved with each part. Done in one go it was a single sort of nearly a billion rows that showed no
+         * progress for hours, and when the run was stopped it started again from nothing.
+         */
         $held = inv_hold_count(); $t = microtime(true);
-        inv_merge_note(['rows' => $held, 'start' => time()]);
-        srv_note(sprintf('Downtime import: putting %s held pilot rows in order (the last step)…', number_format($held)));
         $p->exec('PRAGMA cache_size = -' . (hist_cache_mb() * 1024));
         $p->exec('PRAGMA synchronous = OFF');
-        try { $p->exec('PRAGMA threads = 4'); } catch (Throwable $e) {}   // the sort can use more than one core
-        $p->exec('DROP TABLE IF EXISTS inv_new');
-        $p->exec('CREATE TABLE inv_new (eid INTEGER NOT NULL, kid INTEGER NOT NULL, r SMALLINT NOT NULL, PRIMARY KEY (eid, kid, r)) WITHOUT ROWID');
+        try { $p->exec('PRAGMA threads = 4'); } catch (Throwable $e) {}   // the sorts can use more than one core
+        $st = kv_get('inv_merge');
+        $hasNew = (bool)db_val("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'inv_new'");
+        if (!is_array($st) || !$hasNew) {
+            $p->exec('DROP TABLE IF EXISTS inv_new');
+            $p->exec('CREATE TABLE inv_new (eid INTEGER NOT NULL, kid INTEGER NOT NULL, r SMALLINT NOT NULL, PRIMARY KEY (eid, kid, r)) WITHOUT ROWID');
+            $st = ['bounds' => inv_merge_bounds(16), 'next' => 0, 'start' => time(), 'rows' => $held];
+            kv_set('inv_merge', $st);
+            srv_note(sprintf('Downtime import: putting %s held pilot rows in order (the last step), in %d parts…', number_format($held), count($st['bounds']) - 1));
+        } else {
+            srv_note(sprintf('Downtime import: the last step carries on from part %d of %d', $st['next'] + 1, count($st['bounds']) - 1));
+        }
+        $b = $st['bounds']; $parts = count($b) - 1;
+        for ($i = (int)$st['next']; $i < $parts; $i++) {
+            inv_merge_note(['rows' => (int)$st['rows'], 'start' => (int)$st['start'], 'part' => $i, 'parts' => $parts]);
+            $tp = microtime(true);
+            db_begin();
+            try {
+                // inv is in order already (its key); the held rows for the range are found by one pass and sorted
+                db_q('INSERT OR IGNORE INTO inv_new (eid, kid, r) SELECT eid, kid, r FROM inv WHERE eid >= ? AND eid < ? UNION ALL SELECT eid, kid, r FROM inv_hold WHERE eid >= ? AND eid < ? ORDER BY 1, 2, 3',
+                    [$b[$i], $b[$i + 1], $b[$i], $b[$i + 1]]);
+                $st['next'] = $i + 1;
+                kv_set('inv_merge', $st);
+                db_commit();
+            } catch (Throwable $e) {
+                db_rollback();
+                srv_note("Downtime import: part " . ($i + 1) . " of the last step stopped (" . $e->getMessage() . "); it carries on from there next run");
+                throw $e;
+            }
+            db_wal_tend(true);
+            srv_note(sprintf('Downtime import: last step, part %d of %d done in %.1f min', $i + 1, $parts, (microtime(true) - $tp) / 60));
+        }
+        inv_merge_note(['rows' => (int)$st['rows'], 'start' => (int)$st['start'], 'part' => $parts, 'parts' => $parts]);
         db_begin();
         try {
-            // inv is in order already; only the held rows are sorted, and the two are merged as they go in
-            $p->exec('INSERT OR IGNORE INTO inv_new (eid, kid, r) SELECT eid, kid, r FROM inv UNION ALL SELECT eid, kid, r FROM inv_hold ORDER BY 1, 2, 3');
             $p->exec('DROP TABLE inv');
             $p->exec('ALTER TABLE inv_new RENAME TO inv');
             $p->exec('DROP TABLE inv_hold');
+            db_q("DELETE FROM kv WHERE k = 'inv_merge'");
             db_commit();
-        } catch (Throwable $e) {
-            db_rollback();
-            try { $p->exec('DROP TABLE IF EXISTS inv_new'); } catch (Throwable $e2) {}
-            inv_merge_note(null);
-            srv_note('Downtime import: putting the pilot rows in order stopped (' . $e->getMessage() . '); it starts again on the next run');
-            throw $e;
-        }
+        } catch (Throwable $e) { db_rollback(); throw $e; }
         inv_merge_note(null);
         db_wal_tend(true);
-        srv_note(sprintf('Downtime import: %s pilot rows put in order in %.0f min', number_format($held), (microtime(true) - $t) / 60));
+        srv_note(sprintf('Downtime import: %s pilot rows put in order in %.0f min', number_format((int)$st['rows']), (microtime(true) - $t) / 60));
         return true;
     }
     do {
