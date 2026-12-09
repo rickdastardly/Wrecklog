@@ -90,16 +90,16 @@ function inv_hold_exists(): bool {
 /** Roughly how many rows are held (rows only ever go on the end and come off the front, so the rowids say). */
 function inv_hold_count(): int {
     if (!inv_hold_exists()) return 0;
-    $r = db_one('SELECT MIN(rowid) lo, MAX(rowid) hi FROM inv_hold');
-    return $r && $r['hi'] !== null ? (int)$r['hi'] - (int)$r['lo'] + 1 : 0;
+    // two queries: SQLite finds a lone MIN or MAX of the rowid at once, but both in one query read the whole table
+    $hi = db_val('SELECT MAX(rowid) FROM inv_hold');
+    return $hi !== null ? (int)$hi - (int)db_val('SELECT MIN(rowid) FROM inv_hold') + 1 : 0;
 }
 /**
  * Entity-id boundaries that split the rows into about $n equal parts: from a sample of the held rows (they're numbered
  * in the order they came, so picking numbers at random is a fair sample). First and last bounds take in everything.
  */
 function inv_merge_bounds(int $n): array {
-    $r = db_one('SELECT MIN(rowid) lo, MAX(rowid) hi FROM inv_hold');
-    $lo = (int)($r['lo'] ?? 0); $hi = (int)($r['hi'] ?? 0);
+    $lo = (int)db_val('SELECT MIN(rowid) FROM inv_hold'); $hi = (int)db_val('SELECT MAX(rowid) FROM inv_hold');   // apart: see inv_hold_count
     $ids = [];
     if ($hi > $lo) {
         $pick = []; for ($k = 0; $k < 20000; $k++) $pick[] = mt_rand($lo, $hi);
@@ -135,7 +135,7 @@ function inv_hold_merge(bool $all, float $until = 0): bool {
         /*
          * In parts, by pilot (entity id) range, each part saved on its own: the new inv is built front to back, one
          * range at a time (the old rows for the range, plus the held rows sorted, merged as they go in), and how far
-         * it got is saved with each part. Done in one go it was a single sort of nearly a billion rows that showed no
+         * it got is saved with each part. Six parts: each one reads through all the held rows to find its range, so more parts would mean more reading. Done in one go it was a single sort of nearly a billion rows that showed no
          * progress for hours, and when the run was stopped it started again from nothing.
          */
         $held = inv_hold_count(); $t = microtime(true);
@@ -147,7 +147,7 @@ function inv_hold_merge(bool $all, float $until = 0): bool {
         if (!is_array($st) || !$hasNew) {
             $p->exec('DROP TABLE IF EXISTS inv_new');
             $p->exec('CREATE TABLE inv_new (eid INTEGER NOT NULL, kid INTEGER NOT NULL, r SMALLINT NOT NULL, PRIMARY KEY (eid, kid, r)) WITHOUT ROWID');
-            $st = ['bounds' => inv_merge_bounds(16), 'next' => 0, 'start' => time(), 'rows' => $held];
+            $st = ['bounds' => inv_merge_bounds(6), 'next' => 0, 'start' => time(), 'rows' => $held];
             kv_set('inv_merge', $st);
             srv_note(sprintf('Downtime import: putting %s held pilot rows in order (the last step), in %d parts…', number_format($held), count($st['bounds']) - 1));
         } else {
