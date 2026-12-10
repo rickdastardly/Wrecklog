@@ -34,8 +34,8 @@ if ($tm) wl_log("sync: meta groups for $tm item types");
 $packed = pack_compact(microtime(true) + 60);
 if ($packed) wl_log("sync: packed $packed mails");
 // after the storage upgrade, give the space back once (SQLite only; MySQL: OPTIMIZE TABLE killmails)
-// the number of killmails stored, for the front page: counted here, in the background, once a day (it reads a whole index)
-if (((kv_get('km_total')['at'] ?? 0) < time() - 86400)) { $t = microtime(true); kv_set('km_total', ['n' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'at' => time()]); wl_log(sprintf('sync: counted the stored killmails in %.0f s', microtime(true) - $t)); }
+// the number of killmails stored, for the front page: counted here, in the background, every 6 hours (it reads a whole index); Site admin uses it too
+if (((kv_get('km_total')['at'] ?? 0) < time() - 6 * 3600)) { $t = microtime(true); kv_set('km_total', ['n' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'), 'at' => time()]); wl_log(sprintf('sync: counted the stored killmails in %.0f s', microtime(true) - $t)); }
 if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('VACUUM'); wl_log('sync: database compacted'); }
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
