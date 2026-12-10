@@ -144,7 +144,7 @@ function admin_live(): array {
     }
     $hs = hist_state();
     return ['now' => $now, 'live' => kv_get('srv_live', []), 'reqs' => array_values(array_map(fn($x) => ['t' => $x['t'], 'n' => $x['n'], 'avg' => $x['n'] ? (int)round($x['ms'] / $x['n']) : null, 'max' => $x['max']], $b)),
-        'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0), 'wire' => ww_on() ? 'Wreckwire' : 'RedisQ'],
+        'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0), 'wire' => ww_on() ? 'Wreckwire' : 'RedisQ', 'run' => job_running(), 'limit' => JOB_LIMIT],
         'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'day' => $hs['day'] ?? null, 'kills' => (int)($hs['kills'] ?? 0), 'rate' => $hs['rate'] ?? null, 'fast' => !empty($hs['fast'])],
         'queue' => (int)db_val('SELECT COUNT(*) FROM queue'), 'db' => srv_db_size()];
 }
@@ -191,7 +191,61 @@ function admin_server(): array {
         'php' => ['version' => PHP_VERSION, 'os' => PHP_OS_FAMILY . ' ' . php_uname('r'), 'sapi' => PHP_SAPI, 'memory' => ini_get('memory_limit'),
             'opcache' => $op ? ['on' => !empty($op['opcache_enabled']), 'hit' => round((float)($op['opcache_statistics']['opcache_hit_rate'] ?? 0), 1),
                 'mem' => (int)($op['memory_usage']['used_memory'] ?? 0), 'scripts' => (int)($op['opcache_statistics']['num_cached_scripts'] ?? 0)] : null],
-        'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0), 'wire' => ww_on() ? 'Wreckwire' : 'RedisQ'],
+        'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0), 'wire' => ww_on() ? 'Wreckwire' : 'RedisQ', 'run' => job_running(), 'limit' => JOB_LIMIT],
         'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'day' => $hs['day'] ?? null, 'oldest' => $hs['oldest'] ?? null, 'kills' => (int)($hs['kills'] ?? 0)],
     ];
+}
+
+/* ---------- background jobs: which are running, and stopping one from Site admin ---------- */
+/*
+ * Each job writes data/run/<name>.json (its process id and when it started) and removes it when it ends, so Site admin
+ * can show what's running and for how long. "Stop" in Site admin leaves a request (data/run/stop-<name>); the next job
+ * to start (the feed runs every minute) carries it out, because the web server isn't allowed to end processes that the
+ * Task Scheduler started. On Windows the whole process tree goes (taskkill /T), which takes a job's helpers with it.
+ */
+const JOB_LIMIT = ['feed' => 240, 'sync' => 1800, 'history' => 7200, 'front' => 600];
+function job_dir(): string { $d = WL_ROOT . '/data/run'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
+function job_start(string $name): void {
+    $f = job_dir() . "/$name.json"; $pid = getmypid();
+    @file_put_contents($f, json_encode(['pid' => $pid, 'start' => time()]));
+    register_shutdown_function(function () use ($f, $pid) { $j = json_decode((string)@file_get_contents($f), true); if ((int)($j['pid'] ?? 0) === $pid) @unlink($f); });
+    try { job_stops(); } catch (Throwable $e) {}
+}
+function job_alive(int $pid): bool {
+    if ($pid <= 0) return false;
+    if (PHP_OS_FAMILY === 'Windows') { $o = []; @exec('tasklist /FI "PID eq ' . $pid . '" /NH 2>NUL', $o); return (bool)preg_grep('/\b' . $pid . '\b/', $o); }
+    return function_exists('posix_kill') ? @posix_kill($pid, 0) : is_dir("/proc/$pid");
+}
+function job_kill(int $pid): bool {
+    if ($pid <= 0 || $pid === getmypid()) return false;
+    if (PHP_OS_FAMILY === 'Windows') { $o = []; $rc = 1; @exec('taskkill /PID ' . $pid . ' /T /F 2>&1', $o, $rc); return $rc === 0; }
+    return function_exists('posix_kill') ? @posix_kill($pid, 9) : (bool)@exec('kill -9 ' . $pid);
+}
+/** Running jobs (stale files from a job that was ended from outside are cleared). */
+function job_running(): array {
+    $r = [];
+    foreach (glob(job_dir() . '/*.json') ?: [] as $f) {
+        $name = basename($f, '.json'); $j = json_decode((string)@file_get_contents($f), true);
+        if (!$j || !job_alive((int)$j['pid'])) { @unlink($f); continue; }
+        $r[$name] = ['pid' => (int)$j['pid'], 'start' => (int)$j['start'], 'stopping' => is_file(job_dir() . "/stop-$name")];
+    }
+    return $r;
+}
+function job_stop_request(string $name): void {
+    if (!isset(JOB_LIMIT[$name])) throw new RuntimeException('Unknown job.');
+    $j = json_decode((string)@file_get_contents(job_dir() . "/$name.json"), true);
+    if (!$j) throw new RuntimeException('That job isn\'t running.');
+    @file_put_contents(job_dir() . "/stop-$name", json_encode(['pid' => (int)$j['pid'], 'at' => time()]));
+}
+/** Carry out stop requests (any job, as it starts). */
+function job_stops(): void {
+    foreach (glob(job_dir() . '/stop-*') ?: [] as $sf) {
+        $name = substr(basename($sf), 5); $req = json_decode((string)@file_get_contents($sf), true);
+        @unlink($sf);
+        $j = json_decode((string)@file_get_contents(job_dir() . "/$name.json"), true);
+        if (!$j || (int)$j['pid'] !== (int)($req['pid'] ?? 0)) continue;   // it ended by itself meanwhile
+        $ok = job_kill((int)$j['pid']);
+        if ($ok) @unlink(job_dir() . "/$name.json");
+        srv_note(sprintf('%s job (process %d, running %d min) %s from Site admin', ucfirst($name), $j['pid'], (time() - (int)$j['start']) / 60, $ok ? 'stopped' : 'could not be stopped'));
+    }
 }
