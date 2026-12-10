@@ -170,8 +170,26 @@ function systems_fill(int $max = 300): int {
 
 /** Latest public kills, newest first, paged by timestamp. */
 function feed(int $before, string $filter, int $limit = 50): array {
-    $sql = 'SELECT k.* FROM killmails k WHERE k.public = 1' . list_filter_sql($filter) . ($before ? ' AND k.id < ?' : '') . ' ORDER BY k.id DESC LIMIT ' . $limit;
+    $fs = list_filter_sql($filter);
+    if ($fs !== '' && feed_by_index($fs) && ($ix = km_tvix())) {
+        // Walking the mails newest first and reading each one to test the filter meant reading gigabytes for a rare
+        // one (10b+, ganks, a date years back): 61 seconds. km_tv holds every column these filters need, a few dozen
+        // bytes a mail, so walk that by time instead and read only the 50 that match.
+        $bt = $before ? (int)db_val('SELECT t FROM killmails WHERE id = ?', [$before]) : 0;
+        $w = $before ? " AND k.t <= $bt AND NOT (k.t = $bt AND k.id >= " . (int)$before . ')' : '';
+        $ids = array_map(fn($r) => (int)$r['id'], db_all("SELECT k.id FROM killmails k$ix WHERE k.public = 1$fs$w ORDER BY k.t DESC, k.id DESC LIMIT $limit"));
+        if (!$ids) return [];
+        $by = []; foreach (db_all('SELECT * FROM killmails WHERE id IN (' . implode(',', $ids) . ')') as $r) $by[(int)$r['id']] = $r;
+        return kill_rows(array_values(array_filter(array_map(fn($i) => $by[$i] ?? null, $ids))));
+    }
+    $sql = 'SELECT k.* FROM killmails k WHERE k.public = 1' . $fs . ($before ? ' AND k.id < ?' : '') . ' ORDER BY k.id DESC LIMIT ' . $limit;
     return kill_rows(db_all($sql, $before ? [$before] : []));
+}
+/** Can this filter be tested on the km_tv index alone? Not with columns it lacks, nor where a narrower index does better (one ship, one system, one pilot). */
+function feed_by_index(string $fs): bool {
+    preg_match_all('/\bk\.(\w+)/', $fs, $m);
+    foreach (array_unique($m[1]) as $c) if (!in_array($c, ['id', 't', 'public', 'npc', 'value', 'ship_type_id', 'system_id', 'dropped', 'src'], true)) return false;
+    return !preg_match('/k\.ship_type_id (=|IN \(\d)|k\.id IN|k\.system_id =/', $fs);
 }
 
 function entity_kills(string $kind, int $id, string $side, string $filter, int $before, bool $private, int $limit = 50): array {
@@ -447,12 +465,14 @@ function kill_page(int $id, ?array $u): ?array {
     };
     $walk($v['items'] ?? [], null);
     // the victim's items need their meta group (Tech II, Faction, ...) for the tags on the fit; types stored before 1.29 get it now
-    types_need($types); types_meta(array_map(fn($f) => (int)$f[0]['item_type_id'], $flat), microtime(true) + 4);
+    // (a second and a half at most, both together: the sync job fills in the rest in the background, types_meta_backfill)
+    $metaUntil = microtime(true) + 1.5;
+    types_need($types); types_meta(array_map(fn($f) => (int)$f[0]['item_type_id'], $flat), $metaUntil);
     // implants need their slot number (1-10), kept since 1.43: fetch it now for implants stored before
     $imps = array_map(fn($f) => (int)$f[0]['item_type_id'], array_filter($flat, fn($f) => !$f[1] && (int)$f[0]['flag'] === 89));
-    if ($imps) types_meta($imps, microtime(true) + 4, '"d2"');
+    if ($imps) types_meta($imps, $metaUntil, '"d2"');
     $nm = names_map($ids); $tm = types_map($types); $sys = system_info((int)$km['solar_system_id']);
-    prices_refresh();
+    // (prices: kept fresh by the sync job. Fetching all of them here held a page up for the whole download and save.)
 
     $items = [];
     foreach ($flat as [$it, $parent]) {
@@ -508,7 +528,6 @@ function kill_page(int $id, ?array $u): ?array {
         'layout' => $lay, 'hull' => $hull, 'resists' => $res, 'items' => $items, 'attackers' => $atts,
         'fight' => fight_around($k, $u), 'notes' => notes_for($id, $u), 'noteTags' => NOTE_TAGS, 'comments' => comments_for($id),
         'pos' => $v['position'] ?? null,
-        'prev' => (int)db_val('SELECT MAX(id) FROM killmails WHERE id < ? AND public = 1', [$id]) ?: null,
         'next' => (int)db_val('SELECT MIN(id) FROM killmails WHERE id > ? AND public = 1', [$id]) ?: null,
         'tags' => kill_tags($k, $km, $sys),
         'prev' => kill_prev($k, $km, $u),
@@ -578,7 +597,8 @@ function cluster(array $rows, int $min): array {
 }
 
 function fight_around(array $k, ?array $u): ?array {
-    $rows = db_all('SELECT id, t, system_id, value, public FROM killmails WHERE system_id = ? AND t BETWEEN ? AND ?', [$k['system_id'], $k['t'] - 3 * 3600, $k['t'] + 3 * 3600]);
+    // six hours of every mail's index entry (a few thousand, all in km_tv) beats reading a busy system's mails one by one off the disk
+    $rows = db_all('SELECT id, t, system_id, value, public FROM killmails' . km_tvix() . ' WHERE t BETWEEN ? AND ? AND system_id = ?', [$k['t'] - 3 * 3600, $k['t'] + 3 * 3600, $k['system_id']]);
     $rows = array_values(array_filter($rows, fn($r) => $r['public'] || (int)$r['id'] === (int)$k['id']));
     foreach (cluster($rows, 2) as $b) if (in_array((int)$k['id'], $b['ids'], true)) {
         $list = db_all('SELECT * FROM killmails WHERE id IN (' . implode(',', $b['ids']) . ') ORDER BY value DESC LIMIT 9');
@@ -605,7 +625,8 @@ function battles(?string $kind, ?int $id, bool $private, int $days = 30): array 
             return false;
         });
     } else {
-        $rows = db_all("SELECT id, t, system_id, value FROM killmails WHERE t >= ?$pub", [$since]);
+        // (km_tv holds all four columns: a month of mails read from the index, not half a million rows off the disk)
+        $rows = db_all('SELECT id, t, system_id, value FROM killmails' . km_tvix() . " WHERE t >= ?$pub", [$since]);
         $fights = cluster($rows, 3);
     }
     $fights = array_slice(array_values($fights), 0, 40);
@@ -798,8 +819,8 @@ function battle_build(array $kills, ?array $u, ?string $povKind, ?int $povId, ar
  * finished building.
  */
 function km_tvix(): string {
-    static $ix = null;
-    if ($ix === null) $ix = db_is_sqlite() && db_val("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'km_tv'") ? ' INDEXED BY km_tv' : '';
+    static $ix = '';   // (asked again until it's there: the index is built after an import)
+    if ($ix === '' && db_is_sqlite() && db_val("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'km_tv'")) $ix = ' INDEXED BY km_tv';
     return $ix;
 }
 function km_best(string $where, array $args, string $order, int $limit, bool $byTime = false): array {
@@ -924,6 +945,33 @@ function front_refresh_start(): void {
     if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
     $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/front.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
     if (!is_resource($p)) front_refresh();   // left to run otherwise; it ends by itself
+}
+/**
+ * Refresh a cached answer in the background: the page that found it old serves the old one at once and leaves a note
+ * (data/run/warm/<what>.want); the feed job starts src/jobs/warm.php, which works the noted ones out again. $what is
+ * "fits:<ship>". A crawler walking ship pages leaves at most 200 notes.
+ */
+function warm_dir(): string { return WL_ROOT . '/data/run/warm'; }
+function bg_refresh(string $what): void {
+    if (!preg_match('/^[a-z]+:\d+$/', $what)) return;
+    $dir = warm_dir();
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $f = "$dir/" . str_replace(':', '-', $what) . '.want';
+    if (is_file($f) || count(glob("$dir/*.want") ?: []) >= 200) return;
+    @touch($f);
+}
+/** The noted answers, oldest note first. */
+function warm_wanted(): array {
+    $fs = glob(warm_dir() . '/*.want') ?: [];
+    usort($fs, fn($a, $b) => (int)@filemtime($a) <=> (int)@filemtime($b));
+    return array_map(fn($f) => basename($f, '.want'), $fs);
+}
+/** From the feed job: start the warm job when there are notes. */
+function warm_start(): void {
+    if (!warm_wanted() || !function_exists('proc_open')) return;
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
+    unset($p);   // left to run; it ends by itself
 }
 function front_build(?int $total = null, ?array $prev = null): array {
     $d = $prev ?? [];

@@ -146,6 +146,7 @@ try {
             // the viewer's browser drives the first load of someone's history, a few seconds at a time
             $k = kind_arg(); $id = int_arg('id');
             if ($k === 'account') fail('Not for that view.');
+            if (!pulls_wanted()) out(['done' => true, 'found' => 0, 'left' => 0]);   // the whole history is stored here: nothing to ask zKillboard for
             $tag = "$k:$id";
             $lock = fopen(WL_ROOT . '/data/pull.lock', 'c');
             if (!db_val('SELECT 1 FROM pulls WHERE tag = ?', [$tag])) {
@@ -197,7 +198,7 @@ try {
         case 'statbox':
             $k = kind_arg(); $id = int_arg('id');
             if ($k === 'account') fail('Not for the combined view.');
-            out(stat_box($k, $id));
+            out(kv_cached("c:sb:$k:$id", 300, fn() => stat_box($k, $id)));   // shared for 5 minutes
         case 'comment':
             if (!$u) fail('Log in to comment.', 401);
             try { out(['comments' => comment_add($u, (int)($body['kill'] ?? 0), (string)($body['body'] ?? ''))]); } catch (RuntimeException $e) { fail(user_msg($e)); }

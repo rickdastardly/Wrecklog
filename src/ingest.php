@@ -430,10 +430,11 @@ function zkb_stats(string $kind, int $id, bool $allowFetch = true): ?array {
     if ($c && $c['at'] > time() - 43200) return $c['d'];
     if (!$allowFetch) return $c['d'] ?? null;
     // a page with older figures shows those straight away (zKillboard can take seconds to answer) and the sync job
-    // fetches fresh ones (zkb_refresh_queued); only a first look waits for zKillboard
-    if ($c && PHP_SAPI !== 'cli') {
+    // fetches fresh ones (zkb_refresh_queued). Only a first look waits for zKillboard, and not even that once the
+    // whole history is stored here (pulls_wanted): the page shows the figures from the mails stored instead.
+    if (($c || !pulls_wanted()) && PHP_SAPI !== 'cli') {
         db_soft(function () use ($kind, $id) { $q = (array)kv_get('zq', []); $q["$kind:$id"] = 1; kv_set('zq', array_slice($q, -300, null, true)); });
-        return $c['d'];
+        return $c['d'] ?? null;
     }
     $type = ['character' => 'characterID', 'corporation' => 'corporationID', 'alliance' => 'allianceID'][$kind];
     $r = http_req('GET', ZKB . "/api/stats/$type/$id/", ['Accept: application/json'], null, 8);
