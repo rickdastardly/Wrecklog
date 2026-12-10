@@ -58,5 +58,7 @@ if (db_is_sqlite() && inv_hold_exists()) {
     } catch (Throwable $e) { wl_log('history: held pilot rows: ' . $e->getMessage()); }
 }
 if ($dt && $dt['end'] === null && (int)$dt['start'] <= time() && hist_status()['complete'] && !inv_hold_exists()) dt_end('the history import is complete');
+// the tables the last step set aside, emptied a little every minute once the site is back
+if (!dt_import()) { try { inv_trash_clear(microtime(true) + max(3, $budget * 0.15)); } catch (Throwable $e) { wl_log('history: clearing old pilot rows: ' . $e->getMessage()); } }
 if ($s['kills'] > $before['kills']) wl_log('history: ' . ($s['kills'] - $before['kills']) . ' kills stored, now back to ' . ($s['oldest'] ?? '?'));
 if (PHP_SAPI === 'cli' && in_array('-v', $argv, true)) echo json_encode(hist_status() + ['flatOut' => !empty($GLOBALS['WL_HIST_MAX']), 'jit' => function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false)], JSON_PRETTY_PRINT), "\n";
