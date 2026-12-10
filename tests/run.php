@@ -296,6 +296,10 @@ ok(str_contains($html, 'og:title" content="Loki destroyed') && str_contains($htm
 $html = $sh('/character/825291091');
 ok(str_contains($html, 'og:title" content="Rick Dastardly') && str_contains($html, 'kills,'), 'pilot link preview');
 ok(str_contains($sh('/"><script>alert(1)</script>'), 'og:title" content="Wrecklog"') , 'odd paths fall back to the site name, nothing echoed');
+$odd = $sh('/"><script>alert(1)</script>');
+ok((bool)preg_match('~og:image" content="https?://[^"]+"~', $odd), 'a preview with no picture of its own shows the site icon');
+$ix = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_SERVER["HTTP_HOST"] = "127.0.0.1:8099"; include "index.php";') . ' 2>/dev/null');
+ok((bool)preg_match('~og:image" content="https?://[^"]+"~', $ix) && str_contains($ix, 'og:site_name') && str_contains($ix, 'twitter:card'), 'the front page (and any #/ link) previews with the site name and icon');
 $rss = shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ["kind" => "character", "id" => "825291091", "side" => "losses"]; include "rss.php";') . ' 2>/dev/null');
 $xml = @simplexml_load_string((string)$rss);
 ok($xml && count($xml->channel->item) > 0 && str_starts_with((string)$xml->channel->item[0]->title, 'Loss: '), 'RSS feed of a pilot\'s losses is valid XML');
