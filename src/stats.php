@@ -454,9 +454,10 @@ function now_panel(string $scope = '', string $ck = 'nowpanel'): array {
     $now = time(); $h0 = $now - ($now % 3600) - 23 * 3600;
     $hours = [];
     for ($h = $h0; $h <= $now; $h += 3600) $hours[$h] = ['h' => $h, 'n' => 0, 'isk' => 0];
-    foreach (db_all("SELECT (t - (t % 3600)) h, COUNT(*) n, COALESCE(SUM(value), 0) isk FROM killmails k WHERE public = 1 AND npc = 0 AND t >= ?$sc GROUP BY (t - (t % 3600))", [$h0]) as $r)
+    $ix = km_tvix();   // see km_tvix: without it, "busiest systems in the last hour" read every kill ever stored
+    foreach (db_all("SELECT (t - (t % 3600)) h, COUNT(*) n, COALESCE(SUM(value), 0) isk FROM killmails k$ix WHERE public = 1 AND npc = 0 AND t >= ?$sc GROUP BY (t - (t % 3600))", [$h0]) as $r)
         if (isset($hours[(int)$r['h']])) $hours[(int)$r['h']] = ['h' => (int)$r['h'], 'n' => (int)$r['n'], 'isk' => (float)$r['isk']];
-    $rows = db_all("SELECT id, t, system_id, value FROM killmails k WHERE public = 1 AND t >= ?$sc", [$now - 3 * 3600]);
+    $rows = db_all("SELECT id, t, system_id, value FROM killmails k$ix WHERE public = 1 AND t >= ?$sc", [$now - 3 * 3600]);
     $fights = cluster($rows, 3);
     usort($fights, fn($a, $b) => [$b['end'] > $now - 1800, $b['isk']] <=> [$a['end'] > $now - 1800, $a['isk']]);
     $f = [];
@@ -467,7 +468,7 @@ function now_panel(string $scope = '', string $ck = 'nowpanel'): array {
             'count' => count($b['ids']), 'isk' => $b['isk'], 'start' => $b['start'], 'end' => $b['end'], 'live' => $b['end'] > $now - 1800, 'ships' => $ships];
     }
     $hot = [];
-    foreach (db_all("SELECT system_id s, COUNT(*) n, SUM(value) isk FROM killmails k WHERE public = 1 AND npc = 0 AND t >= ?$sc GROUP BY system_id ORDER BY COUNT(*) DESC LIMIT 5", [$now - 3600]) as $r) {
+    foreach (db_all("SELECT system_id s, COUNT(*) n, SUM(value) isk FROM killmails k$ix WHERE public = 1 AND npc = 0 AND t >= ?$sc GROUP BY system_id ORDER BY COUNT(*) DESC LIMIT 5", [$now - 3600]) as $r) {
         $sy = system_info((int)$r['s']);
         $hot[] = ['id' => (int)$r['s'], 'name' => $sy['name'] ?? '?', 'sec' => (float)($sy['sec'] ?? 0), 'region' => $sy['region'] ?? '', 'n' => (int)$r['n'], 'isk' => (float)$r['isk']];
     }
