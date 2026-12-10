@@ -2,7 +2,7 @@
 /* Site admin: setup checks, cron health, who may log in, boards and users. */
 
 function admin_status(): array {
-    $feed = (int)kv_get('cron_feed_at', 0); $sync = (int)kv_get('cron_sync_at', 0);
+    $feed = (int)kv_get('cron_feed_at', 0); $sync = (int)kv_get('cron_sync_at', 0); $run = job_running();
     $dataDir = realpath(WL_ROOT . '/data') ?: WL_ROOT . '/data';
     $checks = [
         ['PHP 8.1 or newer', version_compare(PHP_VERSION, '8.1.0', '>='), PHP_VERSION],
@@ -15,7 +15,8 @@ function admin_status(): array {
         ['EVE application configured', cfg('eve_client_id') && cfg('eve_client_secret'), ''],
         ['Site admin locked to one character (OWNER_ID)', site_owner_id() > 0, site_owner_id() ? (names_map([site_owner_id()])[site_owner_id()] ?? (string)site_owner_id()) : 'not set: anyone made admin can get in'],
         ['Feed cron ran in the last 5 minutes', $feed > time() - 300, $feed ? gmdate('Y-m-d H:i', $feed) . ' EVE' : 'never'],
-        ['Sync cron ran in the last 30 minutes', $sync > time() - 1800, $sync ? gmdate('Y-m-d H:i', $sync) . ' EVE' : 'never'],
+        // a sync that's still busy (a long run skips the next ones) is running, not missing
+        ['Sync cron ran in the last 30 minutes', $sync > time() - 1800 || isset($run['sync']), isset($run['sync']) ? 'running for ' . max(1, intdiv(time() - $run['sync']['start'], 60)) . ' min' : ($sync ? gmdate('Y-m-d H:i', $sync) . ' EVE' : 'never')],
     ];
     if (hist_state()['enabled']) {
         $hc = (int)kv_get('cron_history_at', 0);
