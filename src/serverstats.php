@@ -203,7 +203,7 @@ function admin_server(): array {
  * to start (the feed runs every minute) carries it out, because the web server isn't allowed to end processes that the
  * Task Scheduler started. On Windows the whole process tree goes (taskkill /T), which takes a job's helpers with it.
  */
-const JOB_LIMIT = ['feed' => 240, 'sync' => 1800, 'history' => 7200, 'front' => 600, 'warm' => 600];
+const JOB_LIMIT = ['feed' => 240, 'sync' => 1800, 'history' => 7200, 'front' => 600, 'warm' => 600, 'backup' => 6 * 3600];
 function job_dir(): string { $d = WL_ROOT . '/data/run'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
 function job_start(string $name): void {
     $f = job_dir() . "/$name.json"; $pid = getmypid();

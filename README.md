@@ -460,13 +460,13 @@ Hosted boards can also post the report to their Discord channel: tick **Monthly 
 
 ## Backups
 
-Every night (at 04:00 EVE time unless you set `backup_hour`) the sync job makes a backup in its own dated folder:
+Every night (at 04:00 EVE time unless you set `backup_hour`) the sync job starts a backup, in its own process (`src/jobs/backup.php`, shown as "Backup" under Jobs in Site admin › Server) so the sync carries on meanwhile: on a full history the copy takes hours. Each goes in its own dated folder:
 
 - `database.sqlite`: a copy of the database taken while the site keeps running (SQLite's `VACUUM INTO`), checked before it counts
 - `config.php` (and `.env` if there is one): your settings, which hold your secrets, so keep backups somewhere private
 - `logos/` and `backgrounds/`: boards' uploaded logos and backgrounds, and the ship cut-outs
 
-The newest 7 are kept, or 3 once the database passes 10 GB (a full history makes each copy tens of GB); set `backup_keep` to choose. A backup is skipped, with a note in Site admin, if it would leave less than a tenth of the drive free. By default they go to `data/backups`, on the same drive as the site; to survive a failed drive, set `backup_dir` to a folder on another one, for example `'backup_dir' => 'D:\backup\wrecklog'`. Wrecklog refuses any folder inside `public/`, where the web server would hand the files out. Site admin › Backups shows the backups, the free space where they go, and a **Back up now** button; it also explains how to restore one. Turn them off with `'backups' => false`. On MySQL, back the database up with `mysqldump`; the settings and uploads are still copied.
+A copy that never finished (the process was stopped part way) has no `done.txt`; the next backup deletes it, since each can be tens of GB. The newest 7 are kept, or 3 once the database passes 10 GB (a full history makes each copy tens of GB); set `backup_keep` to choose. A backup is skipped, with a note in Site admin, if it would leave less than a tenth of the drive free. By default they go to `data/backups`, on the same drive as the site; to survive a failed drive, set `backup_dir` to a folder on another one, for example `'backup_dir' => 'D:\backup\wrecklog'`. Wrecklog refuses any folder inside `public/`, where the web server would hand the files out. Site admin › Backups shows the backups, the free space where they go, and a **Back up now** button; it also explains how to restore one. Turn them off with `'backups' => false`. On MySQL, back the database up with `mysqldump`; the settings and uploads are still copied.
 
 ## Server statistics
 

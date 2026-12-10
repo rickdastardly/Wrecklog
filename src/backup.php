@@ -42,6 +42,7 @@ function backup_run(): array {
     try {
         $real = realpath(WL_ROOT . '/public');
         if (!is_dir($dir) && !@mkdir($dir, 0770, true)) throw new RuntimeException("Can't create the backup folder $dir.");
+        backup_clear_unfinished();   // left by a run that was stopped: they only take up space
         // never anywhere the web server hands out files
         if ($real && str_starts_with(strtolower(str_replace('\\', '/', realpath($dir) ?: $dir)), strtolower(str_replace('\\', '/', $real)))) throw new RuntimeException('The backup folder is inside public/, where anyone could download it. Pick another folder.');
         $sqlite = db_is_sqlite();
@@ -102,9 +103,37 @@ function backup_auto(): void {
     $hour = max(0, min(23, (int)cfg('backup_hour', 4)));
     $due = $asked || ((int)gmdate('G') === $hour && $lastOk < time() - 20 * 3600)
         || $lastOk < time() - 36 * 3600 && (!$last || $last['at'] < time() - 6 * 3600);   // missed its hour: catch up, but don't retry a failure more than every 6 hours
-    if (!$due) return;
+    if (!$due || backup_busy()) return;
     kv_set('backup_req', 0);
+    // tried now, whatever happens to it: a run that's stopped part way (it can take hours on a full history) isn't
+    // started again on the next sync, only after the 6 hours above
+    kv_set('backup_last', ['ok' => false, 'at' => time(), 'dir' => backup_dir(), 'running' => true] + array_intersect_key((array)$last, ['name' => 1]));
+    // in its own process (src/jobs/backup.php): copying tens of gigabytes takes hours, and the sync job carries on meanwhile
+    if (PHP_SAPI === 'cli' && function_exists('proc_open') && !defined('WL_BACKUP_INLINE')) {
+        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+        $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/backup.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
+        if (is_resource($p)) { unset($p); return; }
+    }
     backup_run();
+}
+/** Is a backup being made right now (src/jobs/backup.php holds data/backup.lock)? */
+function backup_busy(): bool {
+    $f = @fopen(WL_ROOT . '/data/backup.lock', 'c');
+    if (!$f) return false;
+    $free = flock($f, LOCK_EX | LOCK_NB);
+    if ($free) flock($f, LOCK_UN);
+    fclose($f);
+    return !$free;
+}
+/** Copies that never finished (no done.txt: the process was stopped part way). Each can be tens of gigabytes. */
+function backup_clear_unfinished(string $except = ''): int {
+    $n = 0;
+    foreach (glob(backup_dir() . '/wrecklog-*', GLOB_ONLYDIR) ?: [] as $d) {
+        if (basename($d) === $except || is_file("$d/done.txt")) continue;
+        hist_rmdir($d); $n++;
+    }
+    if ($n) wl_log("backup: removed $n unfinished cop" . ($n === 1 ? 'y' : 'ies'));
+    return $n;
 }
 
 /** What Site admin shows. */

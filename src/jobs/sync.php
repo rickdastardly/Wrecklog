@@ -44,7 +44,7 @@ if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('V
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
 // the nightly backup (it can take a while on a big database, so it comes last but one)
-if (!dt_import()) backup_auto();   // a backup reads the whole database: after the import, not during it
+if (!dt_import()) backup_auto();   // a backup reads the whole database: after the import, not during it. It runs in its own process
 
 // keep zKillboard summaries warm for boards
 foreach (db_all('SELECT kind, entity_id FROM boards') as $b) zkb_stats($b['kind'] === 'char' ? 'character' : 'corporation', (int)$b['entity_id']);

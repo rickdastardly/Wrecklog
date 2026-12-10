@@ -2117,10 +2117,10 @@ async function srvLive() {
     if (d.db && d.db.db) tile(3, bytes(d.db.db));
     // the setup checks' cron rows, kept live from the same readings: they turn green again as soon as a job runs
     if (d.jobs) $$('[data-cron]').forEach(row => {
-      const t = d.jobs[row.dataset.cron]; if (!t) return;
-      const ok = d.now - t < +row.dataset.within, chk = $('.chk', row);
+      const t = d.jobs[row.dataset.cron], run = (d.jobs.run || {})[row.dataset.cron]; if (!t && !run) return;
+      const ok = run || d.now - t < +row.dataset.within, chk = $('.chk', row);   // still running counts as running
       chk.className = 'chk ' + (ok ? 'y' : 'n'); chk.textContent = ok ? '✓' : '!';
-      $('.sub', row).textContent = new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' EVE';
+      $('.sub', row).textContent = run ? `running for ${Math.max(1, Math.floor((d.now - run.start) / 60))} min` : new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' EVE';
     });
     if (avg != null) tile(4, avg + ' ms', `Average answer, last 5 minutes`, avg > 1500);
     const st = $('#srvst'); if (st) st.innerHTML = `<span class="srvlive"><i></i>live</span> ${fresh ? 'machine read ' + Math.max(0, d.now - cur.t) + ' s ago' : 'waiting for the feed job to read the machine (every 10 seconds while this is open)'} · ${n0(reqs5)} requests in the last 5 minutes${d.history.on && !d.history.done && d.history.rate ? ` · history import ${n0(Math.round(d.history.rate * 60))} a minute${d.history.fast ? ' (fast)' : ''}` : ''}`;
@@ -2130,7 +2130,7 @@ async function srvLive() {
         : `<figure class="srvc"><figcaption>Right now: CPU and memory <span class="srvlive"><i></i>live</span></figcaption><p class="sub">The first readings arrive within half a minute: the feed job reads the machine every 10 seconds while this panel is open.</p></figure>`)
       + srvChart('Right now: requests', R.map(x => x.t), [{name: 'Requests', v: R.map(x => x.n), c: 'var(--acm)', kind: 'bar'}, {name: 'Slowest', v: R.map(x => x.max ? x.max / Math.max(1, ...R.map(z => z.max)) * Math.max(1, ...R.map(z => z.n)) : null), c: 'var(--gold)', tip: i => R[i].max ? n0(R[i].max) + ' ms' : '–', show: R.length && Math.max(...R.map(z => z.max)) ? n0(Math.max(...R.map(z => z.max))) + ' ms' : '–'}],
         Math.max(1, ...R.map(x => x.n)), v => n0(v), 'every 10 seconds, last 5 minutes', {step: 10, live: true})
-      + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed' + (d.jobs.wire ? ` (${esc(d.jobs.wire)})` : ''), d.jobs.feed, 300, 'feed'], ['Sync', d.jobs.sync, 1800, 'sync'], ...(d.history.on ? [['History import', d.jobs.history, 300, 'history']] : []), ...((d.jobs.run || {}).front ? [['Front page builder', (d.jobs.run.front || {}).start, 600, 'front']] : []), ...((d.jobs.run || {}).warm ? [['Cache refresher', (d.jobs.run.warm || {}).start, 600, 'warm']] : [])].map(([n, t, every, key]) => {
+      + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed' + (d.jobs.wire ? ` (${esc(d.jobs.wire)})` : ''), d.jobs.feed, 300, 'feed'], ['Sync', d.jobs.sync, 1800, 'sync'], ...(d.history.on ? [['History import', d.jobs.history, 300, 'history']] : []), ...((d.jobs.run || {}).front ? [['Front page builder', (d.jobs.run.front || {}).start, 600, 'front']] : []), ...((d.jobs.run || {}).warm ? [['Cache refresher', (d.jobs.run.warm || {}).start, 600, 'warm']] : []), ...((d.jobs.run || {}).backup ? [['Backup', (d.jobs.run.backup || {}).start, 6 * 3600, 'backup']] : [])].map(([n, t, every, key]) => {
           // running longer than it should (Site admin can stop it: the next job to start carries that out)
           const run = (d.jobs.run || {})[key], long = run && d.now - run.start > ((d.jobs.limit || {})[key] || 600);
           return `<div class="prow"><span class="chk ${t && d.now - t < every && !long ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every && !long ? '✓' : '!'}</span><span style="flex:1">${n}${long ? ` <span class="sub">· running for ${ago(run.start).replace(/ ago$/, '')}</span>` : ''}</span>${long ? (run.stopping ? '<span class="sub">stopping…</span>' : `<button class="btn sm" data-jobstop="${key}">Stop</button>`) : `<span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span>`}</div>`; }).join('')}

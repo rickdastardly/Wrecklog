@@ -1114,7 +1114,15 @@ $GLOBALS['WL_CFG']['backup_dir'] = WL_ROOT . '/public/_bk'; $b3 = backup_run();
 ok(!$b3['ok'] && str_contains($b3['error'], 'inside public/') && !is_dir(WL_ROOT . '/public/_bk/' . 'x'), 'backups are never put where the web server hands out files'); exec('rm -rf ' . escapeshellarg(WL_ROOT . '/public/_bk'));
 $GLOBALS['WL_CFG']['backup_dir'] = WL_ROOT . '/data/_bk'; $GLOBALS['WL_CFG']['backup_keep'] = 7;
 kv_set('backup_last', ['ok' => true, 'at' => time()]); kv_set('backup_req', time()); $before = count(backup_list());
-backup_auto(); ok((int)kv_get('backup_req') === 0 && kv_get('backup_last')['ok'] && count(backup_list()) >= $before, 'Back up now in Site admin is picked up by the sync job');
+@mkdir(backup_dir() . '/wrecklog-2020-01-01-0400', 0770, true); file_put_contents(backup_dir() . '/wrecklog-2020-01-01-0400/database.sqlite', 'half');
+backup_auto();
+ok(kv_get('backup_last')['running'] ?? false, 'the sync job starts the backup in its own process and goes on (a full history takes hours to copy)');
+for ($i = 0; $i < 60 && (backup_busy() || !empty(kv_get('backup_last')['running'])); $i++) usleep(500000);
+ok((int)kv_get('backup_req') === 0 && kv_get('backup_last')['ok'] && count(backup_list()) >= $before, 'Back up now in Site admin is picked up by the sync job');
+$done = backup_list()[0]['name'] ?? ''; backup_clear_unfinished();
+ok(!is_dir(backup_dir() . '/wrecklog-2020-01-01-0400') && ($done === '' || is_dir(backup_dir() . "/$done")), 'a copy left unfinished by a stopped run is cleared away (each can be tens of gigabytes)');
+kv_set('backup_req', 1); $fl = fopen(WL_ROOT . '/data/backup.lock', 'c'); flock($fl, LOCK_EX); $was = kv_get('backup_last');
+backup_auto(); ok(backup_busy() && kv_get('backup_last') == $was, 'never two at once'); flock($fl, LOCK_UN); fclose($fl); kv_set('backup_req', 0);
 $bs = backup_status(); ok($bs['on'] && $bs['list'] && isset($bs['dir'], $bs['keep'], $bs['hour']) && str_contains(file_get_contents("$root/src/jobs/sync.php"), 'backup_auto();') && str_contains(file_get_contents("$root/public/assets/app.js"), "['backups', 'Backups']"), 'Site admin has a Backups tab');
 exec('rm -rf ' . escapeshellarg(WL_ROOT . '/data/_bk')); unset($GLOBALS['WL_CFG']['backup_dir'], $GLOBALS['WL_CFG']['backup_keep']);
 
