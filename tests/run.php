@@ -1217,6 +1217,7 @@ $GLOBALS['WL_PRICE_MAP'] = []; $chH = hist_work_chunk($mk(7400000000)); $chS = h
 $nH = hist_par_apply($chH);
 ok($nH === count($tpl) && $nInv(7400000000) === 0 && inv_hold_count() === $want && db_val('SELECT 1 FROM killmails WHERE id = 7400000000'), 'during a downtime import the pilot rows go onto the end of inv_hold, not into inv');
 ok(inv_hold_merge(true) && !inv_hold_exists() && $nInv(7400000000) === $want && $nInv(7200000000) === $want
+    && db_val("SELECT 1 FROM sqlite_master WHERE name = 'inv_trash_hold'") && inv_trash_clear(microtime(true) + 30) && !db_val("SELECT 1 FROM sqlite_master WHERE name LIKE 'inv_trash%'")
     && str_contains((string)db_val("SELECT sql FROM sqlite_master WHERE name = 'inv'"), 'WITHOUT ROWID'), 'at the end they\'re merged into a new inv, in order, with the old rows kept');
 hist_par_apply($chS); unset($GLOBALS['WL_HIST_MAX']); dt_end('test'); @unlink(dt_file());
 ok(inv_hold_count() === $want && !inv_hold_merge(false, 0) && inv_hold_merge(false, 0) && !inv_hold_exists() && $nInv(7500000000) === $want, 'if the downtime ends first they go in a slice at a time');

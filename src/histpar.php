@@ -115,6 +115,34 @@ function inv_merge_bounds(int $n): array {
     $b[] = PHP_INT_MAX;
     return $b;
 }
+/**
+ * The tables the import's last step set aside (inv_trash_old: the pilot rows from before it; inv_trash_hold: the held
+ * rows, now in inv): emptied a slice at a time, each slice a short save, so the live feed and pages never wait long,
+ * then dropped once empty (dropping an empty table is instant). From the history job, a few seconds every minute.
+ * Their space goes back to the database for new rows as it's freed.
+ */
+function inv_trash_clear(float $until): bool {
+    if (!db_is_sqlite()) return true;
+    $left = false;
+    foreach (['inv_trash_hold', 'inv_trash_old'] as $t) {
+        if (!db_val("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [$t])) continue;
+        while (microtime(true) < $until) {
+            if ($t === 'inv_trash_hold') {
+                $lo = db_val('SELECT MIN(rowid) FROM inv_trash_hold');
+                if ($lo === null) { db()->exec('DROP TABLE inv_trash_hold'); srv_note('Old held pilot rows cleared out'); continue 2; }
+                db_q('DELETE FROM inv_trash_hold WHERE rowid < ?', [(int)$lo + 100000]);
+            } else {
+                $cut = db_val('SELECT eid FROM inv_trash_old ORDER BY eid LIMIT 1 OFFSET 100000');
+                if ($cut === null) { db()->exec('DELETE FROM inv_trash_old'); db()->exec('DROP TABLE inv_trash_old'); srv_note('Old pilot rows table cleared out'); continue 2; }
+                db_q('DELETE FROM inv_trash_old WHERE eid < ?', [(int)$cut]);
+            }
+            db_wal_tend();
+            db_yield(100);
+        }
+        $left = true; break;
+    }
+    return !$left;
+}
 /** For the downtime page: what the last step is doing. */
 function inv_merge_note(?array $m): void {
     $f = WL_ROOT . '/data/stats/merge.json';
@@ -151,7 +179,8 @@ function inv_hold_merge(bool $all, float $until = 0): bool {
             kv_set('inv_merge', $st);
             srv_note(sprintf('Downtime import: putting %s held pilot rows in order (the last step), in %d parts…', number_format($held), count($st['bounds']) - 1));
         } else {
-            srv_note(sprintf('Downtime import: the last step carries on from part %d of %d', $st['next'] + 1, count($st['bounds']) - 1));
+            $np = count($st['bounds']) - 1;
+            srv_note($st['next'] >= $np ? "Downtime import: all $np parts of the last step are done; putting the new table in place" : sprintf('Downtime import: the last step carries on from part %d of %d', $st['next'] + 1, $np));
         }
         $b = $st['bounds']; $parts = count($b) - 1;
         for ($i = (int)$st['next']; $i < $parts; $i++) {
@@ -177,9 +206,14 @@ function inv_hold_merge(bool $all, float $until = 0): bool {
         inv_merge_note(['rows' => (int)$st['rows'], 'start' => (int)$st['start'], 'part' => $parts, 'parts' => $parts]);
         db_begin();
         try {
-            $p->exec('DROP TABLE inv');
+            // renamed, not dropped: dropping a table makes SQLite read every page of it, which for the 18 GB of held
+            // rows, scattered over spinning disks, took hours with the site still down. The old ones are emptied
+            // a slice at a time in the background once the site is back (inv_trash_clear).
+            $p->exec('DROP TABLE IF EXISTS inv_trash_old');   // left over only if a clear-out was never started
+            $p->exec('DROP TABLE IF EXISTS inv_trash_hold');
+            $p->exec('ALTER TABLE inv RENAME TO inv_trash_old');
             $p->exec('ALTER TABLE inv_new RENAME TO inv');
-            $p->exec('DROP TABLE inv_hold');
+            $p->exec('ALTER TABLE inv_hold RENAME TO inv_trash_hold');
             db_q("DELETE FROM kv WHERE k = 'inv_merge'");
             db_commit();
         } catch (Throwable $e) { db_rollback(); throw $e; }
