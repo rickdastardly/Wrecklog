@@ -1506,6 +1506,7 @@ db_q("DELETE FROM kv WHERE k = 'cfsetup'");
 $GLOBALS['WL_CFG']['cf_api_token'] = '';
 $GLOBALS['WL_CFG']['site_url'] = 'http://127.0.0.1:8099';
 
+ok(!preg_match('/\bANALYZE\b/i', file_get_contents("$root/src/jobs/sync.php") . file_get_contents("$root/src/db.php")), "no ANALYZE in the background jobs: on a big database it holds the write lock for its whole scan and every other job waits");
 echo "Model\n";
 $r = http_req('GET', cfg('model_source') . 'models/29990_lite.glb');
 ok(substr($r['body'], 0, 4) === 'glTF', 'model source reachable through fixtures');

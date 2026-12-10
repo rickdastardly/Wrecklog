@@ -40,9 +40,6 @@ if ($packed) wl_log("sync: packed $packed mails");
 if (((kv_get('km_total')['at'] ?? 0) < time() - 6 * 3600)) { $t = microtime(true); kv_set('km_total', ['n' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'), 'at' => time()]); wl_log(sprintf('sync: counted the stored killmails in %.0f s', microtime(true) - $t)); }
 // all-time ranks for the stats boxes (stat_rank_build): a few scans of the all-time totals, every 6 hours
 if (!dt_import() && stat_ready()['ready'] && (int)kv_get('stat_rank_at', 0) < time() - 6 * 3600) { $t = microtime(true); $n = stat_rank_build(); wl_log(sprintf('sync: ranks rebuilt (%d rows) in %.0f s', $n, microtime(true) - $t)); }
-// table statistics for SQLite's query planner, once a day. Without them it guesses which index to use, and on 96 million
-// mails a wrong guess reads the whole history instead of a day of it. analysis_limit samples each index (seconds, not hours).
-if (db_is_sqlite() && !dt_import() && (int)kv_get('analyze_at', 0) < time() - 86400) { $t = microtime(true); db_analyze(); kv_set('analyze_at', time()); wl_log(sprintf('sync: planner statistics updated in %.0f s', microtime(true) - $t)); }
 if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('VACUUM'); wl_log('sync: database compacted'); }
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
