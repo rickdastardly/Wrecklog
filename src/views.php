@@ -877,7 +877,8 @@ function front_build(?int $total = null, ?array $prev = null): array {
         'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
         'otd' => ($prev['otdDay'] ?? '') === gmdate('Y-m-d') && isset($prev['otd']) ? $prev['otd'] : on_this_day(),   // once a day
         'otdDay' => gmdate('Y-m-d'),
-        'total' => $total ?? (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1'),
+        // every stored mail: SQLite counts that from its smallest index; "public = 1" made it read a far bigger one
+        'total' => $total ?? (int)db_val('SELECT COUNT(*) FROM killmails'),
         'big' => kill_rows($big), 'bigStruct' => kill_rows($bigS), 'comments' => comments_recent(), 'now' => now_panel(),
         'drops' => array_map(fn($r, $k) => $r + ['dropped' => (float)$k['dropped']], kill_rows($drops), $drops),
         'tops' => tops(null, null, $days, false), 'days' => $days,
