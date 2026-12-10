@@ -110,6 +110,7 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
 <footer class="wrap foot">
  <p><?= $site ?> runs on data from zKillboard, EVE-KILL and CCP's ESI. Ship models are EVE Online game assets from EstamelGG's EVE Model Gallery (non-commercial). Ship renders and icons come from CCP's image server.</p>
  <p><button class="lnk" type="button" data-dsp>Display settings</button> · text size, colour-blind friendly colours, high contrast, local times. Press <kbd>?</kbd> for keyboard shortcuts.</p>
+ <p>Created by Rick Dastardly · <a href="https://github.com/rickdastardly" rel="noopener">GitHub</a> · <a href="https://gurista.co.uk" rel="noopener">Portfolio</a></p>
  <p id="ver"></p>
  <p>EVE Online and all related logos and assets are trademarks or registered trademarks of CCP hf. This site is not affiliated with or endorsed by CCP.</p>
 </footer>
