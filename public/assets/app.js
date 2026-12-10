@@ -2097,6 +2097,13 @@ async function srvLive() {
     const tile = (i, v, l, bad) => { const t = $(`[data-tile="${i}"]`, el); if (!t) return; if (v != null) $('b', t).textContent = v; if (l) $('span', t).textContent = l; t.classList.toggle('warn', !!bad); t.classList.add('tlv'); };
     if (fresh) { tile(0, cur.cpu == null ? '–' : cur.cpu + '%', null, cur.cpu > 85); if (cur.mem != null) tile(1, Math.round(cur.mem) + '%', cur.memT ? `Memory · ${bytes(cur.memU)} of ${bytes(cur.memT)}` : null, cur.mem > 90); if (cur.diskF) tile(2, bytes(cur.diskF)); }
     if (d.db && d.db.db) tile(3, bytes(d.db.db));
+    // the setup checks' cron rows, kept live from the same readings: they turn green again as soon as a job runs
+    if (d.jobs) $$('[data-cron]').forEach(row => {
+      const t = d.jobs[row.dataset.cron]; if (!t) return;
+      const ok = d.now - t < +row.dataset.within, chk = $('.chk', row);
+      chk.className = 'chk ' + (ok ? 'y' : 'n'); chk.textContent = ok ? '✓' : '!';
+      $('.sub', row).textContent = new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' EVE';
+    });
     if (avg != null) tile(4, avg + ' ms', `Average answer, last 5 minutes`, avg > 1500);
     const st = $('#srvst'); if (st) st.innerHTML = `<span class="srvlive"><i></i>live</span> ${fresh ? 'machine read ' + Math.max(0, d.now - cur.t) + ' s ago' : 'waiting for the feed job to read the machine (every 10 seconds while this is open)'} · ${n0(reqs5)} requests in the last 5 minutes${d.history.on && !d.history.done && d.history.rate ? ` · history import ${n0(Math.round(d.history.rate * 60))} a minute${d.history.fast ? ' (fast)' : ''}` : ''}`;
     // charts for the last minutes: keep the one with focus or a tooltip showing where it is
@@ -2176,7 +2183,7 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
     <section class="admt" data-at="" ${tab === '' ? '' : 'hidden'}>
    <div class="skv"><div><b class="num">${n0(c.killmails)}</b><span>Killmails · ${n0(c.private)} private</span></div><div><b class="num">${n0(c.queue)}</b><span>Waiting to load</span></div><div><b class="num">${n0(c.boards)}</b><span>Boards</span></div><div><b class="num">${n0(c.users)}</b><span>Pilots logged in</span></div><div><b class="num">${c.dbMB ?? '—'} MB</b><span>Database</span></div><div><b class="num">${c.models} · ${c.modelMB} MB</b><span>3D models cached</span></div></div>
    <div class="pn srvp" id="srvp"><div class="ph">Server</div><p class="sub bpad">Loading…</p></div>
-    <div style="margin-top:14px">    <div class="pn"><div class="ph">Setup checks</div>${d.checks.map(x => `<div class="prow"><span class="chk ${x.ok ? 'y' : 'n'}" aria-hidden="true">${x.ok ? '✓' : '!'}</span><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.info || '')}</span></div>`).join('')}
+    <div style="margin-top:14px">    <div class="pn"><div class="ph">Setup checks</div>${d.checks.map(x => `<div class="prow"${x.cron ? ` data-cron="${x.cron}" data-within="${x.within}"` : ''}><span class="chk ${x.ok ? 'y' : 'n'}" aria-hidden="true">${x.ok ? '✓' : '!'}</span><span style="flex:1">${esc(x.name)}</span><span class="sub">${esc(x.info || '')}</span></div>`).join('')}
      ${d.checks.some(x => !x.ok) ? '<p class="sub" style="padding:8px 12px;margin:0">README.md explains each step. The cron checks turn green a minute after the jobs are set up.</p>' : ''}</div></div>
     </section>
     <section class="admt" data-at="boards" ${tab === 'boards' ? '' : 'hidden'}>

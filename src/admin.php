@@ -35,7 +35,8 @@ function admin_status(): array {
     $rule = access_rule();
     $log = log_tail("$dataDir/wrecklog.log", 40);
     return [
-        'checks' => array_map(fn($c) => ['name' => $c[0], 'ok' => (bool)$c[1], 'info' => $c[2]], $checks),
+        // the cron rows say which job they watch and how recent it must be, so the page can keep them live (srvLive)
+        'checks' => array_map(fn($c) => ['name' => $c[0], 'ok' => (bool)$c[1], 'info' => $c[2]] + (preg_match('/^(Feed|Sync|History) cron ran in the last (\d+) minutes$/', $c[0], $m) ? ['cron' => strtolower($m[1]), 'within' => (int)$m[2] * 60] : []), $checks),
         'counts' => $counts,
         'access' => ['mode' => $rule['mode'], 'list' => array_map(fn($i) => ['id' => $i, 'name' => names_map([$i])[$i] ?? (string)$i, 'cat' => db_val('SELECT cat FROM names WHERE id = ?', [$i])], $rule['ids'])],
         'boards' => array_map(fn($b) => ['id' => (int)$b['id'], 'kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'entity' => (int)$b['entity_id'], 'name' => $nm[(int)$b['entity_id']] ?? '',

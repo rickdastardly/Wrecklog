@@ -122,6 +122,8 @@ ok(account_ids($u) === [825291091], 'alt unlinked');
 
 echo "Admin\n";
 $st = admin_status();
+$cr = array_column(array_filter($st['checks'], fn($c) => isset($c['cron'])), 'within', 'cron');
+ok(($cr['feed'] ?? 0) === 300 && ($cr['sync'] ?? 0) === 1800 && array_key_exists('feed', admin_live()['jobs']), 'setup checks say which job each cron row watches, so the page keeps them live from the Server panel readings');
 ok(count($st['checks']) === 13 && isset($st['history']) && $st['counts']['killmails'] === 50, 'admin status builds');
 admin_set_access('list', "98665672\nNo Such Corp Anywhere");
 $out = db_one('SELECT * FROM users WHERE character_id = 90000005');
