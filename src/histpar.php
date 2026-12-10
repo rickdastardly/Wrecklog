@@ -130,9 +130,9 @@ function inv_trash_clear(float $until): bool {
             if ($t === 'inv_trash_hold') {
                 $lo = db_val('SELECT MIN(rowid) FROM inv_trash_hold');
                 if ($lo === null) { db()->exec('DROP TABLE inv_trash_hold'); srv_note('Old held pilot rows cleared out'); continue 2; }
-                db_q('DELETE FROM inv_trash_hold WHERE rowid < ?', [(int)$lo + 100000]);
+                db_q('DELETE FROM inv_trash_hold WHERE rowid < ?', [(int)$lo + 5000]);   // small: each slice holds up every other save while it runs
             } else {
-                $cut = db_val('SELECT eid FROM inv_trash_old ORDER BY eid LIMIT 1 OFFSET 100000');
+                $cut = db_val('SELECT eid FROM inv_trash_old ORDER BY eid LIMIT 1 OFFSET 5000');
                 if ($cut === null) { db()->exec('DELETE FROM inv_trash_old'); db()->exec('DROP TABLE inv_trash_old'); srv_note('Old pilot rows table cleared out'); continue 2; }
                 db_q('DELETE FROM inv_trash_old WHERE eid < ?', [(int)$cut]);
             }
