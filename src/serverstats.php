@@ -71,6 +71,26 @@ function srv_sample(): void {
  * How many killmails, private mails, queued mails, users and boards there are. Counting millions of rows takes a
  * while, so the feed job counts every 5 minutes and Site admin shows the last count.
  */
+/**
+ * The sync job's count of every stored killmail (every 6 hours: it reads a whole index), taken in one moment together
+ * with the newest id then, so the count can be brought up to date at any time by adding the mails since (km_count_now).
+ */
+function km_count(): array {
+    $p = db(); $sq = db_is_sqlite();
+    if ($sq) $p->exec('BEGIN');   // one snapshot for all three (a read: it never holds anyone up)
+    try {
+        $r = ['maxid' => (int)db_val('SELECT MAX(id) FROM killmails'), 'n' => (int)db_val('SELECT COUNT(*) FROM killmails'),
+            'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'), 'at' => time()];
+    } finally { if ($sq) $p->exec('COMMIT'); }
+    return $r;
+}
+/** Killmails stored now: the last count plus the mails stored since (by id: a quick look at the newest end of the table). */
+function km_count_now(): int {
+    $kt = kv_get('km_total') ?: [];
+    $n = (int)($kt['n'] ?? 0);
+    if ($n && !empty($kt['maxid'])) $n += (int)db_val('SELECT COUNT(*) FROM killmails WHERE id > ?', [(int)$kt['maxid']]);
+    return max($n, (int)(hist_state()['kills'] ?? 0));
+}
 function admin_counts(bool $fresh = false): array {
     $c = kv_get('admin_counts');
     if (!$fresh && $c && $c['at'] > time() - 900) return $c['d'];
@@ -80,7 +100,7 @@ function admin_counts(bool $fresh = false): array {
     $hk = (int)(hist_state()['kills'] ?? 0);
     // not counted by the sync job yet: a small board (no history import of millions) is quick to count here
     if (!$kt && $hk < 1000000) $kt = ['n' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0')];
-    $d = ['killmails' => max((int)($kt['n'] ?? 0), $hk), 'private' => (int)($kt['private'] ?? 0),
+    $d = ['killmails' => !empty($kt['maxid']) ? km_count_now() : max((int)($kt['n'] ?? 0), $hk), 'private' => (int)($kt['private'] ?? 0),
         'queue' => (int)db_val('SELECT COUNT(*) FROM queue'), 'users' => (int)db_val('SELECT COUNT(*) FROM users'), 'boards' => (int)db_val('SELECT COUNT(*) FROM boards')];
     db_soft(fn() => kv_set('admin_counts', ['at' => time(), 'd' => $d]));
     return $d;

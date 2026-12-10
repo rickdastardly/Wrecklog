@@ -1010,18 +1010,27 @@ async function viewFront() {
   let unseen = 0, polls = 0;
   const title = () => { const t = document.title.replace(/^\(\d+\+?\) /, ''); document.title = unseen ? `(${unseen > 99 ? '99+' : unseen}) ${t}` : t; };
   const poll = async () => { if (!$('#feed')) return; try { const r = await api('feed', {f: L.filter()}); const n = L.prepend(r.kills.slice(0, 20)); if (document.hidden) { unseen += n; title(); } } catch (e) {} };
-  livePoll = setInterval(() => { polls++; if (!document.hidden || polls % 2 === 0) poll(); }, 30000);
+  // and the numbers at the top every minute (the server works them out again every minute too)
+  const tick = async () => { if (!$('#ftick')) return; try { const f = await api('front'); if ($('#ftick') && f.day) $('#ftick').innerHTML = frontTick(f); } catch (e) {} };
+  livePoll = setInterval(() => { polls++; if (!document.hidden || polls % 2 === 0) poll(); if (!document.hidden && polls % 2 === 0) tick(); }, 30000);
   document.addEventListener('visibilitychange', function seen() { if (!$('#feed')) { document.removeEventListener('visibilitychange', seen); unseen = 0; title(); return; } if (!document.hidden) { unseen = 0; title(); } });
 }
 
 /* the front page's opening: the day in numbers with how it compares to the day before, and the kill of the day */
 function frontHero(d) {
+  return frontHeroHTML(d);
+}
+/* the three numbers at the top, on their own so the open page can bring them up to date (see viewFront's poll) */
+function frontTick(d) {
   const delta = (a, b) => { if (!a || !b) return ''; const p = (a - b) / b * 100; if (Math.abs(p) < 1) return '<em class="dl">Same as the day before</em>';
     return `<em class="dl ${p > 0 ? 'up' : 'dn'}"><span aria-hidden="true">${p > 0 ? '▲' : '▼'}</span> <span>${Math.abs(p) >= 100 ? n0(Math.round(Math.abs(p))) : Math.abs(p).toFixed(0)}% ${p > 0 ? 'up on the day before' : 'down on the day before'}</span></em>`; };
+  return `<div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span>${d.prev ? delta(d.prev.liveKills, d.prev.kills) : ''}</div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span>${d.prev ? delta(d.prev.liveIsk, d.prev.isk) : ''}</div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div>`;
+}
+function frontHeroHTML(d) {
   const k = d.kotd;
   return `<section class="fhero">
     <div class="fhl"><h1>Latest kills</h1><p class="sub">Live from zKillboard. Search anyone to see their kills and intel, watch the people you care about, and log in to start your own board or your corp's.</p>
-     <div class="tick"><div><b class="num">${n0(d.day.kills)}</b><span>Kills, last 24 hours</span>${d.prev ? delta(d.prev.liveKills, d.prev.kills) : ''}</div><div><b class="num" style="color:var(--gold)">${isk(d.day.isk)}</b><span>ISK destroyed, 24 hours</span>${d.prev ? delta(d.prev.liveIsk, d.prev.isk) : ''}</div><div><b class="num">${n0(d.total)}</b><span>Killmails stored</span></div></div>
+     <div class="tick" id="ftick" aria-live="off">${frontTick(d)}</div>
      <div id="since" role="status"></div></div>
     ${k ? `<a class="kotd t${tierOf(k.value)}" href="#/kill/${k.id}" aria-label="${k.today ? 'Kill of the day' : 'Biggest kill lately'}: ${esc(k.ship.name)}, ${isk(k.value)} ISK">
      <span class="kol">${k.today ? 'Kill of the day' : 'Biggest kill lately'}</span>

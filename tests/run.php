@@ -306,6 +306,12 @@ $page = function (string $r, string $ua = 'Mozilla/5.0 (compatible; Discordbot/2
     return (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_SERVER["HTTP_HOST"] = "127.0.0.1:8099"; $_SERVER["HTTP_USER_AGENT"] = ' . var_export($ua, true) . '; $_GET = ' . $get . '; include "index.php";') . ' 2>/dev/null');
 };
 ok(page_url('kill/5') === 'http://127.0.0.1:8099/kill/5' && str_contains($pk0 = $page('kill/139926151'), 'data-clean="1"'), 'links that leave the site (Discord posts) use clean addresses, and the page knows it may');
+$kc = km_count(); kv_set('km_total', $kc);
+ok($kc['n'] === (int)db_val('SELECT COUNT(*) FROM killmails') && $kc['maxid'] === (int)db_val('SELECT MAX(id) FROM killmails') && km_count_now() >= $kc['n'], 'the stored count is taken with the newest id at that moment');
+kv_set('km_total', ['n' => $kc['n'] - 3, 'maxid' => (int)db_val('SELECT id FROM killmails ORDER BY id DESC LIMIT 1 OFFSET 3'), 'at' => time()]);
+ok(km_count_now() === $kc['n'], 'Killmails stored stays up to date between counts: the mails stored since are added on');
+kv_set('km_total', $kc);
+ok(str_contains(file_get_contents("$root/public/assets/app.js"), "$('#ftick').innerHTML = frontTick(f)"), 'the numbers at the top of the front page refresh while it is open');
 $kp = kill_page(139926151, null);
 ok(is_int($kp['older']) && $kp['older'] < 139926151 && is_array($kp['prev']) && isset($kp['prev']['victim']), 'the older-kill button gets a kill id (it had been given the "Previously" panel, and linked to [object Object])');
 $pk = $page('kill/139926151');
