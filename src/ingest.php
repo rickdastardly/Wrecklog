@@ -92,7 +92,8 @@ function km_store(array $km, ?array $zkb, string $src): bool {
         $val = [$drop + $dest, $fit, $drop, $dest];
     }
     $pdo = db();
-    db_begin();
+    $own = !db_in_tx();   // inside a caller's save (the downtime queue's catch-up does many mails per save): theirs
+    if ($own) db_begin();
     try {
         km_put($km, ['hash' => $zkb['hash'] ?? ($km['_hash'] ?? ''), 'value' => $val[0], 'fitted' => $val[1], 'dropped' => $val[2], 'destroyed' => $val[3],
             'points' => (int)($zkb['points'] ?? 0), 'solo' => $zkb ? (!empty($zkb['solo']) ? 1 : 0) : ($players === 1 ? 1 : 0),
@@ -100,9 +101,9 @@ function km_store(array $km, ?array $zkb, string $src): bool {
             'location' => $zkb['locationID'] ?? null, 'keep' => ($src === 'esi' || $src === 'link' || (int)cfg('keep_days', 0) <= 0 || km_touches_tracked($km)) ? 1 : 0]);
         db_q('DELETE FROM queue WHERE kill_id = ?', [$id]);
         stat_flush();
-        db_commit();
-    } catch (Throwable $e) { db_rollback(); throw $e; }
-    db_yield(10);
+        if ($own) db_commit();
+    } catch (Throwable $e) { if ($own) db_rollback(); throw $e; }
+    if ($own) db_yield(10);
     return true;
 }
 
@@ -355,15 +356,25 @@ function redisq_spool(int $seconds): int {
 /** Store the live kills the feed kept in files during a downtime import (the history writer, or the feed after). */
 function live_spool_drain(float $until): int {
     $n = 0;
-    foreach (glob(WL_ROOT . '/data/history/live/*.json') ?: [] as $f) {
+    // 50 mails per save: one save each was most of the time on a big database (the files go once the save is done)
+    foreach (array_chunk(glob(WL_ROOT . '/data/history/live/*.json') ?: [], 50) as $files) {
         if (microtime(true) > $until) break;
-        $pkg = json_decode((string)@file_get_contents($f), true);
-        $zkb = $pkg['zkb'] ?? [];
-        $id = (int)($pkg['killID'] ?? $pkg['killmail']['killmail_id'] ?? 0);
-        $km = $pkg['killmail'] ?? null;
-        if (!$km && !empty($zkb['hash']) && $id) $km = esi('GET', "/killmails/$id/{$zkb['hash']}/");
-        if (is_array($km) && (cfg('store_all', true) || km_touches_tracked($km))) { $km['_hash'] = $zkb['hash'] ?? ''; if (km_store($km, $zkb, 'zkb')) $n++; }
-        @unlink($f);
+        $done = [];
+        db_begin();
+        try {
+            foreach ($files as $f) {
+                $pkg = json_decode((string)@file_get_contents($f), true);
+                $zkb = $pkg['zkb'] ?? [];
+                $id = (int)($pkg['killID'] ?? $pkg['killmail']['killmail_id'] ?? 0);
+                $km = $pkg['killmail'] ?? null;
+                if (!$km && !empty($zkb['hash']) && $id) $km = esi('GET', "/killmails/$id/{$zkb['hash']}/");
+                if (is_array($km) && (cfg('store_all', true) || km_touches_tracked($km))) { $km['_hash'] = $zkb['hash'] ?? ''; if (km_store($km, $zkb, 'zkb')) $n++; }
+                $done[] = $f;
+            }
+            db_commit();
+        } catch (Throwable $e) { db_rollback(); throw $e; }
+        foreach ($done as $f) @unlink($f);
+        db_yield(10);
     }
     return $n;
 }

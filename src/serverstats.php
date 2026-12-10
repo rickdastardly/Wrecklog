@@ -74,7 +74,13 @@ function srv_sample(): void {
 function admin_counts(bool $fresh = false): array {
     $c = kv_get('admin_counts');
     if (!$fresh && $c && $c['at'] > time() - 900) return $c['d'];
-    $d = ['killmails' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0'),
+    // killmails aren't counted here: with the full history that's 96 million rows, 10+ s each time, and it held up
+    // Site admin and the feed. The sync job counts them in the background every 6 hours (km_total).
+    $kt = kv_get('km_total') ?: [];
+    $hk = (int)(hist_state()['kills'] ?? 0);
+    // not counted by the sync job yet: a small board (no history import of millions) is quick to count here
+    if (!$kt && $hk < 1000000) $kt = ['n' => (int)db_val('SELECT COUNT(*) FROM killmails'), 'private' => (int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 0')];
+    $d = ['killmails' => max((int)($kt['n'] ?? 0), $hk), 'private' => (int)($kt['private'] ?? 0),
         'queue' => (int)db_val('SELECT COUNT(*) FROM queue'), 'users' => (int)db_val('SELECT COUNT(*) FROM users'), 'boards' => (int)db_val('SELECT COUNT(*) FROM boards')];
     db_soft(fn() => kv_set('admin_counts', ['at' => time(), 'd' => $d]));
     return $d;
