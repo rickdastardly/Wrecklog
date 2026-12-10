@@ -864,9 +864,8 @@ function front_refresh(bool $force = false): bool {
     $c = front_read();
     if (!$force && $c && $c['at'] > time() - 50) return false;
     // never counted here: on the full history (96 million) a count reads gigabytes. The sync job counts it in the
-    // background (km_total); until it has, the history import's own tally
-    $kt = kv_get('km_total');
-    $total = max((int)($kt['n'] ?? 0), (int)(hist_state()['kills'] ?? 0));
+    // background (km_total), and the mails stored since are added on (km_count_now); until it has, the history import's own tally
+    $total = km_count_now();
     if (!$total) $total = (int)db_val('SELECT COUNT(*) FROM killmails');   // a small board, never counted yet
     /*
      * In pieces, each saved as soon as it's done, so a slow piece never keeps the rest of the page old: the first
