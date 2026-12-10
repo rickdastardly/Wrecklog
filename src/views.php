@@ -210,8 +210,9 @@ function entity_page(string $kind, int $id, ?array $u): ?array {
         'watching' => watching($u, $kind, $id),
     ];
     if ($kind === 'corporation') $out['members'] = kv_get("corpinfo:$id")['members'] ?? null;
-    // anyone looked up gets their recent zKillboard history pulled in (boards backfill on their own)
-    if ((int)cfg('lookup_pages', 0) > 0 && (!$board || $board['backfill_done'])) $out['pull'] = pull_request($kind, $id);
+    // anyone looked up gets their recent zKillboard history pulled in (boards backfill on their own), unless the full
+    // history is stored here already (pulls_wanted)
+    if (pulls_wanted() && (!$board || $board['backfill_done'])) $out['pull'] = pull_request($kind, $id);
     $h = hist_state();
     if ($h['enabled'] && $h['oldest']) $out['history'] = ['oldest' => strtotime($h['oldest']), 'complete' => $h['cursor'] !== null && $h['cursor'] < $h['from']];
     if ($board) $out['board'] = [

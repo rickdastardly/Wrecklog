@@ -189,6 +189,17 @@ function backfill_step(array $board): void {
 /* ---------- on-demand history for anyone someone looks up ---------- */
 const ZKB_KIND = ['character' => 'characterID', 'corporation' => 'corporationID', 'alliance' => 'allianceID'];
 
+/**
+ * Whether looking someone up should pull their recent history from zKillboard. Not once the full history import is done:
+ * every killmail since December 2007 is stored here then, and the live feed keeps it current, so the pull would only
+ * ask zKillboard for kills that are already here (and show a progress bar for nothing).
+ */
+function pulls_wanted(): bool {
+    if ((int)cfg('lookup_pages', 0) <= 0) return false;
+    $h = hist_state();
+    $full = !empty($h['done']) || (hist_status()['complete'] ?? false);
+    return !($full && (string)($h['from'] ?? '9999') <= '2008-01-01');
+}
 /** Start (or refresh, after 6 hours) a pull of an entity's recent zKillboard history. */
 function pull_request(string $kind, int $id, bool $force = false): array {
     $tag = "$kind:$id";

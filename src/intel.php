@@ -165,7 +165,7 @@ function watch_set(array $u, string $kind, int $id, bool $on): void {
     db_insert_ignore('watches', ['user_id' => $u['character_id'], 'kind' => $kind, 'entity_id' => $id, 'created' => time()]);
     keep_mark($kind, $id);
     tracked(true);
-    if ((int)cfg('lookup_pages', 0) > 0) pull_request($kind, $id);
+    if (pulls_wanted()) pull_request($kind, $id);
 }
 
 /** SQL condition for "touches anything on this user's watchlist", or null when the list is empty. */
