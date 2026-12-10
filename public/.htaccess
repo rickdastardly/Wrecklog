@@ -23,3 +23,10 @@ Options -Indexes
   ExpiresByType text/javascript "access plus 1 year"
   ExpiresByType image/png "access plus 30 days"
 </IfModule>
+<IfModule mod_rewrite.c>
+  # clean page addresses (/kill/123): anything that isn't a real file or folder goes to index.php (see web.config)
+  RewriteEngine On
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^([a-z]+(/.*)?)$ index.php?_r=$1 [QSA,L]
+</IfModule>

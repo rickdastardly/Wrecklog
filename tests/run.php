@@ -292,7 +292,7 @@ ok($inA($cb) !== $inA($sw), 'moving a group swaps its side');
 ok(battle_custom([], 0, 1, null) === null && battle_custom([(int)$bk['system_id']], 10, 5, null) === null, 'empty or backwards builder input is refused');
 $sh = function (string $p) use ($root) { $o = shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ["p" => ' . var_export($p, true) . ']; include "share.php";') . ' 2>/dev/null'); return (string)$o; };
 $html = $sh('/kill/139926151');
-ok(str_contains($html, 'og:title" content="Loki destroyed') && str_contains($html, 'types/29990/render') && str_contains($html, '#/kill/139926151'), 'kill link preview has title, ship picture and forwards to the page');
+ok(str_contains($html, 'og:title" content="Loki destroyed') && str_contains($html, 'types/29990/render') && str_contains($html, 'url=http://127.0.0.1:8099/kill/139926151"'), 'kill link preview has title, ship picture and forwards to the page (its clean address)');
 $html = $sh('/character/825291091');
 ok(str_contains($html, 'og:title" content="Rick Dastardly') && str_contains($html, 'kills,'), 'pilot link preview');
 ok(str_contains($sh('/"><script>alert(1)</script>'), 'og:title" content="Wrecklog"') , 'odd paths fall back to the site name, nothing echoed');
@@ -300,6 +300,26 @@ $odd = $sh('/"><script>alert(1)</script>');
 ok((bool)preg_match('~og:image" content="https?://[^"]+"~', $odd), 'a preview with no picture of its own shows the site icon');
 $ix = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_SERVER["HTTP_HOST"] = "127.0.0.1:8099"; include "index.php";') . ' 2>/dev/null');
 ok((bool)preg_match('~og:image" content="https?://[^"]+"~', $ix) && str_contains($ix, 'og:site_name') && str_contains($ix, 'twitter:card'), 'the front page (and any #/ link) previews with the site name and icon');
+// clean page addresses: index.php?_r=kill/123 is what the rewrite rule (web.config, .htaccess) makes of /kill/123
+$page = function (string $r, string $ua = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)', array $more = []) use ($root) {
+    $get = var_export(['_r' => $r] + $more, true);
+    return (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_SERVER["HTTP_HOST"] = "127.0.0.1:8099"; $_SERVER["HTTP_USER_AGENT"] = ' . var_export($ua, true) . '; $_GET = ' . $get . '; include "index.php";') . ' 2>/dev/null');
+};
+ok(page_url('kill/5') === 'http://127.0.0.1:8099/kill/5' && str_contains($pk0 = $page('kill/139926151'), 'data-clean="1"'), 'links that leave the site (Discord posts) use clean addresses, and the page knows it may');
+$kp = kill_page(139926151, null);
+ok(is_int($kp['older']) && $kp['older'] < 139926151 && is_array($kp['prev']) && isset($kp['prev']['victim']), 'the older-kill button gets a kill id (it had been given the "Previously" panel, and linked to [object Object])');
+$pk = $page('kill/139926151');
+ok(str_contains($pk, 'og:title" content="Loki destroyed') && str_contains($pk, 'types/29990/render') && str_contains($pk, 'summary_large_image') && str_contains($pk, 'og:url" content="http://127.0.0.1:8099/kill/139926151"') && str_contains($pk, '<base href="/">'), 'a kill\'s clean address previews as that kill in Discord');
+$ph = $page('kill/139926151', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0');
+ok(!str_contains($ph, 'Loki destroyed') && str_contains($ph, 'id="main"'), 'people get the page straight away (the preview is only worked out for link-preview fetchers)');
+ok(str_contains($page('character/825291091'), 'og:title" content="Rick Dastardly'), "a pilot's clean address previews as the pilot");
+ok(str_contains($page('battle/custom', 'Discordbot', ['sys' => '30000142', 'from' => '1', 'to' => '2']), '<base href="/">'), 'a page with its own options in the address still opens');
+$p404 = $page('wp-admin/setup.php');
+ok(!str_contains($p404, 'id="main"') && str_contains($p404, file_get_contents("$root/public/404.html")), 'anything that is not one of the site\'s pages is a plain 404');
+ok(str_contains(file_get_contents("$root/public/web.config"), '<action type="Rewrite" url="index.php?_r={R:1}" appendQueryString="true" />') && str_contains(file_get_contents("$root/public/.htaccess"), 'RewriteRule ^([a-z]+(/.*)?)$ index.php?_r=$1 [QSA,L]'), 'IIS and Apache send clean addresses to index.php');
+ok(upd_webconfig_ok('<configuration><rewrite>', false) === false && upd_webconfig_ok('<configuration><rewrite>', true) && upd_webconfig_ok('<configuration/>', false), "the updater won't install rewrite rules on an IIS without URL Rewrite (it would take the whole site down)");
+$jsR = file_get_contents("$root/public/assets/app.js");
+ok(!preg_match('/location\\.hash\\s*=[^=]/', $jsR) && !str_contains($jsR, "history.replaceState(null, '', '#/") && !str_contains($jsR, "location.replace('#/") && str_contains($jsR, "closest('a[href^=\"#/\"]')"), 'the page moves between clean addresses: no #/ addresses written any more, site links caught on click');
 $rss = shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ["kind" => "character", "id" => "825291091", "side" => "losses"]; include "rss.php";') . ' 2>/dev/null');
 $xml = @simplexml_load_string((string)$rss);
 ok($xml && count($xml->channel->item) > 0 && str_starts_with((string)$xml->channel->item[0]->title, 'Loss: '), 'RSS feed of a pilot\'s losses is valid XML');
@@ -376,7 +396,7 @@ ok($bw && count($bw['windows']) === 2 && $bw['windows'][0]['to'] === (int)$bk['t
 $cap = battle_windows([[(int)$bk['system_id'], (int)$bk['t'] - 47 * 3600, (int)$bk['t'] + 20 * 3600]], null);
 ok($cap && $cap['windows'][0]['to'] === (int)$bk['t'] + 3600, 'each window is capped at 48 hours');
 $jsB = file_get_contents("$root/public/assets/app.js");
-ok(str_contains($jsB, "const BR_TABS = [['involved', 'Involved'], ['summary', 'Ship types'], ['timeline', 'Timeline'], ['damage', 'Damage'], ['comp', 'Composition']];") && str_contains($jsB, 'location.hash = `#/battle/custom?w=${w.join(\',\')}`;')
+ok(str_contains($jsB, "const BR_TABS = [['involved', 'Involved'], ['summary', 'Ship types'], ['timeline', 'Timeline'], ['damage', 'Damage'], ['comp', 'Composition']];") && str_contains($jsB, 'goTo(`#/battle/custom?w=${w.join(\',\')}`);')
     && str_contains(file_get_contents("$root/public/api.php"), "battle_windows(array_map(fn(\$x) => explode(':', \$x)"), 'battle report tabs, and an editor for systems with their own times');
 
 echo "History import\n";
@@ -933,7 +953,7 @@ ok(in_array('item', array_column(search(substr($ip['name'], 0, 6)), 'cat'), true
 echo "Display settings\n";
 $css = file_get_contents("$root/public/assets/app.css"); $js = file_get_contents("$root/public/assets/app.js"); $ix = file_get_contents("$root/public/index.php");
 ok(!preg_match('/font(-size)?:[^;}]*\d+px/', $css) && !preg_match('/font-size:\d+px/', $js), 'text sizes are in rem, so Larger text and the browser\'s own text size work');
-ok(str_contains($ix, "localStorage.getItem('wl-display')") && strpos($ix, 'wl-display') < strpos($ix, '<body data-theme'), 'display settings are applied in the head, before the page draws');
+ok(str_contains($ix, "localStorage.getItem('wl-display')") && strpos($ix, 'wl-display') < strpos($ix, '<body<?= clean_urls()'), 'display settings are applied in the head, before the page draws');
 ok(substr_count($ix, 'data-dsp') === 2, 'Display settings opens from the header and the footer');
 ok(str_contains($css, 'html.cb body{--kill:') && str_contains($css, 'html.hc body{') && str_contains($css, 'html.fz2{') && str_contains($css, 'html.dense .krow') && str_contains($css, 'html.rm *'), 'every display mode has its styles');
 ok(!preg_match('/#(bfe5c3|f3c2b6|b6e4bb|f0b6a8)/', $js), 'kill and loss colours in the page come from variables, so colour-blind mode reaches them');
@@ -979,7 +999,7 @@ ok($first === 'a' && $second === 'b' && kv_get('lock-a') && kv_get('lock-b'), 'a
 
 echo "Look editor\n";
 ok(str_contains($js, 'const was = boardLook; boardLook = null;') && str_contains($js, 'catch (x) { m.textContent = x.message; boardLook = was; }'), 'a saved look stays when leaving the page straight after Save, and a failed save is still undone on leaving');
-ok(str_contains($js, 'const abs = p => new URL(base + p, location.href).href;') && !preg_match("~set\\('--bgimg', `url\\('\\$\\{base\\}~", $js), 'background previews use full addresses (a relative one inside a CSS variable resolves against app.css and shows black)');
+ok(str_contains($js, 'const abs = p => new URL(base + p, document.baseURI).href;') && !preg_match("~set\\('--bgimg', `url\\('\\$\\{base\\}~", $js), 'background previews use full addresses (a relative one inside a CSS variable resolves against app.css and shows black)');
 ok(str_contains($js, "new BroadcastChannel('wl-look')") && substr_count($js, 'lookShare(L)') >= 2, "a saved or uploaded look shows at once in the site's other open tabs");
 
 echo "Site icon\n";
@@ -1302,7 +1322,7 @@ ok(!ww_on() && str_contains(file_get_contents("$root/src/ingest.php"), 'return r
 @unlink(ww_file()); @unlink("$fx/" . sha1($wwSeq) . '.json'); @unlink("$fx/" . sha1($wwOne) . '.json'); kill_delete([7300000002]);
 
 echo "Site admin tabs\n";
-ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "history.pushState(history.state, '', '#/admin' + (k ? '/' + k : ''))"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
+ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "setUrl('#/admin' + (k ? '/' + k : ''), true, history.state)"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 
 echo "Updating while jobs run (Windows locks a running script)\n";
 $stubsOk = true;

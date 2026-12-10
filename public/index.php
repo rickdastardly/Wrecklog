@@ -40,6 +40,19 @@ if ($hs && isset($hs['missing'])) {
     echo "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>No killboard here</title><link rel=\"stylesheet\" href=\"{$A}assets/app.css?v=$v\"></head><body><main class=\"wrap nohost\">$msg<p><a class=\"btn pri\" href=\"$main/#/getkb\">Get a killboard</a> <a class=\"btn\" href=\"$main/\">Go to $site</a></p></main></body></html>";
     exit;
 }
+// Clean page addresses (…/kill/123). The web server's rewrite rule (web.config on IIS, .htaccess on Apache) sends
+// them here as ?_r=kill/123; anything that isn't one of the site's pages is a plain 404. <base> below keeps every
+// relative address in the page (assets/, api.php) pointing at the site's folder, whatever page the address names.
+const APP_ROUTES = ['kill', 'kills', 'character', 'corporation', 'alliance', 'ranks', 'add', 'admin', 'battle', 'battles', 'campaign', 'campaigns',
+    'compare', 'corp', 'getkb', 'item', 'me', 'region', 'report', 'scan', 'search', 'ship', 'system', 'war', 'wars', 'watch'];
+$route = '/';
+if (isset($_GET['_r'])) {
+    $r = trim((string)$_GET['_r'], '/');
+    if (!in_array(explode('/', $r)[0], APP_ROUTES, true)) { http_response_code(404); header('Content-Type: text/html; charset=utf-8'); readfile(__DIR__ . '/404.html'); exit; }
+    $qs = $_GET; unset($qs['_r']);
+    $route = share_path($r . ($qs ? '?' . http_build_query($qs) : ''));
+}
+$basePath = $hs ? '/' : rtrim((string)parse_url((string)cfg('site_url', ''), PHP_URL_PATH), '/') . '/';
 $hp = $hs ? site_public($hs) : null;
 $brand = $site;
 if ($hp) $site = htmlspecialchars($hp['name']);
@@ -52,23 +65,33 @@ $icon = $hp ? null : main_icon_url();
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<base href="<?= htmlspecialchars($basePath) ?>">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= $site ?></title>
+<?php
+// working out a page's preview reads the mail (or the pilot's record), so it's done for link-preview fetchers only
+// (Discord, Slack, Telegram, iMessage…), and kept for 10 minutes; people get the page straight away and it fills in its title
+$GLOBALS['WL_SOFT'] = true;   // a page that only reads: its cache save never waits on a busy database (db_soft)
+$bot = (bool)preg_match('/bot|facebookexternalhit|embed|preview|slack|discord|telegram|whatsapp|skype|vkshare|mastodon|bluesky|matrix|synapse|iframely/i', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+$meta = $route !== '/' && $bot ? kv_cached('c:og:' . ($hs ? $_SERVER['HTTP_HOST'] ?? '' : '') . md5($route), 600, fn() => share_meta($route)) : null;
+?>
+<title><?= $meta ? htmlspecialchars($meta['title']) . ' · ' : '' ?><?= $site ?></title>
 <meta name="description" content="<?= $hp ? $site . ': kills and losses, live from EVE Online.' : $site . ': personal and corporation killboards for EVE Online.' ?>">
 <?php
-// link previews (Discord, Slack, iMessage): the site's name, a line about it and its icon. A link to a page inside the
-// site (…/#/kill/123) looks the same, because browsers never send the part after # to the server; the Copy link
-// buttons on kill, pilot and battle pages give share.php links, which describe the page itself.
+// link previews (Discord, Slack, iMessage): for a page address, what that page is (share_meta: the ship that died, the
+// pilot's record, the battle); otherwise the site's name, a line about it and its icon. Old …/#/kill/123 links show
+// the site's, because browsers never send the part after # to the server.
 $base = rtrim((string)cfg('site_url', ''), '/');
 $ogImg = $hp ? (string)$logo : ($icon ?: "$base/assets/icons/apple-180.png");
 if ($ogImg !== '' && !preg_match('~^https?://~', $ogImg)) $ogImg = "$base/" . ltrim($ogImg, '/');
+$origin = $hs && !empty($_SERVER['HTTP_HOST']) ? 'https://' . $_SERVER['HTTP_HOST'] : (string)preg_replace('~^(https?://[^/]+).*$~', '$1', $base);
 ?>
 <meta property="og:site_name" content="<?= $hp ? $site . ' on ' . $brand : $site ?>">
 <meta property="og:type" content="website">
-<meta property="og:title" content="<?= $site ?>">
-<meta property="og:description" content="<?= $hp ? $site . ': kills and losses, live from EVE Online.' : $site . ': personal and corporation killboards for EVE Online.' ?>">
-<meta property="og:image" content="<?= htmlspecialchars($ogImg) ?>">
-<meta name="twitter:card" content="summary">
+<meta property="og:title" content="<?= $meta ? htmlspecialchars($meta['title']) : $site ?>">
+<meta property="og:description" content="<?= $meta ? htmlspecialchars($meta['desc']) : ($hp ? $site . ': kills and losses, live from EVE Online.' : $site . ': personal and corporation killboards for EVE Online.') ?>">
+<meta property="og:image" content="<?= htmlspecialchars($meta['image'] ?? $ogImg) ?>">
+<?php if ($origin !== ''): ?><meta property="og:url" content="<?= htmlspecialchars($origin . $basePath . ltrim($route, '/')) ?>">
+<?php endif ?><meta name="twitter:card" content="<?= !empty($meta['big']) ? 'summary_large_image' : 'summary' ?>">
 <link rel="preconnect" href="https://images.evetech.net">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <!-- fonts load without holding up the first paint; text shows in a system font for a moment if they are slow -->
@@ -91,7 +114,7 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
 <link rel="icon" href="<?= $icon ? htmlspecialchars($icon) : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z' fill='none' stroke='%23c8d0d7' stroke-width='2.4' stroke-linejoin='round'/%3E%3Crect x='11' y='14' width='10' height='9' fill='%235fb4d6'/%3E%3C/svg%3E" ?>">
 <script type="importmap" nonce="<?= $nonce ?>">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
-<body data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
+<body<?= clean_urls() ? ' data-clean="1"' : '' ?> data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
 <div id="bgl" aria-hidden="true"></div><?php if ($dtd = dt_get()): /* planned downtime, or the owner looking round during it: app.js shows a notice */ ?><script type="application/json" id="wldt" nonce="<?= $nonce ?>"><?= json_encode(['start' => (int)$dtd['start'], 'end' => $dtd['end'], 'reason' => $dtd['reason'], 'import' => !empty($dtd['import']), 'down' => dt_active()], JSON_HEX_TAG | JSON_HEX_AMP) ?></script><?php endif ?><a class="skip" href="#main">Skip to content</a>
 <header class="top">
  <div class="wrap">

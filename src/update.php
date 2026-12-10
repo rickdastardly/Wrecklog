@@ -100,6 +100,12 @@ function upd_prog(string $step, float $frac = 0, string $detail = '', bool $forc
     // run by hand (php cron/update.php --apply): the same progress, as one line that redraws itself
     if (!empty($GLOBALS['WL_UPD_ECHO'])) { $w = 30; $f = (int)round($pct / 100 * $w); fwrite(STDOUT, sprintf("\r[%s%s] %3d%%  %-60s", str_repeat('#', $f), str_repeat('-', $w - $f), $pct, substr($detail, 0, 60)) . ($step === 'finish' && $frac >= 1 ? "\n" : '')); }
 }
+/** Can this server's IIS read a web.config? Rewrite rules need the URL Rewrite module. Elsewhere (Apache) it isn't used. */
+function upd_webconfig_ok(string $xml, ?bool $haveRewrite = null): bool {
+    if (!str_contains($xml, '<rewrite>')) return true;
+    $haveRewrite ??= PHP_OS_FAMILY !== 'Windows' || is_file((getenv('windir') ?: 'C:\\Windows') . '\\system32\\inetsrv\\rewrite.dll');
+    return $haveRewrite;
+}
 function upd_apply(?string $root = null, ?string $sha = null): array {
     $root ??= WL_ROOT;
     $repo = upd_repo();
@@ -142,11 +148,18 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$work/x", FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $f)
             if ($f->isFile() && str_ends_with(str_replace('\\', '/', $f->getPathname()), '/src/bootstrap.php') && is_file(dirname($f->getPath()) . '/public/index.php')) { $src = dirname($f->getPath()); break; }
         if (!$src) throw new RuntimeException('That commit does not contain Wrecklog (no src/bootstrap.php and public/index.php).');
-        $files = [];
+        $files = []; $keepOld = [];
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS)) as $f) {
             $rel = str_replace('\\', '/', substr($f->getPathname(), strlen($src) + 1));
             if (upd_protected($rel)) continue;
+            // IIS refuses a whole site whose web.config has rewrite rules it can't read (the URL Rewrite module isn't
+            // installed): keep the old file then, and say what to install
+            // (it stays in the list of the update's files, so the old one isn't deleted as left over either)
             $files[] = $rel;
+            if ($rel === 'public/web.config' && !upd_webconfig_ok((string)file_get_contents("$src/$rel"))) {
+                $keepOld[] = $rel;
+                wl_log('update: kept the old public/web.config: the new one needs IIS URL Rewrite (https://www.iis.net/downloads/microsoft/url-rewrite). Install it, then update again.');
+            }
         }
         // copy new and changed files: first every one next to its place (name.upd), then swap them in. A file can be
         // busy for a moment on Windows (a page being served, a job starting), so a swap that fails is tried again
@@ -155,7 +168,7 @@ function upd_apply(?string $root = null, ?string $sha = null): array {
         foreach ($files as $fi => $rel) {
             upd_prog('copy', $fi / max(1, $nf), "Comparing and copying files: $fi of $nf");
             $to = "$root/$rel";
-            if (is_file($to) && md5_file($to) === md5_file("$src/$rel")) continue;
+            if (in_array($rel, $keepOld, true) || (is_file($to) && md5_file($to) === md5_file("$src/$rel"))) continue;
             @mkdir(dirname($to), 0775, true);
             if (!copy("$src/$rel", "$to.upd")) { foreach ($todo as $t) @unlink("$root/$t.upd"); throw new RuntimeException("Could not write $rel (permissions?)."); }
             $todo[] = $rel;

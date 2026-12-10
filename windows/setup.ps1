@@ -24,6 +24,16 @@ if (-not (Test-Path "$Root\public\index.php")) { throw "This doesn't look like t
 Step "IIS with CGI (FastCGI) support"
 Install-WindowsFeature -Name Web-Server, Web-CGI, Web-Default-Doc, Web-Static-Content, Web-Http-Errors, Web-Mgmt-Console | Out-Null
 
+Step "IIS URL Rewrite (clean page addresses like /kill/123)"
+if (Test-Path "$env:windir\system32\inetsrv\rewrite.dll") { Write-Host "  Already installed." }
+else {
+    $msi = Join-Path $env:TEMP 'rewrite_amd64_en-US.msi'
+    Invoke-WebRequest 'https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-BE2A-5859ED1D4592/rewrite_amd64_en-US.msi' -OutFile $msi
+    $rc = (Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru).ExitCode
+    if ($rc -ne 0 -and $rc -ne 3010) { throw "URL Rewrite didn't install (msiexec exit code $rc). Install it from https://www.iis.net/downloads/microsoft/url-rewrite and run this again." }
+    Write-Host "  Installed." -ForegroundColor Green
+}
+
 Step "php.ini"
 $ini = "$Php\php.ini"
 if (-not (Test-Path $ini)) { Copy-Item "$Php\php.ini-production" $ini }
