@@ -790,8 +790,20 @@ function battle_build(array $kills, ?array $u, ?string $povKind, ?int $povId, ar
  * The best few kills by some measure, in two steps: pick the ids from the slim time-and-value index (km_tv), then
  * read only those rows. Asking for whole rows straight away makes the database read every full killmail in the period.
  */
-function km_best(string $where, array $args, string $order, int $limit): array {
-    $ids = array_map(fn($r) => (int)$r['id'], db_all("SELECT id FROM killmails WHERE $where ORDER BY $order LIMIT $limit", $args));
+/*
+ * " INDEXED BY km_tv" when it exists: for "what happened since <time>" questions. Left to itself, on the full history
+ * SQLite sometimes picked another index (km_ship for "structures since...", km_sysid for "busiest systems since...") and
+ * read every kill ever stored, one at a time, to find the few from the last day: hours, and the front page never
+ * finished building.
+ */
+function km_tvix(): string {
+    static $ix = null;
+    if ($ix === null) $ix = db_is_sqlite() && db_val("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'km_tv'") ? ' INDEXED BY km_tv' : '';
+    return $ix;
+}
+function km_best(string $where, array $args, string $order, int $limit, bool $byTime = false): array {
+    $ix = $byTime ? km_tvix() : '';
+    $ids = array_map(fn($r) => (int)$r['id'], db_all("SELECT id FROM killmails$ix WHERE $where ORDER BY $order LIMIT $limit", $args));
     if (!$ids) return [];
     $by = [];
     foreach (db_all('SELECT * FROM killmails WHERE id IN (' . implode(',', $ids) . ')') as $r) $by[(int)$r['id']] = $r;
@@ -876,11 +888,11 @@ function front_pieces(int $total, array $prev): array {
             $days = 7;
             foreach ([7, 30, 90, 0] as $days) if ((int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1 AND npc = 0 AND t >= ?', [$days ? time() - $days * 86400 : 0]) >= 5) break;
             $week = $days ? time() - $days * 86400 : 0;
-            $big = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$week], 'value DESC', 12);
-            $bigS = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id IN ($stIn)", [$week], 'value DESC', 12);
-            $drops = km_best('public = 1 AND t >= ? AND dropped > 0', [$week], 'dropped DESC', 8);
+            $big = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$week], 'value DESC', 12, true);
+            $bigS = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id IN ($stIn)", [$week], 'value DESC', 12, true);
+            $drops = km_best('public = 1 AND t >= ? AND dropped > 0', [$week], 'dropped DESC', 8, true);
             // the kill of the day: the most valuable ship (not a structure) in the last 24 hours, or the best of the period when it's quiet
-            $kotd = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$day], 'value DESC', 1)[0] ?? null;
+            $kotd = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$day], 'value DESC', 1, true)[0] ?? null;
             $kotdDay = (bool)$kotd;
             $kotd = $kotd ?: ($big[0] ?? null);
             return ['days' => $days, 'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
@@ -933,7 +945,7 @@ function on_this_day(): array {
         if ($m === 2 && $dd === 29 && !checkdate(2, 29, $y - $back)) continue;
         $a = gmmktime(0, 0, 0, $m, $dd, $y - $back);
         if ($oldest && $a + 86400 < $oldest) break;
-        $k = km_best('public = 1 AND npc = 0 AND t >= ? AND t < ?', [$a, $a + 86400], 'value DESC', 1)[0] ?? null;
+        $k = km_best('public = 1 AND npc = 0 AND t >= ? AND t < ?', [$a, $a + 86400], 'value DESC', 1, true)[0] ?? null;
         if ($k) $out[] = ['year' => $y - $back, 'kill' => kill_rows([$k])[0]];
     }
     if (!dt_import()) db_soft(fn() => kv_set('otd', ['k' => $key, 'd' => $out]));
