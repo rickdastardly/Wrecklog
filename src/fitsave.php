@@ -35,7 +35,7 @@ function fit_from_kill(array $k): array {
     $name = mb_substr(($who !== '' ? "$who's " : '') . $ship, 0, 50);
     $url = rtrim((string)cfg('site_url', ''), '/');
     return ['name' => $name, 'ship_type_id' => (int)$k['ship_type_id'], 'items' => array_values(array_merge($slots, $bags)),
-        'description' => mb_substr("Saved from Wrecklog, kill {$k['id']}" . ($url ? ": $url/#/kill/{$k['id']}" : '') . '. Lost ' . date('Y-m-d', (int)$k['t']) . ', worth ' . isk_text((float)$k['value']) . ' ISK.', 0, 500)];
+        'description' => mb_substr("Saved from Wrecklog, kill {$k['id']}" . ($url ? ': ' . page_url('kill/' . $k['id']) : '') . '. Lost ' . date('Y-m-d', (int)$k['t']) . ', worth ' . isk_text((float)$k['value']) . ' ISK.', 0, 500)];
 }
 
 /** Save it. Returns ['ok' => true, 'name' => ...], or ['need' => 'scope'] when the pilot has not allowed saving fits yet. */

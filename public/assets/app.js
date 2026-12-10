@@ -3,6 +3,24 @@
 (() => {
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+/* Page addresses. Pages live at clean addresses (…/kill/123), so a link copied from the address bar shows a proper
+   preview in Discord: the server sees the whole address and describes the page (index.php). Links inside the site are
+   still written #/kill/123: a click on one is caught below and goes to the clean address without loading the page again,
+   and an old #/ link anyone saved or shared still opens the right page (cleanUrl tidies the address). BASE is the
+   site's folder (<base> in index.php), ROUTE() the page within it ("/kill/123?x=1") and HASH() the same as "#/kill/…". */
+const BASE = (document.querySelector('base')?.getAttribute('href') || '/').replace(/\/?$/, '/');
+const ROUTE = () => location.hash.startsWith('#/') ? location.hash.slice(1) : '/' + location.pathname.slice(Math.min(location.pathname.length, BASE.length)).replace(/^\/+/, '') + location.search;
+const HASH = () => '#' + ROUTE();
+// (a server that can't send clean addresses to index.php, data-clean in index.php, keeps the #/ ones)
+const CLEAN = document.body.dataset.clean === '1';
+const urlOf = r => BASE + (CLEAN ? '' : '#/') + String(r).replace(/^#?\/?/, '');
+function setUrl(r, push = false, state = null) { try { history[push ? 'pushState' : 'replaceState'](push ? state : history.state, '', urlOf(r)); } catch (x) {} }
+function cleanUrl() { if (CLEAN && location.hash.startsWith('#/')) setUrl(location.hash); }
+/** Go to a page: '#/kill/123' or '/kill/123'. replace: instead of adding to the back button's list. */
+function goTo(r, replace = false) {
+  if (urlOf(r) !== location.pathname + location.search + location.hash) setUrl(r, !replace);
+  dispatchEvent(new HashChangeEvent('hashchange'));
+}
 // browser dialogs speak the visitor's language too (L10T is in the languages section below)
 const confirm = s => window.confirm(L10T(s)), alert = s => window.alert(L10T(s)), prompt = (s, v) => window.prompt(L10T(s), v);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -82,8 +100,8 @@ async function post(a, body) {
 }
 const errBox = e => `<div class="wrap"><div class="flash err" style="margin-top:20px">${esc(e.message || e)}</div></div>`;
 // links that unfurl in Discord and Slack: share.php describes the page, then forwards to it
-const shareUrl = (kind, hash = location.hash) => `${location.origin}${location.pathname.replace(/[^/]*$/, '')}share.php?p=${encodeURIComponent(hash.replace(/^#/, ''))}`;
-const loginHref = () => 'login.php?next=' + encodeURIComponent(location.hash || '#/');
+const shareUrl = (kind, hash = HASH()) => location.origin + urlOf(hash);   // index.php describes any page for Discord and Slack
+const loginHref = () => 'login.php?next=' + encodeURIComponent(HASH());
 const ssoBtn = (label = 'Log in with EVE Online') => SSO ? `<a class="sso" href="${loginHref()}"><img src="https://web.ccpgamescdn.com/eveonlineassets/developers/eve-sso-login-black-small.png" alt="${esc(label)}" height="30" data-fb="${esc(label)}"></a>` : '<span class="sub">EVE login is not configured on this server yet.</span>';
 
 /* ---------- kill rows ---------- */
@@ -231,7 +249,7 @@ async function viewRanks(q) {
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Rankings</h1><div class="sub">Who's killing the most, from every public killmail stored on ${esc(SITE)}. NPC kills don't count.</div></div></div>
    <div class="pn xf" id="rkf"></div><div id="rkt" style="margin-top:14px"></div></div>`;
   const draw = async () => {
-    history.replaceState(null, '', '#/ranks?' + new URLSearchParams(st));
+    setUrl('#/ranks?' + new URLSearchParams(st));
     $('#rkt').innerHTML = '<div class="pn"><p class="empty">Loading…</p></div>';
     let d; try { d = await api('ranks', st); } catch (e) { $('#rkt').innerHTML = errBox(e); return; }
     st.m = d.metric;
@@ -313,7 +331,7 @@ async function viewCampaign(id) {
   $$('[data-cs]').forEach(b => b.onclick = () => { $$('[data-cs]').forEach(x => x.setAttribute('aria-selected', x === b)); list(b.dataset.cs); });
   list('');
   if ($('#clink')) $('#clink').onclick = async ev => { const url = shareUrl('campaign', '#/campaign/' + c.id); passLink(url, ev.target); };
-  if ($('#cdel')) $('#cdel').onclick = async () => { if (!confirm('Delete this campaign? The kills stay; only the scoreboard goes.')) return; await post('camp_delete', {id: c.id}); location.hash = '#/campaigns'; };
+  if ($('#cdel')) $('#cdel').onclick = async () => { if (!confirm('Delete this campaign? The kills stay; only the scoreboard goes.')) return; await post('camp_delete', {id: c.id}); goTo('#/campaigns'); };
   // daily bars: first side up, other side down
   const fig = $('#cfig'), S = c.series;
   const draw = () => { if (!fig.isConnected || fig.clientWidth < 60) return; const W = fig.clientWidth - 24, H = 164, mid = H / 2, mx = Math.max(1, ...S.map(d => Math.max(d.a, d.b))), bw = Math.max(1, W / Math.max(1, S.length) - 1);
@@ -340,7 +358,7 @@ async function viewCampaignForm(id) {
   const pp = picker($('#pp'), {cats: ['system', 'region'], items: c ? c.places : [], placeholder: 'Add a system or region'});
   $('#cf').onsubmit = async e => { e.preventDefault(); const f = e.target;
     $('#cmsg').textContent = 'Saving…';
-    try { const r = await post('camp_save', {id: c?.id, name: f.name.value, blurb: f.blurb.value, side_a: pa.get(), side_b: pb.get(), places: pp.get(), start: f.start.value, end: f.end.value, visibility: f.vis.value}); location.hash = '#/campaign/' + r.id; }
+    try { const r = await post('camp_save', {id: c?.id, name: f.name.value, blurb: f.blurb.value, side_a: pa.get(), side_b: pb.get(), places: pp.get(), start: f.start.value, end: f.end.value, visibility: f.vis.value}); goTo('#/campaign/' + r.id); }
     catch (x) { $('#cmsg').textContent = x.message; } };
 }
 
@@ -350,7 +368,7 @@ async function viewCompare(q) {
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Compare</h1><div class="sub">Up to four pilots, corporations or alliances side by side, from the kills stored on ${esc(SITE)}.</div></div></div>
    <div class="pn" style="padding:12px"><div id="cmpp"></div></div><div id="cmpo" style="margin-top:14px"></div></div>`;
   let pk;
-  const go = () => { history.replaceState(null, '', '#/compare' + (sel.length ? '?e=' + sel.map(x => `${x.kind}:${x.id}`).join(',') : '')); load(); };
+  const go = () => { setUrl('#/compare' + (sel.length ? '?e=' + sel.map(x => `${x.kind}:${x.id}`).join(',') : '')); load(); };
   const load = async () => {
     const o = $('#cmpo'); if (!sel.length) { o.innerHTML = '<p class="sub">Add someone to start. Tip: every pilot, corp and alliance page has a Compare button.</p>'; return; }
     o.innerHTML = '<div class="pn"><p class="empty">Comparing…</p></div>';
@@ -494,7 +512,7 @@ const boardLogin = (next, fresh) => `${HOSTED.main}/login.php?board=${encodeURIC
 /** The top-right corner on a board: its own login, separate from the main site's. */
 function drawBoardAcct(a) {
   const full = `<a href="${esc(HOSTED.main)}/#/${HOSTED.kind}/${HOSTED.id}">Full page on ${esc(HOSTED.brand || 'Wrecklog')}</a>`;
-  if (!BME) { a.innerHTML = `<a class="btn" href="${boardLogin(location.hash || '#/')}">Log in</a>`; return; }
+  if (!BME) { a.innerHTML = `<a class="btn" href="${boardLogin(HASH())}">Log in</a>`; return; }
   a.innerHTML = `<div class="menu"><button class="who btn" type="button" aria-expanded="false" style="padding:0 8px 0 0;min-height:40px">${im(pic.character(BME.id, 64), 34)}<span style="text-align:left"><span class="n" style="display:block">${esc(BME.name)}</span><span class="m">${BME.admin ? 'Board admin' : BME.member ? 'Member' : 'Visitor'}</span></span></button>
    <div hidden>${BME.admin ? '<a href="#/admin">Board admin</a>' : ''}${full}<div class="sep"></div>
    <form method="post" action="logout.php"><input type="hidden" name="csrf" value="${esc(CSRF)}"><button type="submit">Log out</button></form></div></div>`;
@@ -506,7 +524,7 @@ function membersGate() {
   return `<div class="wrap"><section class="gate pn"><img src="${esc(HOSTED.logo || logoOf(HOSTED, 128))}" width="96" height="96" alt="">
    <h1>${esc(HOSTED.name)}</h1><p>This killboard is for members of the ${HOSTED.kind === 'alliance' ? 'alliance' : 'corporation'} only.</p>
    ${BME ? `<p class="sub">You're logged in as ${esc(BME.name)}, who isn't a member. If you've just joined, it can take an hour for EVE to tell us.</p>` : ''}
-   <p><a class="btn pri" href="${boardLogin(location.hash || '#/', !!BME)}">${BME ? 'Log in with another character' : 'Log in with EVE Online'}</a></p></section></div>`;
+   <p><a class="btn pri" href="${boardLogin(HASH(), !!BME)}">${BME ? 'Log in with another character' : 'Log in with EVE Online'}</a></p></section></div>`;
 }
 
 /* ---------- a board's own admin panel ---------- */
@@ -529,7 +547,7 @@ function lookPreview(L) {
   } else if (L.accent) { set('--ac', L.accent); set('--ac2', `color-mix(in srgb,${L.accent} 55%,#fff)`); }
   // full addresses: a relative url() inside a CSS variable is resolved against app.css (…/assets/), not the page,
   // which asked for assets/assets/bg/… and left the background black until a reload
-  const abs = p => new URL(base + p, location.href).href;
+  const abs = p => new URL(base + p, document.baseURI).href;
   const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg?r=3`)}')`;
   b.classList.remove('has-bg', 'bg-ship', 'bg-cut', 'bg-ship2', 'bg-cut2');
   if (g.kind !== 'none') {
@@ -776,7 +794,7 @@ async function viewReport(kind, id, period) {
    <div class="rgrid3">${list('Ships we flew', r.ships, 'ship')}${list('Ships we killed', r.killed, 'ship')}${list('Ships we lost', r.lost, 'ship')}${list('Who we killed', r.targets, 'alliance')}${list('Who killed us', r.killers, 'alliance')}${list('Where', r.systems, 'system')}</div>
    ${r.hours.some(Boolean) ? `<div class="pn"><div class="ph">Kills by hour (EVE time)</div><div class="hrs">${r.hours.map((n, h) => `<i style="height:${n / hmx * 100}%" title="${String(h).padStart(2, '0')}:00, ${n} kills"></i>`).join('')}</div><div class="hlab2"><span>00:00</span><span>12:00</span><span>23:00</span></div></div>` : ''}
   </div>`;
-  $('#rmon').onchange = e => { location.hash = repHref(kind, id, e.target.value); };
+  $('#rmon').onchange = e => { goTo(repHref(kind, id, e.target.value)); };
   $('#rshare').onclick = async () => { const u = location.href; passLink(u, $('#rshare')); };
 }
 
@@ -916,7 +934,7 @@ function viewExplore(q) {
   // advanced search: who (with side), lost ship, where, dates. Kept in the address as w=kind:id:name|… so links can be shared.
   let who = (q.get('w') || '').split('|').filter(Boolean).map(s => { const [kind, id, ...n] = s.split(':'); return {kind, id: +id, name: decodeURIComponent(n.join(':'))}; }).filter(x => CATL[x.kind] && x.id);
   st.side = q.get('side') || 'any'; st.from = q.get('from') || ''; st.to = q.get('to') || '';
-  const go = () => { const p = new URLSearchParams(); Object.entries(st).forEach(([k, v]) => { if (v || k === 'd') p.set(k, v); }); if (st.side === 'any') p.delete('side'); if (who.length) p.set('w', who.map(x => `${x.kind}:${x.id}:${encodeURIComponent(x.name)}`).join('|')); history.replaceState(null, '', '#/kills?' + p); draw(); };
+  const go = () => { const p = new URLSearchParams(); Object.entries(st).forEach(([k, v]) => { if (v || k === 'd') p.set(k, v); }); if (st.side === 'any') p.delete('side'); if (who.length) p.set('w', who.map(x => `${x.kind}:${x.id}:${encodeURIComponent(x.name)}`).join('|')); setUrl('#/kills?' + p); draw(); };
   const whoTok = () => who.map(x => ['character', 'corporation', 'alliance'].includes(x.kind) ? `e:${x.kind}:${x.id}:${st.side}` : x.kind === 'ship' ? `ship:${x.id}` : x.kind === 'system' ? `sys:${x.id}` : `reg:${x.id}`);
   const dt = s => s ? s.replace(/-/g, '') : '';
   const tokens = () => [...XGROUPS.map(([k]) => st[k]).filter(Boolean), ...whoTok(), st.from ? 'from:' + dt(st.from) : '', st.to ? 'to:' + dt(st.to) : '', st.from || st.to ? '' : st.d].filter(Boolean).join(',');
@@ -1137,7 +1155,7 @@ async function viewEntity(kind, id, tab) {
   if ($('#mkboard')) $('#mkboard').onclick = async ev => { ev.target.disabled = true; try { await post('board_create', {kind: e.canCreate}); await loadMe(); route(); } catch (x) { ev.target.disabled = false; alert(x.message); } };
   const showTab = t => {
     $$('.tabs [data-tab]').forEach(x => x.setAttribute('aria-selected', x.dataset.tab === t));
-    history.replaceState(null, '', acct ? `#/me${t === 'recent' ? '' : '/' + t}` : `#/${kind}/${id}${t === 'recent' ? '' : '/' + t}`);
+    setUrl(acct ? `#/me${t === 'recent' ? '' : '/' + t}` : `#/${kind}/${id}${t === 'recent' ? '' : '/' + t}`);
     const host = $('#tabc');
     if (['recent', 'kills', 'losses'].includes(t)) {
       const side = t === 'recent' ? 'all' : t;
@@ -1309,7 +1327,7 @@ function boardSettings(host, e) {
    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit">Save</button><span class="sub" id="bmsg" role="status"></span></div>
    <hr style="border:0;border-top:1px solid var(--ln);width:100%">
    <div><b>Private killmails</b><p class="sub" style="margin:4px 0 8px">${me ? 'Mails that never reach zKillboard (or arrive there late) can be read straight from ESI. Log in once with the killmail permission and the sync runs every 15 minutes.' : 'A director can log in with corporation killmail access, and every mail the corp has from ESI is pulled in every 15 minutes.'}</p>
-    <a class="btn" href="login.php?as=${me ? 'pilot' : 'director'}&next=${encodeURIComponent(location.hash)}">${me ? 'Allow killmail sync' : 'Log in as director for corp sync'}</a>
+    <a class="btn" href="login.php?as=${me ? 'pilot' : 'director'}&next=${encodeURIComponent(HASH())}">${me ? 'Allow killmail sync' : 'Log in as director for corp sync'}</a>
     ${ME && ME.sync ? `<span class="sub" style="margin-left:8px">Sync is on${ME.synced ? ', last run ' + ago(ME.synced) : ''}.</span>` : ''}</div>
    <hr style="border:0;border-top:1px solid var(--ln);width:100%">
    <div><button class="btn dng" type="button" id="bdel">Remove this board</button><p class="sub" style="margin:6px 0 0">Removes the board and its notes. Killmails stay in the database.</p></div>
@@ -1347,7 +1365,7 @@ async function viewBattles(q = new URLSearchParams()) {
   const sp = picker($('#bsys'), {cats: ['system'], items, max: 10, placeholder: 'Add a system'});
   f.onsubmit = e => { e.preventDefault(); const sys = sp.get().map(s => s.id); if (!sys.length) { $('#bmsg').textContent = 'Add at least one system.'; return; }
     const a = Date.parse(f.d.value + 'T' + f.f.value + ':00Z') / 1000; let b2 = Date.parse(f.d.value + 'T' + f.t.value + ':00Z') / 1000; if (b2 <= a) b2 += 86400;
-    location.hash = `#/battle/custom?sys=${sys.join(',')}&from=${a}&to=${b2}`; };
+    goTo(`#/battle/custom?sys=${sys.join(',')}&from=${a}&to=${b2}`); };
   battleList($('#bl'), {});
 }
 const CLC = {frig: ['Frigates', '#7fd1c0'], dessie: ['Destroyers', '#5fb4d6'], cruiser: ['Cruisers', '#4f97d6'], bc: ['Battlecruisers', '#8f7ad6'], bs: ['Battleships', '#a98bd6'], cap: ['Capitals', '#d6a446'], super: ['Supercarriers', '#e09a3e'], titan: ['Titans', '#ff8a4c'], freighter: ['Freighters', '#8fb86a'], indy: ['Industrials', '#6f9a5a'], pod: ['Capsules', '#56636e'], struct: ['Structures', '#d07a5a'], other: ['Other', '#36434f']};
@@ -1413,8 +1431,8 @@ async function viewBattle(key, q) {
    <div class="tabs brtabs" role="tablist" aria-label="Battle report">${BR_TABS.map(([k, l]) => `<a role="tab" class="tabl" href="${link({tab: k === 'involved' ? '' : k})}" aria-selected="${k === tab}">${l}</a>`).join('')}</div>
    <div class="brpane" role="tabpanel">${pane[tab]()}</div>
    <p class="sub" style="margin:14px 0 0">Built from killmails stored on ${esc(SITE)}, so it covers fights involving its boards rather than every loss in the system.</p></div>`;
-  $('#b-brlink').onclick = async ev => { const url = shareUrl('battle', location.hash); passLink(url, ev.target); };
-  const setSwap = list => { location.hash = link({swap: list.join(',')}); };
+  $('#b-brlink').onclick = async ev => { const url = shareUrl('battle', HASH()); passLink(url, ev.target); };
+  const setSwap = list => { goTo(link({swap: list.join(',')})); };
   $$('[data-swap]').forEach(x => x.onclick = () => { const g = x.dataset.swap; setSwap(swap.includes(g) ? swap.filter(s => s !== g) : [...swap, g]); });
   if ($('#b-reset')) $('#b-reset').onclick = () => setSwap([]);
   // the systems and times editor: one row per system, each with its own window
@@ -1432,7 +1450,7 @@ async function viewBattle(key, q) {
   f.onsubmit = e => { e.preventDefault(); const m = $('.msg', f);
     const w = rows.map(r => { const s = r.pk.get()[0], a = fromInp($('[name=from]', r.el).value), z = fromInp($('[name=to]', r.el).value); return s && a && z > a ? `${s.id}:${a}:${z}` : null; });
     if (w.some(x => !x)) { m.textContent = 'Every row needs a system, and a "to" time after its "from" time.'; return; }
-    location.hash = `#/battle/custom?w=${w.join(',')}`; };
+    goTo(`#/battle/custom?w=${w.join(',')}`); };
 }
 
 /* ---------- kill page: fitting wheel laid out like the client's fitting window ---------- */
@@ -1660,7 +1678,7 @@ async function viewKill(id) {
   cur = k; sel = -1;
   const v = k.victim, loss = ME && (v.char?.id === ME.id || (ME.corp && v.corp?.id === ME.corp.id));
   main().innerHTML = `<section class="wrap">
-  <div class="khead" id="khead" style="--bgimg:url(${pic.render(k.ship.id, 512)})"><div><div class="sub kn"><a href="#/">Kills</a> › ${k.id}<span class="knav">${k.prev ? `<a class="btn" href="#/kill/${k.prev}" id="k-prev" aria-label="Older kill" title="Older kill (←)">‹</a>` : ''}${k.next ? `<a class="btn" href="#/kill/${k.next}" id="k-next" aria-label="Newer kill" title="Newer kill (→)">›</a>` : ''}</span></div><h1>${esc(k.ship.name)} destroyed</h1>
+  <div class="khead" id="khead" style="--bgimg:url(${pic.render(k.ship.id, 512)})"><div><div class="sub kn"><a href="#/">Kills</a> › ${k.id}<span class="knav">${k.older ? `<a class="btn" href="#/kill/${k.older}" id="k-prev" aria-label="Older kill" title="Older kill (←)">‹</a>` : ''}${k.next ? `<a class="btn" href="#/kill/${k.next}" id="k-next" aria-label="Newer kill" title="Newer kill (→)">›</a>` : ''}</span></div><h1>${esc(k.ship.name)} destroyed</h1>
    <div class="sub" style="margin-top:6px">${v.char ? ent(v.char, 'character') + ' · ' : ''}${org(v.corp, v.ally) || esc(v.faction?.name || '')} · ${secH(k.sys)}, ${k.sys?.rid ? `<a href="#/region/${k.sys.rid}">${esc(k.sys.region)}</a>` : esc(k.sys?.region || '')} · ${tEVE(k.t)} ${TZ()}</div>
    <div class="tags">${ME ? `<span class="chip ${loss ? 'l' : 'k'}">${loss ? 'Loss' : 'Kill'}</span>` : ''}${k.solo ? '' : `<span class="chip">${k.attackers.length} involved</span>`}<span class="chip">${esc(k.ship.group)}</span>${(k.tags || []).map(t => `<span class="chip tag${['Awox', 'Gank', 'Titan', 'Supercarrier', 'Big kill'].includes(t) ? ' hot' : ''}">${esc(t)}</span>`).join('')}${k.public ? '' : '<span class="chip" style="color:#ecd3a4;border-color:#6b5128">Private · from ESI</span>'}<button class="btn" id="b-link" type="button" style="min-height:28px">Copy link</button><span class="ext"><a href="https://zkillboard.com/kill/${k.id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/kill/${k.id}" rel="noopener">EVE-KILL</a>${k.hash ? `<a href="https://esi.evetech.net/killmails/${k.id}/${k.hash}/" rel="noopener">ESI</a>` : ''}${k.sys ? `<a href="https://evemaps.dotlan.net/system/${encodeURIComponent(k.sys.name)}" rel="noopener">DOTLAN</a>` : ''}${v.char ? `<a href="https://evewho.com/character/${v.char.id}" rel="noopener">EVEWho</a>` : ''}</span></div></div>
    <div class="val"><div class="sub">Total value</div><b class="num t${tierOf(k.value.total)}">${isk(k.value.total)} ISK</b><div class="sub num">${isk(k.value.dropped)} dropped</div></div></div>
@@ -1874,7 +1892,7 @@ function viewAdd(q) {
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Add a killmail</h1><div class="sub">Paste an ESI killmail link (copied in game: right-click the mail › Copy External Kill Link), a zKillboard or EVE-KILL kill link, or a kill ID.</div></div></div>
    <div class="pn">${ME ? `<form class="form" id="addf"><label>Link or ID<input type="text" name="link" required value="${esc(q.get('link') || '')}" placeholder="https://esi.evetech.net/killmails/12345/abcdef…/"></label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" type="submit">Load killmail</button><span class="sub" id="amsg" role="status"></span></div></form>` : `<div class="form"><p style="margin:0">Log in to add killmails.</p>${ssoBtn()}</div>`}</div></div>`;
   const f = $('#addf'); if (!f) return;
-  f.onsubmit = async e => { e.preventDefault(); $('#amsg').textContent = 'Fetching from ESI…'; try { const r = await post('add_kill', {link: f.link.value}); location.hash = '#/kill/' + r.id; } catch (x) { $('#amsg').textContent = x.message; } };
+  f.onsubmit = async e => { e.preventDefault(); $('#amsg').textContent = 'Fetching from ESI…'; try { const r = await post('add_kill', {link: f.link.value}); goTo('#/kill/' + r.id); } catch (x) { $('#amsg').textContent = x.message; } };
 }
 function viewLogin(what) {
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>${what === 'corp' ? 'Your corp board' : 'Your board'}</h1><div class="sub">Log in with EVE Online to open ${what === 'corp' ? "your corporation's" : 'your personal'} killboard. ${esc(SITE)} only sees your character name and corporation, plus your killmails if you allow it. It never sees your password.</div></div></div><div class="pn cta">${ssoBtn()}</div></div>`;
@@ -2168,7 +2186,7 @@ function wireDt() {
     $('#dtm').textContent = 'Saving…';
     try { show(await post('admin_downtime', {do: 'plan', start, end, reason: f.reason.value, import: f.import.checked})); } catch (x) { $('#dtm').textContent = x.message; } };
 }
-async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1] || '') {
+async function viewAdmin(tab = (HASH().match(/^#\/admin\/(\w+)/) || [])[1] || '') {
   if (!SATABS.some(([k]) => k === tab)) tab = '';
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
   let d;
@@ -2223,7 +2241,7 @@ async function viewAdmin(tab = (location.hash.match(/^#\/admin\/(\w+)/) || [])[1
   // tabs switch in place (no reload); the address still says which, so a link or a reload lands on it
   $$('.bnav a[data-at]').forEach(a => a.onclick = e => { e.preventDefault(); const k = a.dataset.at;
     $$('.admt').forEach(x => { x.hidden = x.dataset.at !== k; }); $$('.bnav a').forEach(x => x === a ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
-    history.pushState(history.state, '', '#/admin' + (k ? '/' + k : '')); scrollTo(0, 0); if (k === '') srvLoad(); });
+    setUrl('#/admin' + (k ? '/' + k : ''), true, history.state); scrollTo(0, 0); if (k === '') srvLoad(); });
   srvLoad();
   $('#accf').onsubmit = async ev => {
     ev.preventDefault(); const f = ev.target; $('#accm').textContent = 'Saving…';
@@ -2338,7 +2356,7 @@ async function viewSearch(q) {
   const term = (q.get('q') || '').trim();
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Search</h1><div class="sub">Pilots, corporations, alliances, ships, items and systems. Partial names work; anyone not seen here yet is found through zKillboard.</div></div></div>
    <form class="pn form" id="sform" style="max-width:none" role="search"><label>Name<input type="text" name="q" value="${esc(term)}" placeholder="At least 3 letters" autocomplete="off" required minlength="2"></label><div><button class="btn pri" type="submit">Search</button></div></form><div id="sout" style="margin-top:14px"></div></div>`;
-  $('#sform').onsubmit = ev => { ev.preventDefault(); location.hash = '#/search?q=' + encodeURIComponent(ev.target.q.value.trim()); };
+  $('#sform').onsubmit = ev => { ev.preventDefault(); goTo('#/search?q=' + encodeURIComponent(ev.target.q.value.trim())); };
   if (!term) return;
   $('#sout').innerHTML = '<p class="empty">Searching…</p>';
   const {results} = await api('search', {q: term, full: 1});
@@ -2379,11 +2397,11 @@ async function loadMe() {
 /* ---------- search ---------- */
 {
   const inp = $('#sq'), box = $('#sres'); let t = null, rows = [], on = -1, seq = 0;
-  const go = r => { box.hidden = true; inp.value = ''; inp.blur(); location.hash = `#/${r.cat}/${r.id}`; };
+  const go = r => { box.hidden = true; inp.value = ''; inp.blur(); goTo(`#/${r.cat}/${r.id}`); };
   const draw = () => { box.innerHTML = rows.length ? rows.map((r, i) => `<a href="#/${r.cat}/${r.id}" class="${i === on ? 'on' : ''}">${r.cat === 'ship' || r.cat === 'item' ? im(pic.icon(r.id, 64), 32) : r.cat === 'system' ? '<span></span>' : im(pic[r.cat](r.id, 64), 32)}<span>${esc(r.name)}</span><span class="c">${r.cat}</span></a>`).join('') : '<p class="empty" style="margin:0">No matches yet. Press Enter to search zKillboard too.</p>'; box.hidden = false; };
   inp.addEventListener('input', () => { clearTimeout(t); const q = inp.value.trim(); if (q.length < 2) { box.hidden = true; return; } t = setTimeout(async () => { const my = ++seq; try { const r = await api('search', {q}); if (my !== seq) return; rows = r.results; on = -1; draw(); } catch (e) {} }, 220); });
   inp.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && (box.hidden || on < 0) && inp.value.trim().length >= 2) { const q = inp.value.trim(); box.hidden = true; inp.value = ''; inp.blur(); location.hash = '#/search?q=' + encodeURIComponent(q); e.preventDefault(); return; }
+    if (e.key === 'Enter' && (box.hidden || on < 0) && inp.value.trim().length >= 2) { const q = inp.value.trim(); box.hidden = true; inp.value = ''; inp.blur(); goTo('#/search?q=' + encodeURIComponent(q)); e.preventDefault(); return; }
     if (box.hidden) return; if (e.key === 'ArrowDown') { on = Math.min(rows.length - 1, on + 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { on = Math.max(0, on - 1); draw(); e.preventDefault(); } else if (e.key === 'Enter' && on >= 0 && rows[on]) { go(rows[on]); e.preventDefault(); } else if (e.key === 'Escape') box.hidden = true; });
   box.addEventListener('click', e => { if (e.target.closest('a')) { box.hidden = true; inp.value = ''; } });
   document.addEventListener('click', e => { if (!e.target.closest('.srch')) box.hidden = true; });
@@ -2401,7 +2419,7 @@ async function route() {
   try { await routeGo(); } finally { ldDone(ld); }
 }
 async function routeGo() {
-  const raw = location.hash.replace(/^#\/?/, ''), [path, qs] = raw.split('?'), q = new URLSearchParams(qs || ''), p = path.split('/').filter(Boolean);
+  const raw = ROUTE().replace(/^\/?/, ''), [path, qs] = raw.split('?'), q = new URLSearchParams(qs || ''), p = path.split('/').filter(Boolean);
   const S = sv(); if (S) S.setActive(false);
   if (p[0] !== 'kill') cur = null;
   const v = p[0] || 'front';
@@ -2430,13 +2448,13 @@ async function routeGo() {
     else if (v === 'system' || v === 'ship' || v === 'region') await viewWhere(v, +p[1]);
     else if (v === 'add') viewAdd(q);
     else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin(p[1] || ''));
-    else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { location.replace('#/'); return; } }
+    else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { goTo('#/', true); return; } }
     else if (v === 'getkb') { if (HOSTED) { location.href = HOSTED.main + '/#/getkb'; return; } await viewGetKb(); }
     else if (v === 'watch') await viewWatch();
     else if (v === 'search') await viewSearch(q);
     else if (v === 'me') { if (ME) await viewEntity('account', ME.id, p[1]); else viewLogin('me'); }
-    else if (v === 'corp') { if (ME && ME.corp) location.replace(`#/corporation/${ME.corp.id}`); else viewLogin('corp'); return; }
-    else { location.replace('#/'); return; }
+    else if (v === 'corp') { if (ME && ME.corp) goTo(`#/corporation/${ME.corp.id}`, true); else viewLogin('corp'); return; }
+    else { goTo('#/', true); return; }
   } catch (e) { main().innerHTML = HOSTED && e.status === 403 && /members only/i.test(e.message) ? membersGate() : errBox(e); }
   restoreScroll();
   document.title = (document.querySelector('h1')?.textContent || '').trim() + ' · ' + SITE;
@@ -2452,7 +2470,7 @@ const badAddr = () => `<div class="wrap"><div class="khead"><div><h1>Not found</
 async function viewItem(id) {
   main().innerHTML = '<div class="skel" role="status">Loading the item…</div>';
   let d; try { d = await api('item', {id}); } catch (e) { main().innerHTML = errBox(e); return; }
-  if (d.cat === 6) { location.replace('#/ship/' + d.id); return; }
+  if (d.cat === 6) { goTo('#/ship/' + d.id, true); return; }
   const a = d.all, both = a.destroyed + a.dropped, max = Math.max(1, ...d.months.map(m => m.destroyed + m.dropped));
   const mon = m => new Date(m.month + '-01T00:00:00Z').toLocaleDateString(LOC, {month: 'short', timeZone: 'UTC'});
   main().innerHTML = `<div class="wrap"><div class="khead ihead"><div class="ihi">${im(pic.icon(d.id, 64), 64, d.name)}</div><div><h1>${esc(d.name)}</h1><div class="sub">${esc(d.group)}${d.price ? ` · about ${isk(d.price)} ISK each in Jita` : ''}</div></div></div>
@@ -2478,7 +2496,7 @@ async function viewScan(id) {
   f.onsubmit = async e => {
     e.preventDefault(); const text = $('#sct').value; if (!text.trim()) { msg('Paste local chat or a directional scan first.'); return; }
     msg('Scanning…'); f.querySelector('button').disabled = true;
-    try { const r = await post('scan', {text}); history.pushState(null, '', '#/scan/' + r.id); f.hidden = true; msg(''); drawScan(r); }
+    try { const r = await post('scan', {text}); setUrl('#/scan/' + r.id, true); f.hidden = true; msg(''); drawScan(r); }
     catch (x) { msg(x.message); } finally { f.querySelector('button').disabled = false; }
   };
   if (!id) { $('#sct').focus(); return; }
@@ -2520,8 +2538,8 @@ function drawScan(r) {
   }
   wire();
   function wire() {
-    $('#sclink').onclick = e => passLink(location.href.split('#')[0] + '#/scan/' + r.id, e.target);
-    $('#scnew').onclick = () => { history.pushState(null, '', '#/scan'); $('#scf').hidden = false; $('#sct').value = ''; $('#sct').focus(); out.innerHTML = ''; };
+    $('#sclink').onclick = e => passLink(location.origin + urlOf('#/scan/' + r.id), e.target);
+    $('#scnew').onclick = () => { setUrl('#/scan', true); $('#scf').hidden = false; $('#sct').value = ''; $('#sct').focus(); out.innerHTML = ''; };
   }
 }
 /* ---------- languages: the page is written in English. For a visitor who reads another language, each piece of text is swapped
@@ -2651,7 +2669,7 @@ addEventListener('hashchange', () => setTimeout(() => { const a = $('.nav a[aria
 /* going back puts you where you were on the page: the scroll position is kept with each history entry */
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 let scrollSave = 0, scrollWant = null;
-addEventListener('scroll', () => { clearTimeout(scrollSave); const h = location.hash, y = Math.round(scrollY); scrollSave = setTimeout(() => { if (location.hash === h) try { history.replaceState(Object.assign({}, history.state, {y}), ''); } catch (x) {} }, 150); }, {passive: true});
+addEventListener('scroll', () => { clearTimeout(scrollSave); const h = ROUTE(), y = Math.round(scrollY); scrollSave = setTimeout(() => { if (ROUTE() === h) try { history.replaceState(Object.assign({}, history.state, {y}), ''); } catch (x) {} }, 150); }, {passive: true});
 ['wheel', 'touchstart', 'keydown'].forEach(t => addEventListener(t, () => { scrollWant = null; }, {passive: true}));
 function restoreScroll() {
   const y = history.state && history.state.y;
@@ -2661,7 +2679,17 @@ function restoreScroll() {
   const go = () => { if (scrollWant !== want) return; scrollTo(0, y); if (Math.abs(scrollY - y) > 4 && Date.now() < want.until) setTimeout(go, 100); };
   go();
 }
-addEventListener('hashchange', route);
+addEventListener('hashchange', () => { cleanUrl(); route(); });
+// back and forward between clean addresses (no # in them, so no hashchange of their own)
+addEventListener('popstate', () => { if (!location.hash.startsWith('#/')) dispatchEvent(new HashChangeEvent('hashchange')); });
+// a click on a site link (#/…) goes to its clean address without loading the page again. New tabs, downloads and
+// links with a modifier key are left to the browser (they open …/#/…, which tidies itself)
+document.addEventListener('click', e => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+  e.preventDefault(); goTo(a.getAttribute('href'));
+});
 // "Skip to content": the first thing a keyboard user reaches. A plain #main link would be read as a page address here.
 { const sk = $('.skip'); if (sk) sk.onclick = e => { e.preventDefault(); const t = main().querySelector('h1') || main(); t.tabIndex = -1; t.focus(); }; }
 /* keyboard shortcuts: / search, j/k move through kills, ←/→ older and newer kill, ? help */
@@ -2670,7 +2698,7 @@ addEventListener('keydown', e => {
   const rows = () => $$('.kl .krow'), at = () => rows().indexOf(document.activeElement);
   if (e.key === '/') { e.preventDefault(); $('#sq').focus(); }
   else if (e.key === 'j' || e.key === 'k') { const r = rows(); if (!r.length) return; const i = Math.max(0, Math.min(r.length - 1, at() + (e.key === 'j' ? 1 : -1))); r[i].focus(); r[i].scrollIntoView({block: 'nearest'}); }
-  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && cur) { const a = $(e.key === 'ArrowLeft' ? '#k-prev' : '#k-next'); if (a) location.hash = a.getAttribute('href'); }
+  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && cur) { const a = $(e.key === 'ArrowLeft' ? '#k-prev' : '#k-next'); if (a) goTo(a.getAttribute('href')); }
   else if (e.key === '?') {
     let d = $('#keys'); if (d) { d.remove(); return; }
     document.body.insertAdjacentHTML('beforeend', `<div id="keys" class="keys" role="dialog" aria-label="Keyboard shortcuts"><div class="pn"><div class="ph">Keyboard shortcuts<span class="sp"></span><button class="btn" type="button" id="keysx" style="min-height:28px">Close</button></div><dl><dt>/</dt><dd>Search</dd><dt>j / k</dt><dd>Next / previous kill in a list (Enter opens it)</dd><dt>← / →</dt><dd>Older / newer kill on a kill page</dd><dt>?</dt><dd>Show or hide this</dd></dl></div></div>`);
@@ -2692,6 +2720,7 @@ const tick = () => { $('#clk').textContent = new Date().toISOString().slice(11, 
       if (dt.start <= Date.now() / 1000 + 5) setTimeout(() => location.reload(), 8000); };
     tin(); setInterval(tin, 30000);
   } }
+cleanUrl();   // an old #/ link: its clean address
 Promise.all([loadMe(), l10Ready]).then(route).then(navEnd);
 window.WL = {route};
 })();

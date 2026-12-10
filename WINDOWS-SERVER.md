@@ -39,13 +39,21 @@ cd C:\wrecklog
 powershell -ExecutionPolicy Bypass -File .\windows\setup.ps1
 ```
 
-It turns on IIS, sets up PHP, creates the site on `127.0.0.1:8080` (only reachable from the server itself), gives IIS write access to `data\`, and adds three scheduled tasks: the live feed, the history import and the 15-minute sync.
+It turns on IIS, installs Microsoft's free **URL Rewrite** module for IIS (for page addresses like `kb.example.com/kill/123`), sets up PHP, creates the site on `127.0.0.1:8080` (only reachable from the server itself), gives IIS write access to `data\`, and adds three scheduled tasks: the live feed, the history import and the 15-minute sync.
 
 The first time, it asks for the site address, the EVE Client ID and Secret Key, a contact (an email address or your character name) and the character that owns Site admin (Rick Dastardly, `825291091`, is the default). Your answers go into `C:\wrecklog\src\config.php` on this server and nowhere else; the Secret Key isn't shown as you type. It also makes a random `app_key` for you.
 
 It finishes by running the check. The site answering on `127.0.0.1:8080` is what matters here: the public address only works after the next step.
 
 The setup is safe to run again. It leaves an existing `config.php` alone.
+
+**Already set up before URL Rewrite was part of this?** Install it once (PowerShell as Administrator), then update Wrecklog as usual:
+
+```powershell
+Invoke-WebRequest "https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-BE2A-5859ED1D4592/rewrite_amd64_en-US.msi" -OutFile C:\rewrite.msi; (Start-Process msiexec.exe -ArgumentList '/i C:\rewrite.msi /qn /norestart' -Wait -PassThru).ExitCode; iisreset
+```
+
+Without it, pages keep their older `…/#/kill/123` addresses, and the updater leaves `public\web.config` as it was: IIS refuses every page of a site whose web.config has rewrite rules it can't read.
 
 ## 5. The Cloudflare Tunnel
 

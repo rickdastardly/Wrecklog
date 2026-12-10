@@ -167,7 +167,7 @@ function discord_embed(array $k, string $prefix, bool $loss, ?string $note = nul
     $ship = $tm[(int)$k['ship_type_id']]['n'] ?? 'Ship';
     return [
         'title' => $prefix . $ship,
-        'url' => cfg('site_url') . '/#/kill/' . $k['id'],
+        'url' => page_url('kill/' . $k['id']),   // a clean address: Discord previews it as the kill
         'color' => $loss ? 0xd0533a : 0x62ad6a,
         'thumbnail' => ['url' => "https://images.evetech.net/types/{$k['ship_type_id']}/render?size=128"],
         'description' => ($note ? "$note\n" : '') . sprintf("%s (%s) in %s\nFinal blow: %s · %d involved", $nm[(int)$k['v_char']] ?? 'Unknown pilot', $nm[(int)$k['v_corp']] ?? '', $sys['name'] ?? '?', $nm[(int)$k['fb_char']] ?? 'NPC', $k['n_att']),

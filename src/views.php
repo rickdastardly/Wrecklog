@@ -528,6 +528,8 @@ function kill_page(int $id, ?array $u): ?array {
         'layout' => $lay, 'hull' => $hull, 'resists' => $res, 'items' => $items, 'attackers' => $atts,
         'fight' => fight_around($k, $u), 'notes' => notes_for($id, $u), 'noteTags' => NOTE_TAGS, 'comments' => comments_for($id),
         'pos' => $v['position'] ?? null,
+        // the older and newer kill buttons (← and →). Not 'prev': that's the "Previously" panel below (kill_prev)
+        'older' => (int)db_val('SELECT MAX(id) FROM killmails WHERE id < ? AND public = 1', [$id]) ?: null,
         'next' => (int)db_val('SELECT MIN(id) FROM killmails WHERE id > ? AND public = 1', [$id]) ?: null,
         'tags' => kill_tags($k, $km, $sys),
         'prev' => kill_prev($k, $km, $u),
