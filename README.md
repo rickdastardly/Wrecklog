@@ -490,7 +490,6 @@ Site admin opens with a **Server** panel that updates itself while it's open:
 - **All-time ranks** in a stats box come from a small table (`stat_rank`) the sync job rebuilds every 6 hours, one indexed row per rank. Counting everyone with more kills on every view read tens of millions of rows: up to two minutes for one stats box. ISK ranks treat totals within 0.01% of each other as level. The whole stats box is kept for 5 minutes.
 - **Answers that take a while to work out** (a hull's common fits) are shown as they are once older than their 6 hours, and the feed job starts a background job (`src/jobs/warm.php`, "Cache refresher" in Site admin › Server) that works them out again for the next visitor.
 - **Filtered kill feeds** (10b+, null sec, ganks, a date years back) test the filter on the slim `km_tv` index and read only the 50 mails that match, instead of reading every mail newest first until 50 match.
-- **Planner statistics:** once a day the sync job runs a sampled `ANALYZE`, so SQLite picks the right index on a database of tens of millions of mails instead of guessing.
 - **Kill pages** never wait for the market price list (the sync job keeps it fresh) and wait at most a second and a half for ESI's module details.
 - **Slow query log:** any database query a page waits over 300 ms for is written to `data/logs/slow-<date>.log` with the page that asked (kept 14 days), so a slow board can be looked into.
 - **A system's kills** are listed through `km_sysid` (system, id), built once by the feed job like the others.
