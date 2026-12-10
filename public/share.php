@@ -73,6 +73,8 @@ try {
 } catch (Throwable $e) { wl_log('share: ' . $e->getMessage()); }
 
 $base = rtrim((string)cfg('site_url', ''), '/');
+// nothing of its own to show (a search, a place without a picture): the site's icon, as the front page's preview has
+if (!$image) $image = main_icon_url() ?: ($base ? "$base/assets/icons/apple-180.png" : null);
 $to = ($base ?: '.') . '/#' . $path;
 $self = ($base ?: '.') . '/share.php?p=' . rawurlencode($path);
 $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES);

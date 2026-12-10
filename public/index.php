@@ -55,6 +55,20 @@ $icon = $hp ? null : main_icon_url();
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= $site ?></title>
 <meta name="description" content="<?= $hp ? $site . ': kills and losses, live from EVE Online.' : $site . ': personal and corporation killboards for EVE Online.' ?>">
+<?php
+// link previews (Discord, Slack, iMessage): the site's name, a line about it and its icon. A link to a page inside the
+// site (…/#/kill/123) looks the same, because browsers never send the part after # to the server; the Copy link
+// buttons on kill, pilot and battle pages give share.php links, which describe the page itself.
+$base = rtrim((string)cfg('site_url', ''), '/');
+$ogImg = $hp ? (string)$logo : ($icon ?: "$base/assets/icons/apple-180.png");
+if ($ogImg !== '' && !preg_match('~^https?://~', $ogImg)) $ogImg = "$base/" . ltrim($ogImg, '/');
+?>
+<meta property="og:site_name" content="<?= $hp ? $site . ' on ' . $brand : $site ?>">
+<meta property="og:type" content="website">
+<meta property="og:title" content="<?= $site ?>">
+<meta property="og:description" content="<?= $hp ? $site . ': kills and losses, live from EVE Online.' : $site . ': personal and corporation killboards for EVE Online.' ?>">
+<meta property="og:image" content="<?= htmlspecialchars($ogImg) ?>">
+<meta name="twitter:card" content="summary">
 <link rel="preconnect" href="https://images.evetech.net">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <!-- fonts load without holding up the first paint; text shows in a system font for a moment if they are slow -->
