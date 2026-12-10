@@ -827,18 +827,76 @@ function front(?array $u): array {
 function front_refresh(bool $force = false): bool {
     $c = front_read();
     if (!$force && $c && $c['at'] > time() - 50) return false;
-    // the number of killmails stored is a count of every row: again every 30 minutes, not every minute, and not at all
-    // during a downtime import (the import's own count instead): on a database that busy it takes minutes
-    $keep = $c && ($c['totalAt'] ?? 0) > time() - 1800 && isset($c['d']['total']) ? (int)$c['d']['total'] : null;
     // never counted here: on the full history (96 million) a count reads gigabytes. The sync job counts it in the
     // background (km_total); until it has, the history import's own tally
-    if ($keep === null) {
-        $kt = kv_get('km_total');
-        $keep = max((int)($kt['n'] ?? 0), (int)(hist_state()['kills'] ?? 0), (int)($c['d']['total'] ?? 0));
+    $kt = kv_get('km_total');
+    $total = max((int)($kt['n'] ?? 0), (int)(hist_state()['kills'] ?? 0));
+    if (!$total) $total = (int)db_val('SELECT COUNT(*) FROM killmails');   // a small board, never counted yet
+    /*
+     * In pieces, each saved as soon as it's done, so a slow piece never keeps the rest of the page old: the first
+     * piece (today's numbers) is on the page within seconds. A piece that was started and never finished (the run was
+     * stopped, or it hit the time limit) is skipped for the next hour, keeping its last version, and the log says so,
+     * with any piece that took over 5 seconds.
+     */
+    $d = $c['d'] ?? [];
+    $pf = WL_ROOT . '/data/cache/front-pieces.json';
+    $ps = json_decode((string)@file_get_contents($pf), true) ?: [];
+    foreach (front_pieces($total, $d) as $name => $fn) {
+        $p = $ps[$name] ?? [];
+        if (($p['start'] ?? 0) > ($p['done'] ?? 0) && $p['start'] > time() - 3600 && isset($d[$name . '_at'])) continue;
+        $ps[$name] = ['start' => time(), 'done' => $p['done'] ?? 0];
+        @file_put_contents($pf, json_encode($ps));
+        $t = microtime(true);
+        $d = array_merge($d, $fn($d), [$name . '_at' => time()]);
+        $ps[$name]['done'] = time();
+        @file_put_contents($pf, json_encode($ps));
+        if (($took = microtime(true) - $t) > 5) wl_log(sprintf('front page: "%s" took %.0f s', $name, $took));
+        front_write($d, time());
     }
-    $d = front_build($keep, $c['d'] ?? null);
-    front_write($d, $keep === null ? time() : (int)($c['totalAt'] ?? time()));
     return true;
+}
+/** The front page's pieces, quickest and most looked-at first. Each returns the keys it fills. */
+function front_pieces(int $total, array $prev): array {
+    $day = time() - 86400;
+    $st = hull_classes(false)['struct'] ?? [];
+    $stIn = $st ? implode(',', array_map('intval', $st)) : '0';
+    return [
+        'counts' => function () use ($day, $total) {
+            $tot = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ?', [$day]);
+            // the day before, to compare with: only kills that came in live, on both days (the history import fills in
+            // whole past days from EVE Ref, which made yesterday look far busier than today)
+            $live = db_one("SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND src <> 'everef'", [$day]);
+            $prev = db_one("SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND t < ? AND src <> 'everef'", [$day - 86400, $day]);
+            return ['day' => ['kills' => (int)$tot['n'], 'isk' => (float)$tot['isk']], 'total' => $total,
+                'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk'], 'liveKills' => (int)$live['n'], 'liveIsk' => (float)$live['isk']]];
+        },
+        'now' => fn() => ['now' => now_panel()],
+        'best' => function () use ($day, $stIn) {
+            // quiet boards: widen the window so the front page is never empty
+            $days = 7;
+            foreach ([7, 30, 90, 0] as $days) if ((int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1 AND npc = 0 AND t >= ?', [$days ? time() - $days * 86400 : 0]) >= 5) break;
+            $week = $days ? time() - $days * 86400 : 0;
+            $big = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$week], 'value DESC', 12);
+            $bigS = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id IN ($stIn)", [$week], 'value DESC', 12);
+            $drops = km_best('public = 1 AND t >= ? AND dropped > 0', [$week], 'dropped DESC', 8);
+            // the kill of the day: the most valuable ship (not a structure) in the last 24 hours, or the best of the period when it's quiet
+            $kotd = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$day], 'value DESC', 1)[0] ?? null;
+            $kotdDay = (bool)$kotd;
+            $kotd = $kotd ?: ($big[0] ?? null);
+            return ['days' => $days, 'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
+                'big' => kill_rows($big), 'bigStruct' => kill_rows($bigS),
+                'drops' => array_map(fn($r, $k) => $r + ['dropped' => (float)$k['dropped']], kill_rows($drops), $drops)];
+        },
+        'boards' => function () {
+            $boards = db_all("SELECT * FROM boards WHERE visibility = 'public' ORDER BY created DESC LIMIT 24");
+            $nm = names_map(array_column($boards, 'entity_id'));
+            return ['comments' => comments_recent(),
+                'boards' => array_map(fn($b) => ['kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'id' => (int)$b['entity_id'], 'name' => $nm[(int)$b['entity_id']] ?? ''], $boards)];
+        },
+        'tops' => fn($d) => ['tops' => tops(null, null, (int)($d['days'] ?? 7), false)],
+        // on this day in earlier years: once a day
+        'otd' => fn($d) => ($d['otdDay'] ?? '') === gmdate('Y-m-d') && isset($d['otd']) ? [] : ['otd' => on_this_day(), 'otdDay' => gmdate('Y-m-d')],
+    ];
 }
 /** The feed job starts this in its own process (src/jobs/front.php), so building the page never holds up live kills. */
 function front_refresh_start(): void {
@@ -855,40 +913,9 @@ function front_refresh_start(): void {
     if (!is_resource($p)) front_refresh();   // left to run otherwise; it ends by itself
 }
 function front_build(?int $total = null, ?array $prev = null): array {
-    $day = time() - 86400;
-    $tot = db_one('SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ?', [$day]);
-    // the day before, to compare with: only kills that came in live, on both days. The history import fills in whole past
-    // days from EVE Ref, so counting those made yesterday look far busier than today ("96% down")
-    $live = db_one("SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND src <> 'everef'", [$day]);
-    $prev = db_one("SELECT COUNT(*) n, COALESCE(SUM(value),0) isk FROM killmails WHERE public = 1 AND t >= ? AND t < ? AND src <> 'everef'", [$day - 86400, $day]);
-    // quiet boards: widen the window so the front page is never empty
-    $days = 7;
-    foreach ([7, 30, 90, 0] as $days) if ((int)db_val('SELECT COUNT(*) FROM killmails WHERE public = 1 AND npc = 0 AND t >= ?', [$days ? time() - $days * 86400 : 0]) >= 5) break;
-    $week = $days ? time() - $days * 86400 : 0;
-    $st = hull_classes(false)['struct'] ?? [];
-    $stIn = $st ? implode(',', array_map('intval', $st)) : '0';
-    $big = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$week], 'value DESC', 12);
-    $bigS = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id IN ($stIn)", [$week], 'value DESC', 12);
-    $drops = km_best('public = 1 AND t >= ? AND dropped > 0', [$week], 'dropped DESC', 8);
-    $boards = db_all("SELECT * FROM boards WHERE visibility = 'public' ORDER BY created DESC LIMIT 24");
-    $nm = names_map(array_column($boards, 'entity_id'));
-    // the kill of the day: the most valuable ship (not a structure) in the last 24 hours, or the best of the period when it's quiet
-    $kotd = km_best("public = 1 AND t >= ? AND npc = 0 AND ship_type_id NOT IN ($stIn)", [$day], 'value DESC', 1)[0] ?? null;
-    $kotdDay = (bool)$kotd;
-    $kotd = $kotd ?: ($big[0] ?? null);
-    return [
-        'day' => ['kills' => (int)$tot['n'], 'isk' => (float)$tot['isk']],
-        'prev' => ['kills' => (int)$prev['n'], 'isk' => (float)$prev['isk'], 'liveKills' => (int)$live['n'], 'liveIsk' => (float)$live['isk']],
-        'kotd' => $kotd ? kill_rows([$kotd])[0] + ['today' => $kotdDay] : null,
-        'otd' => ($prev['otdDay'] ?? '') === gmdate('Y-m-d') && isset($prev['otd']) ? $prev['otd'] : on_this_day(),   // once a day
-        'otdDay' => gmdate('Y-m-d'),
-        // every stored mail: SQLite counts that from its smallest index; "public = 1" made it read a far bigger one
-        'total' => $total ?? (int)db_val('SELECT COUNT(*) FROM killmails'),
-        'big' => kill_rows($big), 'bigStruct' => kill_rows($bigS), 'comments' => comments_recent(), 'now' => now_panel(),
-        'drops' => array_map(fn($r, $k) => $r + ['dropped' => (float)$k['dropped']], kill_rows($drops), $drops),
-        'tops' => tops(null, null, $days, false), 'days' => $days,
-        'boards' => array_map(fn($b) => ['kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'id' => (int)$b['entity_id'], 'name' => $nm[(int)$b['entity_id']] ?? ''], $boards),
-    ];
+    $d = $prev ?? [];
+    foreach (front_pieces($total ?? (int)db_val('SELECT COUNT(*) FROM killmails'), $d) as $fn) $d = array_merge($d, $fn($d));
+    return $d;
 }
 
 /**
