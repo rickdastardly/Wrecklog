@@ -416,6 +416,11 @@ try {
         case 'admin_live':   // the Server panel polls this every few seconds
             need_admin($u);
             out(admin_live());
+        case 'admin_job':   // Site admin › Server: stop a background job that's stuck (carried out by the next job to start)
+            need_admin($u);
+            if (($body['do'] ?? '') !== 'stop') fail('Unknown action.');
+            try { job_stop_request((string)($body['job'] ?? '')); } catch (RuntimeException $e) { fail(user_msg($e)); }
+            out(['ok' => true]);
         case 'admin_backup':
             need_admin($u);
             if (($body['do'] ?? '') !== 'now') fail('Unknown action.');

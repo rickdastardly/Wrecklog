@@ -2105,12 +2105,21 @@ async function srvLive() {
         : `<figure class="srvc"><figcaption>Right now: CPU and memory <span class="srvlive"><i></i>live</span></figcaption><p class="sub">The first readings arrive within half a minute: the feed job reads the machine every 10 seconds while this panel is open.</p></figure>`)
       + srvChart('Right now: requests', R.map(x => x.t), [{name: 'Requests', v: R.map(x => x.n), c: 'var(--acm)', kind: 'bar'}, {name: 'Slowest', v: R.map(x => x.max ? x.max / Math.max(1, ...R.map(z => z.max)) * Math.max(1, ...R.map(z => z.n)) : null), c: 'var(--gold)', tip: i => R[i].max ? n0(R[i].max) + ' ms' : '–', show: R.length && Math.max(...R.map(z => z.max)) ? n0(Math.max(...R.map(z => z.max))) + ' ms' : '–'}],
         Math.max(1, ...R.map(x => x.n)), v => n0(v), 'every 10 seconds, last 5 minutes', {step: 10, live: true})
-      + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed' + (d.jobs.wire ? ` (${esc(d.jobs.wire)})` : ''), d.jobs.feed, 300], ['Sync', d.jobs.sync, 1800], ...(d.history.on ? [['History import', d.jobs.history, 300]] : [])].map(([n, t, every]) => `<div class="prow"><span class="chk ${t && d.now - t < every ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every ? '✓' : '!'}</span><span style="flex:1">${n}</span><span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span></div>`).join('')}
+      + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed' + (d.jobs.wire ? ` (${esc(d.jobs.wire)})` : ''), d.jobs.feed, 300, 'feed'], ['Sync', d.jobs.sync, 1800, 'sync'], ...(d.history.on ? [['History import', d.jobs.history, 300, 'history']] : []), ...((d.jobs.run || {}).front ? [['Front page builder', (d.jobs.run.front || {}).start, 600, 'front']] : [])].map(([n, t, every, key]) => {
+          // running longer than it should (Site admin can stop it: the next job to start carries that out)
+          const run = (d.jobs.run || {})[key], long = run && d.now - run.start > ((d.jobs.limit || {})[key] || 600);
+          return `<div class="prow"><span class="chk ${t && d.now - t < every && !long ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every && !long ? '✓' : '!'}</span><span style="flex:1">${n}${long ? ` <span class="sub">· running for ${ago(run.start).replace(/ ago$/, '')}</span>` : ''}</span>${long ? (run.stopping ? '<span class="sub">stopping…</span>' : `<button class="btn sm" data-jobstop="${key}">Stop</button>`) : `<span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span>`}</div>`; }).join('')}
         <p class="sub" style="margin:8px 0 0">${n0(d.queue)} mails waiting to load${d.history.on && d.history.day ? ` · history import on ${esc(d.history.day)}, ${n0(d.history.kills)} imported` : ''}</p></figure>`;
     if (ki && el.srvShow) { const f = box.children[ki[1]]; if (f && SRVC[f.id]) el.srvShow(f, +ki[0]); }
   }
   srvLiveT = setTimeout(srvLive, 5000);
 }
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-jobstop]');
+  if (!b) return;
+  b.disabled = true; b.textContent = 'Stopping…';
+  try { await post('admin_job', {do: 'stop', job: b.dataset.jobstop}); } catch (x) { b.textContent = x.message; }
+});
 const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];
 /* Site admin › Downtime: take the site offline for the history import (or anything else), now or later */
 function dtPanel(d) {
