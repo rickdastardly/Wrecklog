@@ -47,6 +47,7 @@ $step('live');
 $n += queue_drain($start + $budget);
 $step('queue again');
 front_refresh_start();   // the front page is read from a file this keeps fresh (built in its own process)
+warm_start();   // cached answers pages found old (bg_refresh), worked out again in their own process
 try { srv_sample(); } catch (Throwable $e) { wl_log('server sample: ' . $e->getMessage()); }   // Site admin › Server, every 5 minutes
 $step('server sample');
 $alerts = alerts_run();

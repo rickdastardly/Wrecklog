@@ -176,7 +176,20 @@ $direct = function (int $id) {
 };
 $sp = (int)$top[0]['eid'];
 db_q('DELETE FROM kv WHERE k = ?', ["zstats:character:$sp"]);   // these checks count stored mails, not zKillboard's totals
+$sb0 = stat_box('character', $sp);
+ok($sb0['all']['ships']['rd'] === null, 'no ranks before the sync job has built them (and no count of everyone on the page)');
+$t0 = microtime(true); $rn = stat_rank_build();
+ok($rn > 0 && kv_get('stat_rank_at'), sprintf('rank table built: %d rows in %.2f s', $rn, microtime(true) - $t0));
 $sb = stat_box('character', $sp);
+$cnt = fn($c, $v) => 1 + (int)db_val("SELECT COUNT(*) FROM stat WHERE p = 0 AND kind = 0 AND $c > ?", [$v]);
+$cntB = fn($c, $v) => 1 + count(array_filter(db_all("SELECT $c v FROM stat WHERE p = 0 AND kind = 0"), fn($r) => rank_bucket((float)$r['v']) > rank_bucket((float)$v)));
+ok($sb['all']['ships']['rd'] === $cnt('k', $sb['all']['ships']['d']) && $sb['all']['points']['rd'] === $cnt('kp', $sb['all']['points']['d']) && ($sb['all']['ships']['l'] === 0 || $sb['all']['ships']['rl'] === $cnt('l', $sb['all']['ships']['l'])), 'ranks from the table match counting everyone (kills, points, losses)');
+ok($sb['all']['isk']['rd'] === $cntB('ki', $sb['all']['isk']['d']), 'ISK rank matches, with pilots within 0.01% level');
+ok(rank_bucket(9999) === 9999 && rank_bucket(123456789) === 123400000 && rank_bucket(1234567890123.0) === 1234000000000 && rank_bucket(10000) === 10000, 'ISK rounded down to 4 significant figures');
+$sqlB = (int)db_val('SELECT ' . rank_bucket_sql('x') . ' FROM (SELECT 98765432109 x)');
+ok($sqlB === rank_bucket(98765432109), 'the database rounds ISK the same way');
+$rtop = (int)db_val('SELECT eid FROM stat WHERE p = 0 AND kind = 0 ORDER BY k DESC LIMIT 1');
+ok(stat_ranks(0, ['k' => db_val('SELECT k FROM stat WHERE p = 0 AND kind = 0 AND eid = ?', [$rtop]) + 1000])['k'] === 1, 'more than anyone: rank 1');
 [$dk, $dl] = $direct($sp);
 ok($sb['all']['ships']['d'] === $dk && $sb['all']['ships']['l'] === $dl && $sb['ready'], "stats box matches the stored mails ($dk kills, $dl losses)");
 ok($sb['all']['ships']['rd'] >= 1 && $sb['all']['isk']['d'] > 0, 'all-time rank #' . $sb['all']['ships']['rd']);
@@ -205,6 +218,17 @@ ok(count(feed(0, 'c:cruiser', 200)) > 0 && count(feed(0, 'c:titan', 200)) === 0,
 $combo = feed(0, 'ns,g5,d3650', 200);
 ok(count($combo) > 0 && !array_filter($combo, fn($k) => $k['n'] < 5 || $k['n'] > 9), 'filters combine (null sec, 5–9 attackers)');
 ok(count(feed(0, 'tz:eu', 200)) + count(feed(0, 'tz:use', 200)) + count(feed(0, 'tz:usw', 200)) + count(feed(0, 'tz:au', 200)) + count(feed(0, 'tz:ru', 200)) === $all, 'timezones cover every hour once');
+db_late_indexes(true);
+$walk = fn($f) => array_map(fn($r) => (int)$r['id'], db_all('SELECT k.id FROM killmails k WHERE k.public = 1' . list_filter_sql($f) . ' ORDER BY k.id DESC'));
+$same = true;
+foreach (['ns', 'pvp', 'hs,d3650', '1b', 'npc', 'tz:eu', 'ls,pvp'] as $f) {
+    $a = array_column(feed(0, $f, 500), 'id'); $b = $walk($f); sort($a); sort($b);
+    if (!feed_by_index(list_filter_sql($f)) || $a !== $b) { $same = false; echo "      $f: " . count($a) . ' vs ' . count($b) . "\n"; }
+}
+ok($same && km_tvix() !== '', 'filters read from the km_tv index find exactly the same mails');
+$p1 = feed(0, 'pvp', 7); $p2 = feed(end($p1)['id'], 'pvp', 7); $p12 = feed(0, 'pvp', 14);
+ok(array_column(array_merge($p1, $p2), 'id') === array_column($p12, 'id') && count($p12) === 14, 'and page on from the last one shown, newest first, without gaps or repeats');
+ok(!feed_by_index(list_filter_sql('solo')) && !feed_by_index(list_filter_sql('ship:29990')) && !feed_by_index(list_filter_sql('awox')) && !feed_by_index(list_filter_sql("e:character:1:att")), 'other filters keep the narrower index or the plain walk');
 ok(count(feed(0, 'solo', 200)) <= $all && feed(0, "x'; DROP TABLE killmails;--", 5) !== null && db_val('SELECT COUNT(*) FROM killmails') > 0, 'unknown filter tokens are ignored');
 
 $tr = trophies(825291091);
@@ -481,6 +505,12 @@ watch_set($u, 'character', $w8, false);
 ok(alerts_get($u)['webhook'] === '', 'alerts off');
 foreach (array_column(db_all('SELECT ship_type_id FROM killmails GROUP BY ship_type_id ORDER BY COUNT(*) DESC LIMIT 6'), 'ship_type_id') as $hull) { $hf = hull_fits((int)$hull); if ($hf['n']) break; }
 ok($hf['n'] > 0 && count($hf['slots']) > 0 && count($hf['fits']) > 0 && $hf['fits'][0]['kill'] > 0, "common fits for hull $hull from {$hf['n']} losses");
+kv_set("fits:$hull", ['at' => time() - 7 * 3600, 'd' => ['n' => -1, 'slots' => [], 'fits' => []]]);
+bg_refresh("fits:$hull"); bg_refresh("fits:$hull"); bg_refresh('fits:x; rm -rf /');
+ok(warm_wanted() === ["fits-$hull"], 'an old answer leaves one note to work it out again (and nothing odd gets in)');
+shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
+$wf = kv_get("fits:$hull");
+ok(warm_wanted() === [] && $wf['at'] >= time() - 60 && $wf['d']['n'] === $hf['n'], 'the background job works it out again and clears the note');
 $charge = false; foreach ($hf['slots'] as $sl) foreach ($sl['mods'] as $m) if ((types_map([$m['id']])[$m['id']]['c'] ?? 0) === 8) $charge = true;
 ok(!$charge, 'loaded ammo is not counted as a module');
 

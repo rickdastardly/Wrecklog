@@ -145,7 +145,7 @@ function admin_live(): array {
     $hs = hist_state();
     return ['now' => $now, 'live' => kv_get('srv_live', []), 'reqs' => array_values(array_map(fn($x) => ['t' => $x['t'], 'n' => $x['n'], 'avg' => $x['n'] ? (int)round($x['ms'] / $x['n']) : null, 'max' => $x['max']], $b)),
         'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0), 'wire' => ww_on() ? 'Wreckwire' : 'RedisQ', 'run' => job_running(), 'limit' => JOB_LIMIT],
-        'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'day' => $hs['day'] ?? null, 'kills' => (int)($hs['kills'] ?? 0), 'rate' => $hs['rate'] ?? null, 'fast' => !empty($hs['fast'])],
+        'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'done' => ($hs['cursor'] ?? null) !== null && $hs['cursor'] < ($hs['from'] ?? ''), 'day' => $hs['day'] ?? null, 'kills' => (int)($hs['kills'] ?? 0), 'rate' => $hs['rate'] ?? null, 'fast' => !empty($hs['fast'])],
         'queue' => (int)db_val('SELECT COUNT(*) FROM queue'), 'db' => srv_db_size()];
 }
 
@@ -192,7 +192,7 @@ function admin_server(): array {
             'opcache' => $op ? ['on' => !empty($op['opcache_enabled']), 'hit' => round((float)($op['opcache_statistics']['opcache_hit_rate'] ?? 0), 1),
                 'mem' => (int)($op['memory_usage']['used_memory'] ?? 0), 'scripts' => (int)($op['opcache_statistics']['num_cached_scripts'] ?? 0)] : null],
         'jobs' => ['feed' => (int)kv_get('cron_feed_at', 0), 'sync' => (int)kv_get('cron_sync_at', 0), 'history' => (int)kv_get('cron_history_at', 0), 'wire' => ww_on() ? 'Wreckwire' : 'RedisQ', 'run' => job_running(), 'limit' => JOB_LIMIT],
-        'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'day' => $hs['day'] ?? null, 'oldest' => $hs['oldest'] ?? null, 'kills' => (int)($hs['kills'] ?? 0)],
+        'history' => ['on' => !empty($hs['enabled']) && empty($hs['paused']), 'done' => ($hs['cursor'] ?? null) !== null && $hs['cursor'] < ($hs['from'] ?? ''), 'day' => $hs['day'] ?? null, 'oldest' => $hs['oldest'] ?? null, 'kills' => (int)($hs['kills'] ?? 0)],
     ];
 }
 
@@ -203,7 +203,7 @@ function admin_server(): array {
  * to start (the feed runs every minute) carries it out, because the web server isn't allowed to end processes that the
  * Task Scheduler started. On Windows the whole process tree goes (taskkill /T), which takes a job's helpers with it.
  */
-const JOB_LIMIT = ['feed' => 240, 'sync' => 1800, 'history' => 7200, 'front' => 600];
+const JOB_LIMIT = ['feed' => 240, 'sync' => 1800, 'history' => 7200, 'front' => 600, 'warm' => 600];
 function job_dir(): string { $d = WL_ROOT . '/data/run'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
 function job_start(string $name): void {
     $f = job_dir() . "/$name.json"; $pid = getmypid();

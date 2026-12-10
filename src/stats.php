@@ -288,14 +288,9 @@ function stat_box(string $kind, int $id): array {
     $wk = db_one('SELECT COUNT(*) k, COALESCE(SUM(k.value), 0) ki, COALESCE(SUM(k.points), 0) kp FROM killmails k WHERE k.t >= ? AND k.public = 1 AND k.npc = 0 AND ' . inv_where($spec, 'kills'), [$since]);
     $wl = db_one('SELECT COUNT(*) l, COALESCE(SUM(k.value), 0) li FROM killmails k WHERE k.t >= ? AND k.public = 1 AND k.npc = 0 AND ' . inv_where($spec, 'losses'), [$since]);
     $week = array_map('floatval', $wk + $wl);
-    // all-time rank: how many have more. Cached for 6 hours per entity.
-    $rk = kv_get("rank:$id");
-    if (!$rk || $rk['at'] < time() - 21600) {
-        $ranks = [];
-        foreach (['k', 'kp', 'ki', 'l', 'li'] as $c) $ranks[$c] = ($all[$c] ?? 0) > 0 ? 1 + (int)db_val("SELECT COUNT(*) FROM stat WHERE p = 0 AND kind = ? AND $c > ?", [$code, $all[$c]]) : null;
-        $rk = ['at' => time(), 'd' => $ranks];
-        kv_set("rank:$id", $rk);
-    }
+    // all-time rank: how many have more, from the table the sync job keeps (stat_rank_build). Counting it here read
+    // every pilot ever (tens of millions of rows) five times over: two minutes on a cold disk for one stats box.
+    $rk = ['d' => stat_ranks($code, $all)];
     $eff = fn($d, $l) => $d + $l > 0 ? round($d / ($d + $l) * 100, 1) : null;
     $block = fn($s, $ranks = null) => [
         'ships' => ['d' => (int)($s['k'] ?? 0), 'l' => (int)($s['l'] ?? 0), 'eff' => $eff($s['k'] ?? 0, $s['l'] ?? 0), 'rd' => $ranks['k'] ?? null, 'rl' => $ranks['l'] ?? null],
@@ -320,6 +315,71 @@ function stat_box(string $kind, int $id): array {
         $out['stored'] = (int)($all['k'] + $all['l']);
     }
     return $out;
+}
+
+/*
+ * All-time ranks without counting everyone each time. For each kind and column, stat_rank holds every value someone
+ * has (ISK rounded down to 4 significant figures, so the table stays small) with how many have at least that much:
+ * a rank is then 1 + that number for the next value up. One indexed row per rank. The sync job rebuilds it every
+ * 6 hours from `stat` (a few scans of its all-time rows), so ranks can be up to that old; ISK ranks treat pilots within
+ * 0.01% of each other as level.
+ */
+const RANK_COLS = ['k', 'kp', 'ki', 'l', 'li'];
+const RANK_ISK = ['ki', 'li'];
+/** The SQL expression (or PHP value) rounding ISK down to 4 significant figures. */
+function rank_bucket_sql(string $c): string {
+    $div = db_is_sqlite() ? '/' : 'DIV';   // whole-number division on both
+    $sql = "CASE WHEN $c < 10000 THEN $c";
+    for ($e = 4; $e <= 17; $e++) { $p = 10 ** ($e - 3); $sql .= ' WHEN ' . $c . ' < ' . (10 ** ($e + 1)) . " THEN (" . (db_is_sqlite() ? "CAST($c AS INTEGER)" : $c) . " $div $p) * $p"; }
+    return $sql . " ELSE $c END";
+}
+function rank_bucket(float $v): int {
+    $v = (int)floor($v);
+    if ($v < 10000) return $v;
+    $p = 10 ** (strlen((string)$v) - 4);
+    return intdiv($v, $p) * $p;
+}
+function stat_rank_table(): void {
+    static $done = false;
+    if ($done) return;
+    db()->exec('CREATE TABLE IF NOT EXISTS stat_rank (kind SMALLINT NOT NULL, c ' . (db_is_sqlite() ? 'TEXT' : 'VARCHAR(4)') . ' NOT NULL, v ' . (db_is_sqlite() ? 'INTEGER' : 'BIGINT') . ' NOT NULL, ge ' . (db_is_sqlite() ? 'INTEGER' : 'BIGINT') . ' NOT NULL, PRIMARY KEY (kind, c, v))' . (db_is_sqlite() ? ' WITHOUT ROWID' : ''));
+    $done = true;
+}
+/** Ranks for one entity's all-time figures; null where they have none, or before the first build. */
+function stat_ranks(int $code, array $all): array {
+    $out = array_fill_keys(RANK_COLS, null);
+    if (!kv_get('stat_rank_at')) return $out;
+    foreach (RANK_COLS as $c) {
+        $mine = (float)($all[$c] ?? 0);
+        if ($mine <= 0) continue;
+        $v = in_array($c, RANK_ISK, true) ? rank_bucket($mine) : (int)$mine;
+        try { $out[$c] = 1 + (int)(db_val('SELECT ge FROM stat_rank WHERE kind = ? AND c = ? AND v > ? ORDER BY v LIMIT 1', [$code, $c, $v]) ?? 0); }
+        catch (PDOException $e) { return array_fill_keys(RANK_COLS, null); }
+    }
+    return $out;
+}
+/** Rebuild stat_rank (sync job, every 6 hours). Returns the number of rows written. */
+function stat_rank_build(): int {
+    stat_rank_table();
+    $n = 0;
+    foreach ([STAT_CHAR, STAT_CORP, STAT_ALLY, STAT_SHIP, STAT_SYS] as $code) foreach (RANK_COLS as $c) {
+        $e = in_array($c, RANK_ISK, true) ? rank_bucket_sql($c) : $c;
+        $rows = db_all("SELECT v, COUNT(*) n FROM (SELECT $e AS v FROM stat WHERE p = 0 AND kind = ? AND $c > 0) x GROUP BY v ORDER BY v DESC", [$code]);
+        db_begin();
+        try {
+            db_q('DELETE FROM stat_rank WHERE kind = ? AND c = ?', [$code, $c]);
+            $ge = 0;
+            foreach (array_chunk($rows, 200) as $chunk) {
+                $vals = []; $args = [];
+                foreach ($chunk as $r) { $ge += (int)$r['n']; $vals[] = '(?, ?, ?, ?)'; array_push($args, $code, $c, (int)$r['v'], $ge); }
+                db_q('INSERT INTO stat_rank (kind, c, v, ge) VALUES ' . implode(',', $vals), $args);
+            }
+            db_commit();
+        } catch (Throwable $ex) { db_rollback(); throw $ex; }
+        $n += count($rows);
+    }
+    kv_set('stat_rank_at', time());
+    return $n;
 }
 
 /** Kills per month for charts, straight from `stat`. */

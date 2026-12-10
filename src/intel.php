@@ -284,11 +284,14 @@ function alerts_run(): int {
 
 /* ---------- common fits for a hull ---------- */
 /** What people fly in this hull, from its newest 400 losses. Cached for 6 hours. */
-function hull_fits(int $ship): array {
+function hull_fits(int $ship, bool $fresh = false): array {
     $key = "fits:$ship";
-    $c = kv_get($key);
+    $c = $fresh ? null : kv_get($key);
     if ($c && $c['at'] > time() - 21600) return $c['d'];
-    $rows = db_all('SELECT * FROM killmails WHERE ship_type_id = ? AND public = 1 ORDER BY id DESC LIMIT 400', [$ship]);
+    // older than 6 hours: shown as it is, and worked out again in the background (reading a few hundred mails off the
+    // disk took seconds); only a hull nobody has looked at yet waits for it
+    if ($c && PHP_SAPI !== 'cli') { bg_refresh("fits:$ship"); return $c['d']; }
+    $rows = db_all('SELECT * FROM killmails WHERE ship_type_id = ? AND public = 1 ORDER BY id DESC LIMIT 300', [$ship]);
     $mails = [];
     $types = [];
     foreach ($rows as $k) {
