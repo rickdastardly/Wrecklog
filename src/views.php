@@ -830,7 +830,12 @@ function front_refresh(bool $force = false): bool {
     // the number of killmails stored is a count of every row: again every 30 minutes, not every minute, and not at all
     // during a downtime import (the import's own count instead): on a database that busy it takes minutes
     $keep = $c && ($c['totalAt'] ?? 0) > time() - 1800 && isset($c['d']['total']) ? (int)$c['d']['total'] : null;
-    if ($keep === null && dt_import()) $keep = max((int)($c['d']['total'] ?? 0), (int)(hist_state()['kills'] ?? 0));
+    // never counted here: on the full history (96 million) a count reads gigabytes. The sync job counts it in the
+    // background (km_total); until it has, the history import's own tally
+    if ($keep === null) {
+        $kt = kv_get('km_total');
+        $keep = max((int)($kt['n'] ?? 0), (int)(hist_state()['kills'] ?? 0), (int)($c['d']['total'] ?? 0));
+    }
     $d = front_build($keep, $c['d'] ?? null);
     front_write($d, $keep === null ? time() : (int)($c['totalAt'] ?? time()));
     return true;

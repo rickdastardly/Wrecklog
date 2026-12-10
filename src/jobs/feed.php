@@ -17,9 +17,14 @@ if (dt_import()) {
     front_refresh_start();   // for the owner (reads only, in its own process)
     exit(0);
 }
-live_spool_drain(microtime(true) + 20);   // any left from a downtime import
+// any left from a downtime import: up to 30 s a run, said in the log, so the catch-up can be followed
+$t = microtime(true); $dn = live_spool_drain(microtime(true) + 30);
+if ($dn) wl_log(sprintf('feed: %d kills stored from the downtime queue in %.0f s, %d left', $dn, microtime(true) - $t, count(glob(WL_ROOT . '/data/history/live/*.json') ?: [])));
 kv_set('cron_feed_at', time());
 $start = microtime(true);
+// each step's time, in the log when a run goes long, so a slow one can be found
+$steps = []; $step = function (string $name) use (&$steps, &$tStep) { $now = microtime(true); $steps[$name] = round($now - ($tStep ?? $now), 1); $tStep = $now; };
+$tStep = microtime(true);
 $GLOBALS['WL_PRIO'] = true;   // live kills come first: a running history import steps aside while this saves (db_prio_mark)
 $budget = (int)($argv[1] ?? 55);
 
@@ -28,15 +33,24 @@ upd_run_pending();
 
 // indexes added in later versions, built here rather than holding up a page
 db_late_indexes();
+$step('start');
 
 // a board created moments ago gets its zKillboard history first
 foreach (db_all('SELECT * FROM boards WHERE backfill_done = 0 ORDER BY created LIMIT 2') as $b) backfill_step($b);
 foreach (db_all('SELECT tag FROM pulls WHERE done = 0 ORDER BY requested DESC LIMIT 3') as $p) pull_step($p['tag'], microtime(true) + 8);
+$step('boards and pulls');
 $n = queue_drain($start + min(20, $budget / 2));
+$step('queue');
 $live = (cfg('store_all', true) || db_val('SELECT COUNT(*) FROM boards') || db_val('SELECT COUNT(*) FROM watches')) ? live_listen((int)max(10, $budget - (microtime(true) - $start) - 8)) : 0;
+$step('live');
 $n += queue_drain($start + $budget);
+$step('queue again');
 front_refresh_start();   // the front page is read from a file this keeps fresh (built in its own process)
 try { srv_sample(); } catch (Throwable $e) { wl_log('server sample: ' . $e->getMessage()); }   // Site admin › Server, every 5 minutes
+$step('server sample');
 $alerts = alerts_run();
+$step('alerts');
 $pushed = push_run();
+$step('notifications');
+if (microtime(true) - $start > $budget + 30) wl_log('feed: a long run (' . round(microtime(true) - $start) . ' s): ' . implode(', ', array_map(fn($k, $v) => "$k {$v} s", array_keys($steps), $steps)));
 if ($n || $live || $alerts || $pushed) wl_log("feed: stored $n queued, $live live" . ($alerts ? ", $alerts watchlist alerts" : '') . ($pushed ? ", $pushed notifications" : ''));

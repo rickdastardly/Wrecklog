@@ -118,7 +118,8 @@ function db_all_first(string $sql, array $args): array|false { $t = hrtime(true)
  */
 function db_slow(string $sql, int $t0): void {
     static $lim = null;
-    $lim ??= getenv('WL_SLOW_MS') !== false ? (int)getenv('WL_SLOW_MS') : (PHP_SAPI === 'cli' ? 0 : 300);
+    // pages: over 300 ms; background jobs: over 5 s (theirs are long on purpose, but not that long)
+    $lim ??= getenv('WL_SLOW_MS') !== false ? (int)getenv('WL_SLOW_MS') : (PHP_SAPI === 'cli' ? 5000 : 300);
     if (!$lim || ($ms = (hrtime(true) - $t0) / 1e6) < $lim) return;
     $d = WL_ROOT . '/data/logs';
     if (!is_dir($d)) @mkdir($d, 0775, true);
