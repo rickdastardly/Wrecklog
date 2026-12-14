@@ -277,7 +277,7 @@ function km_floor(int $t): int {
     static $memo = [];
     $h = $t - $t % 600;
     if (PHP_SAPI === 'cli') unset($memo[$h]);   // a page asks a few times; a job runs for long enough to see new mails
-    return $memo[$h] ??= (int)(db_val('SELECT MIN(id) FROM (SELECT id FROM killmails WHERE t >= ? ORDER BY t LIMIT 2000)', [$h - 86400]) ?? 0);
+    return $memo[$h] ??= (int)(db_val('SELECT MIN(id) FROM (SELECT id FROM killmails WHERE t >= ? ORDER BY t LIMIT 2000) x', [$h - 86400]) ?? 0);
 }
 function ent_since(array $spec, int $t): array { $spec['floor'] = km_floor($t); return $spec; }
 /** The highest id a mail from before $t can have (a day to spare); 0 when that's close to now. */
@@ -286,7 +286,7 @@ function km_ceil(int $t): int {
     $h = $t - $t % 600 + 600;
     if ($h + 86400 >= time()) return 0;
     if (PHP_SAPI === 'cli') unset($memo[$h]);
-    return $memo[$h] ??= (int)(db_val('SELECT MAX(id) FROM (SELECT id FROM killmails WHERE t <= ? ORDER BY t DESC LIMIT 2000)', [$h + 86400]) ?? 0);
+    return $memo[$h] ??= (int)(db_val('SELECT MAX(id) FROM (SELECT id FROM killmails WHERE t <= ? ORDER BY t DESC LIMIT 2000) x', [$h + 86400]) ?? 0);
 }
 /** Mails from $a up to $b only (a month's report, a week's summary). */
 function ent_window(array $spec, int $a, int $b): array { $spec['floor'] = $a > 0 ? km_floor($a) : 0; $spec['ceil'] = km_ceil($b); return $spec; }

@@ -1,15 +1,26 @@
 <?php
-/* Offline end-to-end test: fake ESI/zKill/SSO (tests/fixtures/handler.php), a throwaway SQLite database.
-   php tests/run.php            run the checks
-   php tests/run.php --keep     also leave the database and config behind for `php -S` browsing (see README) */
+/* Offline end-to-end test: fake ESI/zKill/SSO (tests/fixtures/handler.php), a throwaway database.
+   php tests/run.php            run the checks on SQLite
+   php tests/run.php --keep     also leave the database and config behind for `php -S` browsing (see README)
+   On MySQL/MariaDB: point WRECKLOG_TEST_DSN at an empty database you don't need (every table in it is dropped first),
+     WRECKLOG_TEST_DSN='mysql:host=127.0.0.1;dbname=wltest;charset=utf8mb4' WRECKLOG_TEST_USER=wl WRECKLOG_TEST_PASS=wl php tests/run.php
+   Checks of SQLite-only machinery (the write-ahead log, VACUUM INTO backups, the downtime import's tables) are skipped there. */
 $root = dirname(__DIR__);
 $tmp = sys_get_temp_dir() . '/wrecklog-test';
 @mkdir($tmp, 0775, true);
 @unlink("$tmp/test.sqlite"); @unlink("$tmp/test.sqlite-wal"); @unlink("$tmp/test.sqlite-shm");
+$testDsn = (string)(getenv('WRECKLOG_TEST_DSN') ?: "sqlite:$tmp/test.sqlite");
+$testUser = getenv('WRECKLOG_TEST_USER') ?: null; $testPass = getenv('WRECKLOG_TEST_PASS') ?: null;
+if (str_starts_with($testDsn, 'mysql:')) {   // start from an empty database, as with a fresh SQLite file
+    $my = new PDO($testDsn, $testUser, $testPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $my->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach ($my->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $t) $my->exec('DROP TABLE `' . str_replace('`', '``', $t) . '`');
+    $my = null;
+}
 @unlink("$root/tests/fixtures/_discord.log"); @unlink("$root/tests/fixtures/_misses.log");
 file_put_contents("$tmp/config.php", '<?php return ' . var_export([
     'site_url' => 'http://127.0.0.1:8099', 'site_name' => 'Wrecklog', 'eve_client_id' => 'testclient', 'eve_client_secret' => 'secret',
-    'contact' => 'test@example.com', 'db_dsn' => "sqlite:$tmp/test.sqlite", 'db_user' => null, 'db_pass' => null,
+    'contact' => 'test@example.com', 'db_dsn' => $testDsn, 'db_user' => $testUser, 'db_pass' => $testPass,
     'app_key' => str_repeat('k', 40), 'esi_compat_date' => '2026-05-19', 'redisq_url' => 'https://redisq.zkillboard.com/listen.php', 'redisq_queue' => 'test',
     'backfill_pages' => 2, 'store_all' => true, 'keep_days' => 30, 'lookup_pages' => 1,
     'history_import' => true, 'history_from' => gmdate('Y-m-d', time() - 3 * 86400), 'model_source' => 'https://raw.githubusercontent.com/EstamelGG/EVE_Model_Gallery/main/docs/',
@@ -22,6 +33,9 @@ require "$root/src/bootstrap.php";
 
 $fails = 0;
 function ok($cond, string $what) { global $fails; echo ($cond ? "  ok   " : "  FAIL ") . $what . "\n"; if (!$cond) $fails++; }
+$SQLITE = db_is_sqlite();
+/** A check of SQLite-only machinery: run on SQLite, listed as skipped on MySQL (the check itself may not even parse there). */
+function ok_sqlite(callable $cond, string $what) { global $SQLITE; if ($SQLITE) ok($cond(), $what); else echo "  skip $what (SQLite only)\n"; }
 
 echo "SSO\n";
 $u = sso_login('good');
@@ -188,7 +202,7 @@ $cntB = fn($c, $v) => 1 + count(array_filter(db_all("SELECT $c v FROM stat WHERE
 ok($sb['all']['ships']['rd'] === $cnt('k', $sb['all']['ships']['d']) && $sb['all']['points']['rd'] === $cnt('kp', $sb['all']['points']['d']) && ($sb['all']['ships']['l'] === 0 || $sb['all']['ships']['rl'] === $cnt('l', $sb['all']['ships']['l'])), 'ranks from the table match counting everyone (kills, points, losses)');
 ok($sb['all']['isk']['rd'] === $cntB('ki', $sb['all']['isk']['d']), 'ISK rank matches, with pilots within 0.01% level');
 ok(rank_bucket(9999) === 9999 && rank_bucket(123456789) === 123400000 && rank_bucket(1234567890123.0) === 1234000000000 && rank_bucket(10000) === 10000, 'ISK rounded down to 4 significant figures');
-$sqlB = (int)db_val('SELECT ' . rank_bucket_sql('x') . ' FROM (SELECT 98765432109 x)');
+$sqlB = (int)db_val('SELECT ' . rank_bucket_sql('x') . ' FROM (SELECT 98765432109 x) t');
 ok($sqlB === rank_bucket(98765432109), 'the database rounds ISK the same way');
 $rtop = (int)db_val('SELECT eid FROM stat WHERE p = 0 AND kind = 0 ORDER BY k DESC LIMIT 1');
 ok(stat_ranks(0, ['k' => db_val('SELECT k FROM stat WHERE p = 0 AND kind = 0 AND eid = ?', [$rtop]) + 1000])['k'] === 1, 'more than anyone: rank 1');
@@ -227,7 +241,7 @@ foreach (['ns', 'pvp', 'hs,d3650', '1b', 'npc', 'tz:eu', 'ls,pvp'] as $f) {
     $a = array_column(feed(0, $f, 500), 'id'); $b = $walk($f); sort($a); sort($b);
     if (!feed_by_index(list_filter_sql($f)) || $a !== $b) { $same = false; echo "      $f: " . count($a) . ' vs ' . count($b) . "\n"; }
 }
-ok($same && km_tvix() !== '', 'filters read from the km_tv index find exactly the same mails');
+ok($same && (km_tvix() !== '' || !$SQLITE), 'filters read from the km_tv index find exactly the same mails');
 $p1 = feed(0, 'pvp', 7); $p2 = feed(end($p1)['id'], 'pvp', 7); $p12 = feed(0, 'pvp', 14);
 ok(array_column(array_merge($p1, $p2), 'id') === array_column($p12, 'id') && count($p12) === 14, 'and page on from the last one shown, newest first, without gaps or repeats');
 ok(!feed_by_index(list_filter_sql('solo')) && !feed_by_index(list_filter_sql('ship:29990')) && !feed_by_index(list_filter_sql('awox')) && !feed_by_index(list_filter_sql("e:character:1:att")), 'other filters keep the narrower index or the plain walk');
@@ -361,9 +375,9 @@ $cy = $tplK; $cy['killmail_id'] = 990000011; $cy['killmail_time'] = gmdate('Y-m-
 $cy['victim']['items'] = [['item_type_id' => 28646, 'flag' => 27, 'quantity_destroyed' => 1, 'singleton' => 0], ['item_type_id' => 11578, 'flag' => 28, 'quantity_destroyed' => 1, 'singleton' => 0]];
 km_store($cy, ['hash' => str_repeat('d', 40), 'totalValue' => 2e8, 'points' => 1, 'solo' => false, 'npc' => false], 'zkb');
 // a pod: implants by their slot number (attribute 331), attribute enhancers 1-5 on top, hardwirings 6-10 below
-db_q('INSERT OR REPLACE INTO groups_ (id, name, category_id) VALUES (9930, ?, 20)', ['Cyberimplant']);
+db_upsert('groups_', ['id' => 9930, 'name' => 'Cyberimplant', 'category_id' => 20], ['id']);
 foreach ([[9930001, 'Test Memory Augmentation', 1], [9930007, 'Test Hardwiring', 7]] as [$tid, $tn, $sl])
-    db_q('INSERT OR REPLACE INTO types (id, name, group_id, attrs, updated) VALUES (?, ?, 9930, ?, ?)', [$tid, $tn, json_encode(['331' => $sl, 'mg' => 0, 'd2' => 1]), time()]);
+    db_upsert('types', ['id' => $tid, 'name' => $tn, 'group_id' => 9930, 'attrs' => json_encode(['331' => $sl, 'mg' => 0, 'd2' => 1]), 'updated' => time()], ['id']);
 $pod = $tplK; $pod['killmail_id'] = 990000012; $pod['killmail_time'] = gmdate('Y-m-d\TH:i:s\Z', time() - 4 * 86400);
 $pod['victim']['ship_type_id'] = 670;
 $pod['victim']['items'] = [['item_type_id' => 9930001, 'flag' => 89, 'quantity_destroyed' => 1, 'singleton' => 0], ['item_type_id' => 9930007, 'flag' => 89, 'quantity_dropped' => 1, 'singleton' => 0]];
@@ -997,9 +1011,9 @@ ok(($dicts['zh']['High'] ?? '') !== ($dicts['zh']['High slots'] ?? '') && str_co
 echo "Busy database\n";
 // two jobs writing at once: the second waits for the first instead of failing with "database is locked"
 $boot = 'require ' . var_export("$root/src/bootstrap.php", true) . ';';
-$hold = proc_open(['php', '-r', $boot . ' db_begin(); db_q("INSERT OR REPLACE INTO kv (k, v) VALUES (\'lock-a\', \'1\')"); usleep(1500000); db_commit(); echo "a";'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pa);
+$hold = proc_open(['php', '-r', $boot . ' db_begin(); db_q("REPLACE INTO kv (k, v) VALUES (\'lock-a\', \'1\')"); usleep(1500000); db_commit(); echo "a";'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pa);
 usleep(300000);
-$second = (string)shell_exec('php -r ' . escapeshellarg($boot . ' db_begin(); db_val("SELECT COUNT(*) FROM kv"); db_q("INSERT OR REPLACE INTO kv (k, v) VALUES (\'lock-b\', \'1\')"); db_commit(); echo "b";') . ' 2>&1');
+$second = (string)shell_exec('php -r ' . escapeshellarg($boot . ' db_begin(); db_val("SELECT COUNT(*) FROM kv"); db_q("REPLACE INTO kv (k, v) VALUES (\'lock-b\', \'1\')"); db_commit(); echo "b";') . ' 2>&1');
 $first = stream_get_contents($pa[1]); proc_close($hold);
 ok($first === 'a' && $second === 'b' && kv_get('lock-a') && kv_get('lock-b'), 'a second writer waits its turn instead of failing with "database is locked"' . ($second !== 'b' ? ': ' . trim($second) : ''));
 
@@ -1111,8 +1125,11 @@ $GLOBALS['WL_CFG']['backup_dir'] = WL_ROOT . '/data/_bk'; exec('rm -rf ' . escap
 $b1 = backup_run();
 $bdir = WL_ROOT . '/data/_bk/' . ($b1['name'] ?? 'x');
 $copy = is_file("$bdir/database.sqlite") ? new PDO('sqlite:' . "$bdir/database.sqlite") : null;
-ok($b1['ok'] && $copy && (int)$copy->query('SELECT COUNT(*) FROM killmails')->fetchColumn() === (int)db_val('SELECT COUNT(*) FROM killmails') && is_file("$bdir/done.txt") && is_file("$bdir/config.php"),
-    'a backup holds a checked copy of the database, the settings, and is marked finished'); $copy = null;
+if ($SQLITE) ok($b1['ok'] && $copy && (int)$copy->query('SELECT COUNT(*) FROM killmails')->fetchColumn() === (int)db_val('SELECT COUNT(*) FROM killmails') && is_file("$bdir/done.txt") && is_file("$bdir/config.php"),
+    'a backup holds a checked copy of the database, the settings, and is marked finished');
+else ok($b1['ok'] && !$copy && str_contains((string)($b1['note'] ?? ''), 'mysqldump') && is_file("$bdir/done.txt") && is_file("$bdir/config.php"),
+    'a backup on MySQL copies the settings, says the database is for mysqldump, and is marked finished');
+$copy = null;
 @mkdir(WL_ROOT . '/data/_bk/wrecklog-2020-01-01-0400'); file_put_contents(WL_ROOT . '/data/_bk/wrecklog-2020-01-01-0400/done.txt', 'x');
 $GLOBALS['WL_CFG']['backup_keep'] = 1; $b2 = backup_run();
 ok($b2['ok'] && $b2['removed'] >= 1 && count(backup_list()) === 1 && !is_dir(WL_ROOT . '/data/_bk/wrecklog-2020-01-01-0400'), 'only the newest backups are kept');
@@ -1135,8 +1152,8 @@ exec('rm -rf ' . escapeshellarg(WL_ROOT . '/data/_bk')); unset($GLOBALS['WL_CFG'
 echo "Speed on a big database\n";
 kv_set('late_ix', []);
 $nIx = db_late_indexes();
-$plan = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT id FROM killmails WHERE public = 1 AND t >= 1 AND npc = 0 ORDER BY value DESC LIMIT 12"), 'detail'));
-$plan2 = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails WHERE ship_type_id = 1 AND public = 1 ORDER BY id DESC LIMIT 400"), 'detail'));
+$plan = $SQLITE ? implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT id FROM killmails WHERE public = 1 AND t >= 1 AND npc = 0 ORDER BY value DESC LIMIT 12"), 'detail')) : '';
+$plan2 = $SQLITE ? implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails WHERE ship_type_id = 1 AND public = 1 ORDER BY id DESC LIMIT 400"), 'detail')) : '';
 // speed: entity lists walk their index rows newest first; time windows read only recent rows; same answers as before
 $ent = db_one("SELECT eid, COUNT(*) n FROM inv WHERE r IN (0,1,2) GROUP BY eid ORDER BY n DESC LIMIT 1");
 $ec = ent_spec('character', (int)$ent['eid']);
@@ -1157,11 +1174,11 @@ ok($fc()['n'] === 42 && $fc()['n'] === 42 && $fcN === 1 && is_file(WL_ROOT . '/d
 $apiSrc = file_get_contents("$root/public/api.php");
 ok(str_contains($apiSrc, "ob_start('ob_gzhandler')") && str_contains($apiSrc, "file_cached(\$bkey") && str_contains(file_get_contents("$root/src/db.php"), 'slow-'), 'answers are gzipped; finished fights are cached; slow queries are logged');
 ok(str_contains(file_get_contents("$root/src/ingest.php"), "kv_set('zq'") && str_contains(file_get_contents("$root/src/jobs/sync.php"), 'zkb_refresh_queued(') && str_contains(file_get_contents("$root/public/assets/app.js"), "for (const a of ['statbox', 'calendar', 'facts', 'summary']) api(a, {kind, id})"), 'old zKillboard figures show at once and refresh in the background; a page asks for its panels at the same time as itself');
-$plan3 = implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails k WHERE k.system_id = 30000142 AND k.public = 1 ORDER BY k.id DESC LIMIT 50"), 'detail'));
-ok($nIx === 3 && db_late_indexes() === 0 && str_contains($plan, 'COVERING INDEX km_tv') && str_contains($plan2, 'km_ship') && str_contains($plan3, 'km_sysid') && !str_contains($plan3, 'TEMP B-TREE') && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'db_late_indexes();'),
+$plan3 = $SQLITE ? implode(' ', array_column(db_all("EXPLAIN QUERY PLAN SELECT * FROM killmails k WHERE k.system_id = 30000142 AND k.public = 1 ORDER BY k.id DESC LIMIT 50"), 'detail')) : '';
+ok($nIx === 3 && db_late_indexes() === 0 && (!$SQLITE || (str_contains($plan, 'COVERING INDEX km_tv') && str_contains($plan2, 'km_ship') && str_contains($plan3, 'km_sysid') && !str_contains($plan3, 'TEMP B-TREE'))) && str_contains(file_get_contents("$root/src/jobs/feed.php"), 'db_late_indexes();'),
     'new indexes are built by the feed job, once: the front page reads a slim time-and-value index, common fits find a hull\'s losses directly, a system lists its kills newest first without sorting');
-$kb = km_best('public = 1 AND t >= ?', [0], 'value DESC', 3);
-$kv3 = db_all('SELECT id FROM killmails WHERE public = 1 ORDER BY value DESC LIMIT 3');
+$kb = km_best('public = 1 AND t >= ?', [0], 'value DESC, id DESC', 3);   // (id: equal values come back in any order otherwise, and MySQL's differs from SQLite's)
+$kv3 = db_all('SELECT id FROM killmails WHERE public = 1 ORDER BY value DESC, id DESC LIMIT 3');
 ok(array_map(fn($r) => (int)$r['id'], $kb) === array_map(fn($r) => (int)$r['id'], $kv3) && isset($kb[0]['raw']), 'the best kills are picked from the index, then read whole, in order');
 kv_set('admin_counts', ['at' => time(), 'd' => ['killmails' => -5, 'private' => 0, 'queue' => 0, 'users' => 0, 'boards' => 0]]);
 ok(admin_counts()['killmails'] === -5 && admin_counts(true)['killmails'] > 0 && admin_status()['counts']['killmails'] > 0, 'Site admin shows counts made by the feed job instead of counting millions of rows on every visit');
@@ -1287,6 +1304,7 @@ foreach ($tpl as $i => $k) {
 ok($cmp, 'and the mails themselves, their packed bodies and their index rows are the same');
 ok(hist_par_apply($ch) === 0 && count(hist_work_chunk($mk(7200000000))['rows']) === 0, 'a chunk written twice, or a day read again, adds nothing twice');
 unset($GLOBALS['WL_STAT_HOLD']);
+if ($SQLITE) {   // the downtime import's own tables are SQLite only; on MySQL pilot rows always go straight into inv
 // during a downtime import the pilot rows wait in inv_hold, and go into place at the end
 $nInv = fn($base) => (int)db_val('SELECT COUNT(*) FROM inv WHERE kid BETWEEN ? AND ?', [$base, $base + 99]);
 $want = $nInv(7200000000);
@@ -1301,11 +1319,14 @@ hist_par_apply($chS); unset($GLOBALS['WL_HIST_MAX']); dt_end('test'); @unlink(dt
 ok(inv_hold_count() === $want && !inv_hold_merge(false, 0) && inv_hold_merge(false, 0) && !inv_hold_exists() && $nInv(7500000000) === $want, 'if the downtime ends first they go in a slice at a time');
 $hj = file_get_contents("$root/src/jobs/history.php");
 ok(str_contains($hj, 'inv_hold_merge(true)') && str_contains($hj, "hist_status()['complete'] && !inv_hold_exists()) dt_end("), 'the site stays down until they\'re in place');
+} else echo "  skip the downtime import's pilot rows wait in inv_hold and go into place at the end (SQLite only)\n";
 kill_delete(array_merge(range(7400000000, 7400000000 + count($tpl) - 1), range(7500000000, 7500000000 + count($tpl) - 1)));
 $ids = array_merge(range(7100000000, 7100000000 + count($tpl) - 1), range(7200000000, 7200000000 + count($tpl) - 1)); kill_delete($ids);
+if ($SQLITE) {   // the checkpointer tends SQLite's write-ahead log; it never starts on MySQL (hist_ckpt_start)
 @unlink(hist_ckpt_file()); ob_start(); hist_ckpt_run(time() + 1); $ckOut = ob_get_clean();
 ok(str_contains($ckOut, 'checkpointer started') && !hist_ckpt_alive() && str_contains(file_get_contents("$root/src/histpar.php"), 'hist_ckpt_start($until);') && str_contains(file_get_contents("$root/src/jobs/histwork.php"), "'--ckpt'"),
     'during a downtime import a process of its own copies the write-ahead log into the database, so the writer doesn\'t stop for it');
+} else echo "  skip during a downtime import a process of its own copies the write-ahead log into the database (SQLite only)\n";
 ok(hist_par_workers() >= 2 && hist_par_workers() <= 8 && str_contains(file_get_contents("$root/src/jobs/history.php"), 'hist_run_par($until)'), 'while the site is down, the import runs with worker processes (2 to 8)');
 
 // during a downtime import the feed hands live kills to the history writer in files, so nothing else writes
@@ -1366,7 +1387,7 @@ $pm = WL_ROOT . "/data/stats/prio"; @unlink($pm);
 $GLOBALS['WL_PRIO'] = true; db_begin(); clearstatcache(); $marked = is_file($pm); db_commit(); clearstatcache(); $cleared = !is_file($pm);
 db_prio(function () use ($pm, &$inPrio) { clearstatcache(); $inPrio = is_file($pm); }); clearstatcache(); $afterPrio = !is_file($pm);
 $selfWant = db_prio_wanted(); unset($GLOBALS['WL_PRIO']);
-ok($marked && $cleared && $inPrio && $afterPrio && !$selfWant, 'the feed marks its writes for other jobs, and clears the mark when done');
+ok((!$SQLITE || $marked) && $cleared && $inPrio && $afterPrio && !$selfWant, 'the feed marks its writes for other jobs, and clears the mark when done');   // (MySQL locks rows, so transactions there need no mark)
 usleep(60000); touch($pm); $want = db_prio_wanted();
 usleep(60000); touch($pm, time() - 60); clearstatcache(); $stale = db_prio_wanted();
 @unlink($pm); usleep(60000);
@@ -1478,7 +1499,7 @@ ok(str_contains($js, 'path !== lastPath') && str_contains($js, 'h1.focus({preven
 ok(str_contains($css, 'body{--fld:color-mix(in srgb,var(--dim) 72%,var(--ln2))}') && str_contains($css, 'input,select,textarea{--ln2:var(--fld)}'), 'WCAG 1.4.11: field edges have 3:1 contrast in every theme');
 ok(str_contains($css, 'minmax(min(320px,100%),1fr)') && str_contains($css, '.atk-nm a{color:inherit;display:inline-block;padding:4px 0;margin:-4px 0}'), 'WCAG 1.4.10 and 2.5.8: nothing scrolls sideways at 320px, and stacked name links have 24px targets');
 ok(str_contains($js, "if (numId && !(v === 'campaign' && p[1] === 'new') && !/^\\d{1,12}$/.test(p[1] || ''))") && str_contains($js, 'const badAddr = ()'), "#/kill/';drop table users; and other non-numbers get a plain not-found page, never echoed back");
-$_GET = ['id' => "1;DROP TABLE users"]; ok(max(0, (int)$_GET['id']) === 1 && db_val("SELECT COUNT(*) FROM sqlite_master WHERE name = 'users'") == 1, 'the API only ever reads numbers from ids, and every query takes values as parameters');
+$_GET = ['id' => "1;DROP TABLE users"]; ok(max(0, (int)$_GET['id']) === 1 && db_val('SELECT COUNT(*) FROM users') !== null, 'the API only ever reads numbers from ids, and every query takes values as parameters');
 $GLOBALS['WL_CFG']['site_name'] = ''; ok(site_name() === 'Wrecklog', 'a blank site name falls back to Wrecklog (no "a board on  are stored")'); unset($GLOBALS['WL_CFG']['site_name']); $_GET = [];
 
 echo "Readable text (WCAG 2.2 AA contrast)\n";
