@@ -971,6 +971,7 @@ function warm_wanted(): array {
 function warm_start(): void {
     if (!warm_wanted() || !function_exists('proc_open')) return;
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
     $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
     unset($p);   // left to run; it ends by itself
 }
