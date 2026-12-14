@@ -296,6 +296,14 @@ cd public && WRECKLOG_CONFIG=/tmp/wrecklog-test/config.php WRECKLOG_FIXTURES=../
 
 Browse to <http://127.0.0.1:8099> to see the test data. Images and 3D models need internet access.
 
+**On MySQL/MariaDB:** point the tests at an empty database you don't need. Every table in it is dropped first.
+
+```sh
+WRECKLOG_TEST_DSN='mysql:host=127.0.0.1;dbname=wltest;charset=utf8mb4' WRECKLOG_TEST_USER=wl WRECKLOG_TEST_PASS=wl php tests/run.php
+```
+
+Checks of SQLite-only machinery (the write-ahead log, `VACUUM INTO` backups, the downtime import's holding tables) are listed as skipped there. GitHub Actions runs the tests on both SQLite and MariaDB on every push (`.github/workflows/tests.yml`).
+
 ## Where things live
 
 | Path | What |

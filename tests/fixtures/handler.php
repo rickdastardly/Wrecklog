@@ -102,7 +102,7 @@ return function (string $method, string $url, ?string $body, array $headers = []
         }
         return null;
     }
-    if ($host === 'raw.githubusercontent.com' && preg_match('~/models/(\d+)_lite\.glb$~', $path, $m)) { $f = "/home/claude/dl/repo/docs/models/{$m[1]}_lite.glb"; return is_file($f) ? file_get_contents($f) : null; }
+    if ($host === 'raw.githubusercontent.com' && preg_match('~/models/(\d+)_lite\.glb$~', $path, $m)) return file_get_contents(__DIR__ . '/model.glb');   // a bare glTF header: enough for model.php's check, and it works on any machine
     if ($host === 'api.cloudflare.com') {
         // a small fake of Cloudflare's API; tests read and change $GLOBALS['CF_FAKE']
         $T = '6ff42ae2-765d-4adf-8112-31c55c1551ef';
