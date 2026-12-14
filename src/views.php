@@ -971,6 +971,7 @@ function warm_wanted(): array {
 function warm_start(): void {
     if (!warm_wanted() || !function_exists('proc_open')) return;
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
     $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
     unset($p);   // left to run; it ends by itself
 }
@@ -1043,17 +1044,17 @@ function search(string $q, bool $full = false): array {
     $q = trim($q);
     if (mb_strlen($q) < 2) return [];
     $lim = $full ? 40 : 12;
-    $like = str_replace(['%', '_'], ['\%', '\_'], $q) . '%';
+    $like = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';   // '!' escapes: a backslash means different things to SQLite and MySQL
     $out = [];
-    foreach (db_all("SELECT id, name, cat FROM names WHERE name LIKE ? ESCAPE '\\' AND cat IN ('character','corporation','alliance') ORDER BY LENGTH(name) LIMIT $lim", [$like]) as $r)
+    foreach (db_all("SELECT id, name, cat FROM names WHERE name LIKE ? ESCAPE '!' AND cat IN ('character','corporation','alliance') ORDER BY LENGTH(name) LIMIT $lim", [$like]) as $r)
         $out[] = ['id' => (int)$r['id'], 'name' => $r['name'], 'cat' => $r['cat']];
-    foreach (db_all("SELECT t.id, t.name FROM types t JOIN groups_ g ON g.id = t.group_id WHERE g.category_id IN (6, 65) AND t.name LIKE ? ESCAPE '\\' LIMIT 5", [$like]) as $r)
+    foreach (db_all("SELECT t.id, t.name FROM types t JOIN groups_ g ON g.id = t.group_id WHERE g.category_id IN (6, 65) AND t.name LIKE ? ESCAPE '!' LIMIT 5", [$like]) as $r)
         $out[] = ['id' => (int)$r['id'], 'name' => $r['name'], 'cat' => 'ship'];
-    foreach (db_all("SELECT t.id, t.name FROM types t JOIN groups_ g ON g.id = t.group_id WHERE g.category_id NOT IN (6, 65) AND t.name LIKE ? ESCAPE '\\' ORDER BY LENGTH(t.name) LIMIT 5", [$like]) as $r)
+    foreach (db_all("SELECT t.id, t.name FROM types t JOIN groups_ g ON g.id = t.group_id WHERE g.category_id NOT IN (6, 65) AND t.name LIKE ? ESCAPE '!' ORDER BY LENGTH(t.name) LIMIT 5", [$like]) as $r)
         $out[] = ['id' => (int)$r['id'], 'name' => $r['name'], 'cat' => 'item'];
-    foreach (db_all("SELECT id, name, sec FROM systems WHERE name LIKE ? ESCAPE '\\' LIMIT 5", [$like]) as $r)
+    foreach (db_all("SELECT id, name, sec FROM systems WHERE name LIKE ? ESCAPE '!' LIMIT 5", [$like]) as $r)
         $out[] = ['id' => (int)$r['id'], 'name' => $r['name'], 'cat' => 'system'];
-    foreach (db_all("SELECT region_id, MIN(region) region FROM systems WHERE region LIKE ? ESCAPE '\\' AND region_id > 0 GROUP BY region_id LIMIT 3", [$like]) as $r)
+    foreach (db_all("SELECT region_id, MIN(region) region FROM systems WHERE region LIKE ? ESCAPE '!' AND region_id > 0 GROUP BY region_id LIMIT 3", [$like]) as $r)
         $out[] = ['id' => (int)$r['region_id'], 'name' => $r['region'], 'cat' => 'region'];
     // partial names nobody here has seen: ask zKillboard, then ESI for exact names
     if (count($out) < ($full ? 15 : 6) && mb_strlen($q) >= 3) {

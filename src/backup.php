@@ -111,6 +111,7 @@ function backup_auto(): void {
     // in its own process (src/jobs/backup.php): copying tens of gigabytes takes hours, and the sync job carries on meanwhile
     if (PHP_SAPI === 'cli' && function_exists('proc_open') && !defined('WL_BACKUP_INLINE')) {
         $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+        if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);   // (without it the process can't start, and the backup ran here instead)
         $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/backup.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
         if (is_resource($p)) { unset($p); return; }
     }
