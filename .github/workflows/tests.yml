@@ -1,0 +1,50 @@
+# Runs the offline test suite on every push and pull request, on SQLite and on MariaDB (MySQL),
+# so a change that breaks either database is caught before an install updates to it.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mariadb]
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_DATABASE: wltest
+          MARIADB_USER: wl
+          MARIADB_PASSWORD: wl
+          MARIADB_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: curl, openssl, mbstring, pdo_sqlite, pdo_mysql, bz2, gd
+          coverage: none
+      - name: Lint
+        run: find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l > /dev/null
+      - name: Test on SQLite
+        if: matrix.db == 'sqlite'
+        run: php tests/run.php
+      - name: Test on MariaDB
+        if: matrix.db == 'mariadb'
+        env:
+          WRECKLOG_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=wltest;charset=utf8mb4
+          WRECKLOG_TEST_USER: wl
+          WRECKLOG_TEST_PASS: wl
+        run: php tests/run.php
