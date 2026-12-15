@@ -23,7 +23,7 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET' || u.origin !== location.origin) return;
   const file = u.pathname.split('/').pop();
   // never touch data, sign-in or downloads
-  if (/^(api|login|callback|logout|model|manifest|share|rss)\.php$/.test(file)) return;
+  if (/^(api|login|callback|logout|model|hardpoints|manifest|share|rss)\.php$/.test(file)) return;
   if (r.mode === 'navigate') {
     // fresh page when online; the last good copy (or a short notice) when not
     e.respondWith(fetch(r).then(res => { if (res.ok) { const cp = res.clone(); caches.open(SHELL).then(c => c.put('./', cp)); } return res; })

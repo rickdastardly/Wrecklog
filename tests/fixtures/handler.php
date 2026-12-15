@@ -21,6 +21,28 @@ return function (string $method, string $url, ?string $body, array $headers = []
     $rick = 825291091;
     $involves = function ($k, $col, $id) { if (($k['km']['victim'][$col] ?? 0) == $id) return true; foreach ($k['km']['attackers'] as $a) if (($a[$col] ?? 0) == $id) return true; return false; };
 
+    // CCP's client files, for the hull hardpoints: one build, its app index, a resource index listing two hulls, and a
+    // small hull file with three turret locators (and a property list before them, as real files have)
+    if ($host === 'binaries.eveonline.com') {
+        if ($path === '/eveclient_TQ.json') return ['build' => '3123456', 'protected' => false];
+        if ($path === '/eveonline_3123456.txt') return "app:/bin64/exefile.exe,aa/aa11_exefile,0,1,1\napp:/resfileindex.txt,c7/c7d3_resfileindex,0,1,1\n";
+        if ($path === '/c7/c7d3_resfileindex') return "res:/dx9/model/ship/x.gr2,11/11aa_x,0,1,1\nres:/dx9/model/spaceobjectfactory/hulls/mf4_t1.black,4f/4fe2_mf4_t1,0,1,1\nres:/dx9/model/spaceobjectfactory/hulls/cf1_t1.black,0b/0b17_cf1_t1,0,1,1\n";
+        return null;
+    }
+    if ($host === 'resources.eveonline.com') {
+        if ($path !== '/4f/4fe2_mf4_t1') return null;
+        $str = ['EveSOFDataHull', 'name', 'mf4_t1', 'isSkinned', 'locatorTurrets', 'EveSOFDataHullLocator', 'transform', 'locator_turret_1a', 'locator_turret_2a', 'locator_turret_2b'];
+        $s = pack('v', count($str)) . implode('', array_map(fn($x) => $x . "\0", $str));
+        $w = pack('v', 0);
+        $ix = array_flip($str);
+        $loc = function ($id, $name, $x, $y, $z) use ($ix) {
+            $b = pack('v', $ix['EveSOFDataHullLocator']) . pack('v', $ix['name']) . pack('v', $ix[$name]) . pack('v', $ix['transform']) . pack('g16', 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, $x, $y, $z, 1);
+            return pack('V', $id) . pack('V', strlen($b)) . $b;
+        };
+        $hull = pack('v', $ix['EveSOFDataHull']) . pack('v', $ix['name']) . pack('v', $ix['mf4_t1']) . pack('v', $ix['isSkinned']) . "\x01"
+            . pack('v', $ix['locatorTurrets']) . pack('V', 3) . $loc(2, 'locator_turret_1a', 1.5, 4.25, 10) . $loc(3, 'locator_turret_2a', -1.5, 4.25, 8) . $loc(4, 'locator_turret_2b', -2, 4, 8);
+        return pack('V', 0xB1ACF11E) . pack('V', 1) . pack('V', strlen($s)) . $s . pack('V', strlen($w)) . $w . pack('V', 1) . pack('V', strlen($hull)) . $hull;
+    }
     if ($host === 'esi.evetech.net') {
         if (preg_match('~^/killmails/(\d+)/([0-9a-f]+)/?$~', $path, $m)) { $k = $I['km'][$m[1]] ?? null; return $k && $k['zkb']['hash'] === $m[2] ? $k['km'] : null; }
         if ($path === '/universe/names' && $method === 'POST') { $out = []; foreach (json_decode($body, true) as $id) { if (isset($I['name'][$id])) $out[] = $I['name'][$id]; elseif ($id == 1000167) $out[] = ['id' => $id, 'name' => 'State War Academy', 'category' => 'corporation']; elseif ($id == 500010) $out[] = ['id' => 500010, 'name' => 'Guristas Pirates', 'category' => 'faction']; elseif ($id == 40000001) $out[] = ['id' => $id, 'name' => 'Stargate (X3-PBC)', 'category' => 'station']; } return $out; }
@@ -36,7 +58,8 @@ return function (string $method, string $url, ?string $body, array $headers = []
         if (preg_match('~^/universe/types/(\d+)$~', $path, $m)) { $t = $D['types'][$m[1]] ?? null; if (!$t) return null; $da = []; foreach ($t['attrs'] as $k => $v) if ($k !== 'cargo') $da[] = ['attribute_id' => (int)$k, 'value' => $v];
             // meta group, as ESI gives it (attribute 1692): worked out from the name for the test data
             $mg = preg_match('/ II$/', $t['name']) ? 2 : (preg_match('/^(Federation Navy|Republic Fleet|Caldari Navy|Imperial Navy|Domination|Shadow Serpentis|True Sansha|Dread Guristas|Dark Blood|Khanid Navy|Ammatar Navy|Thukker|Syndicate|ORE|Sisters|Mordu)/', $t['name']) ? 4 : (preg_match('/^(Gist|Pith|Core|Corpum|Centum|Centii|Coreli|Corelum|Corpii|Corpus|Gistii|Gistum|Pithi|Pithum)/', $t['name']) ? 6 : 0));
-            if ($mg) $da[] = ['attribute_id' => 1692, 'value' => $mg]; return ['type_id' => (int)$m[1], 'name' => $t['name'], 'group_id' => $t['group_id'], 'dogma_attributes' => $da, 'capacity' => $t['attrs']['cargo'] ?? 0]; }
+            if ($mg) $da[] = ['attribute_id' => 1692, 'value' => $mg]; return ['type_id' => (int)$m[1], 'name' => $t['name'], 'group_id' => $t['group_id'], 'dogma_attributes' => $da, 'capacity' => $t['attrs']['cargo'] ?? 0, 'radius' => 41.0, 'graphic_id' => (int)$m[1] === 585 ? 46 : ((int)$m[1] === 638 ? 2140 : 0)]; }
+        if (preg_match('~^/universe/graphics/(\d+)$~', $path, $m)) return ['46' => ['graphic_id' => 46, 'sof_hull_name' => 'mf4_t1', 'sof_race_name' => 'minmatar'], '2140' => ['graphic_id' => 2140, 'sof_hull_name' => 'gone_t1']][$m[1]] ?? null;
         if (preg_match('~^/universe/groups/(\d+)$~', $path, $m)) return isset($D['groups'][$m[1]]) ? $D['groups'][$m[1]] + ['group_id' => (int)$m[1], 'types' => array_map('intval', array_keys(array_filter($D['types'], fn($t) => $t['group_id'] == $m[1])))] : null;
         if (preg_match('~^/universe/categories/(\d+)$~', $path, $m)) return ['category_id' => (int)$m[1], 'groups' => array_map('intval', array_keys(array_filter($D['groups'], fn($g) => $g['category_id'] == $m[1])))];
         if ($path === '/wars') return [9002, 9001];

@@ -1620,7 +1620,8 @@ function layout(k) {
       const a = GRP[g].c + (j - (n - 1) / 2) * SP;
       const m = g === 'drone' ? k.drones[j] : k.fit.find(x => x.slot === g && x.ix === j);
       const o = {g, a, m: m || null, mount: null};
-      if (m && g === 'hi' && isWeapon(m)) o.mount = mount++;
+      // a turret gets a mount: the 3D view shows it where CCP's hull data puts that slot's gun. Launchers have no mount on the model
+      if (m && g === 'hi' && isWeapon(m) && !isLauncher(m)) { o.mount = mount++; o.hpSlot = j + 1; }
       if (m && /Propulsion/.test(m.group)) o.mount = 'engine';
       out.push(o);
     }
@@ -1645,10 +1646,10 @@ const iconOf = (m, s = 64) => im(pic.icon(m.id, s), s, '', 'mi');
 const META = {2: ['T2', 'Tech II'], 53: ['T2', 'Tech II'], 3: ['S', 'Storyline'], 4: ['F', 'Faction'], 52: ['F', 'Faction'], 5: ['O', 'Officer'],
   6: ['D', 'Deadspace'], 14: ['T3', 'Tech III'], 15: ['A', 'Abyssal']};
 function minfoHTML(o) {
-  if (!o) return `<div class="ic">${cur ? im(pic.icon(cur.ship.id, 64), 44, '', 'mi') : ''}</div><b>Tap a slot to inspect it</b><span class="sub">Drag to rotate the ship, pinch or scroll to zoom. Weapon slots fly the camera to their hardpoint.</span>`;
+  if (!o) return `<div class="ic">${cur ? im(pic.icon(cur.ship.id, 64), 44, '', 'mi') : ''}</div><b>Tap a slot to inspect it</b><span class="sub">Drag to rotate the ship, pinch or scroll to zoom. Turret slots fly the camera to the turret's mount.</span>`;
   if (!o.m) return `<div class="ic" style="color:var(--dim)"></div><b>Empty ${SL[o.g].toLowerCase()}</b><span class="sub">Nothing fitted.</span>`;
   const m = o.m;
-  return `<div class="ic" style="overflow:hidden">${iconOf(m)}</div><b>${m.q > 1 ? m.q + ' × ' : ''}<a href="#/item/${m.id}" title="How often this is lost, and where">${esc(m.name)}</a></b><span class="sub">${SL[o.g]} · ${META[m.meta] ? `<span class="mtn mt${m.meta}">${META[m.meta][1]}</span> · ` : ''}${esc(m.group)} · <span style="color:${m.st === 'x' ? 'var(--losst)' : 'var(--killt)'}">${m.st === 'x' ? 'Destroyed' : 'Dropped'}</span> · ${isk(m.price * m.q)} ISK${m.c ? ' · loaded with ' + esc(m.c.name) : ''}${o.mount == null ? '' : o.mount === 'engine' ? ' · engines' : ' · hardpoint ' + (o.mount + 1) + ' (approximate position)'}</span>`;
+  return `<div class="ic" style="overflow:hidden">${iconOf(m)}</div><b>${m.q > 1 ? m.q + ' × ' : ''}<a href="#/item/${m.id}" title="How often this is lost, and where">${esc(m.name)}</a></b><span class="sub">${SL[o.g]} · ${META[m.meta] ? `<span class="mtn mt${m.meta}">${META[m.meta][1]}</span> · ` : ''}${esc(m.group)} · <span style="color:${m.st === 'x' ? 'var(--losst)' : 'var(--killt)'}">${m.st === 'x' ? 'Destroyed' : 'Dropped'}</span> · ${isk(m.price * m.q)} ISK${m.c ? ' · loaded with ' + esc(m.c.name) : ''}${mountText(o)}</span>`;
 }
 function select(i) {
   sel = i; const o = slots[i];
@@ -1887,7 +1888,7 @@ async function viewKill(id) {
     <div class="pn" style="margin-top:14px" id="cmts"></div>
    </div></div>
   </div>
-  <p class="sub" style="margin:14px 0 0">3D hulls are EVE Online game assets converted to glTF by EstamelGG's EVE Model Gallery. Turrets aren't part of the hull models, so hardpoint markers are approximate. Base hull values come from CCP's static data. Fitted values are worked out in your browser by EVEShip.fit's dogma engine, with every skill at V.</p>
+  <p class="sub" style="margin:14px 0 0">3D hulls are EVE Online game assets converted to glTF by EstamelGG's EVE Model Gallery. Turrets aren't part of the hull models: the markers show where CCP's own hull data mounts each turret, and none are shown for a hull whose data can't be matched to its model. Base hull values come from CCP's static data. Fitted values are worked out in your browser by EVEShip.fit's dogma engine, with every skill at V.</p>
   </section>`;
   slots = layout(k);
   $('#ring').innerHTML = ringSVG(k); $('#hp').innerHTML = hpPips(k);
@@ -1960,6 +1961,22 @@ function setMode(m, auto) {
   if (m === '3') { if (!S) $('#glmsg').hidden = false; else load3d(); } else if (S) S.setActive(false);
   if (sel >= 0) select(sel);
 }
+/* CCP's turret mounts for a hull (hardpoints.php), fetched once per ship type */
+const hpCache = new Map();
+function hpFetch(id) {
+  if (!hpCache.has(id)) hpCache.set(id, fetch(`${document.body.dataset.assets || ''}hardpoints.php?id=${id}`).then(r => r.json()).catch(() => ({none: 'The mount data could not be loaded.'})));
+  return hpCache.get(id);
+}
+/* what the slot panel says about where a module sits on the model */
+function mountText(o) {
+  if (!o.m) return '';
+  if (o.mount === 'engine') return ' · engines';
+  if (o.g === 'hi' && isWeapon(o.m) && isLauncher(o.m)) return ' · launchers have no mount on the model';
+  if (typeof o.mount !== 'number') return '';
+  const S = sv(), h = mode === '3' && S && S.hp ? S.hp() : null;
+  if (!h) return ' · turret mount ' + o.hpSlot;
+  return h.ok ? ' · turret mount ' + o.hpSlot + ', from CCP\'s hull data' : ' · turret mount ' + o.hpSlot + ' (not shown: ' + (h.why || 'no mount data for this hull') + ')';
+}
 function load3d() {
   const S = sv(); if (!S || !cur || mode !== '3' || !$('#wheel')) return;
   const wheel = $('#wheel');
@@ -1968,11 +1985,12 @@ function load3d() {
     else S.attach(wheel);
   }
   const k = cur, g = $('#glmsg'); g.hidden = false; g.textContent = `Loading ${k.ship.name} model…`;
-  S.load({id: k.ship.id, n: slots.filter(o => typeof o.mount === 'number').length}, {
+  const mounts = slots.filter(o => typeof o.mount === 'number').sort((a, b) => a.mount - b.mount).map(o => o.hpSlot);
+  hpFetch(k.ship.id).then(hp => { if (cur !== k) return; S.load({id: k.ship.id, mounts, hp: hp.slots || null, radius: hp.radius || 0, why: hp.none || ''}, {
     onProgress: (l, t) => { if (cur === k && $('#glmsg')) g.textContent = `Loading ${k.ship.name} model… ${(l / 1048576).toFixed(1)}${t ? ' of ' + (t / 1048576).toFixed(1) : ''} MB`; },
     onDone: () => { if (cur !== k) return; g.hidden = true; if (sel >= 0) select(sel); },
     onError: () => { if (cur !== k) return; g.hidden = true; setMode('r', true); $('#m-3').disabled = true; $('#m-3').title = 'No 3D model for this hull yet'; },
-  });
+  }); });
   S.setActive(true); syncAuto();
 }
 window.addEventListener('sv-ready', () => { if (cur && $('#wheel') && mode === '3') load3d(); });
