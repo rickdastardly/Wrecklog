@@ -101,10 +101,118 @@ function entity_info(string $kind, int $id): ?array {
             db_upsert('names', $rec, ['id']);
             // what ESI said, even if the save was skipped (a page doesn't wait while the history import is writing)
             $row = array_merge(db_one('SELECT * FROM names WHERE id = ?', [$id]) ?? [], $rec);
-            if ($kind === 'corporation') kv_set("corpinfo:$id", ['members' => $d['member_count'] ?? null, 'ceo' => $d['ceo_id'] ?? null]);
+            if ($kind === 'corporation') corp_info_save($id, $d);
         }
     }
     return $row;
+}
+
+/* ---------- member counts ---------- */
+/* ESI works a corporation's member count out again about once an hour; an alliance's is the sum over its corporations
+   (ESI has no figure for the alliance itself, and zKillboard's can be months old). */
+const CORP_MEMBERS_TTL = 3600;
+const ALLY_MEMBERS_TTL = 3 * 3600;
+function corp_info_save(int $id, ?array $d): void {
+    if (!$d || !array_key_exists('member_count', $d)) return;
+    kv_set("corpinfo:$id", ['members' => $d['member_count'] === null ? null : (int)$d['member_count'], 'ceo' => $d['ceo_id'] ?? null, 'at' => time()]);
+}
+/**
+ * A corporation's member count as ESI last gave it. On a page an old one is shown while the warm job asks ESI again
+ * (bg_refresh); only a corp never asked about waits for ESI. null when ESI has never said.
+ */
+function corp_members(int $id): ?int {
+    $c = kv_get("corpinfo:$id");
+    if (!$c || ($c['at'] ?? 0) < time() - CORP_MEMBERS_TTL) {
+        if (PHP_SAPI === 'cli' || !$c) { corp_info_save($id, esi('GET', "/corporations/$id")); $c = kv_get("corpinfo:$id") ?? $c; }
+        elseif (bg_refresh("corpmem:$id")) warm_now();
+    }
+    return isset($c['members']) ? (int)$c['members'] : null;
+}
+/**
+ * An alliance's members: ['members' => pilots in all its corporations, 'corps' => how many corporations, 'missing' =>
+ * corporations ESI gave no count for (left out of the sum), 'at' => when]. A big alliance has hundreds of corporations,
+ * so a page never counts: it shows the last count and the warm job counts again (null until the first count is in).
+ */
+function ally_members(int $id): ?array {
+    $c = kv_get("allymem:$id");
+    if (!$c || ($c['at'] ?? 0) < time() - ALLY_MEMBERS_TTL) {
+        if (PHP_SAPI === 'cli') return ally_members_count($id) ?? $c;
+        if (bg_refresh("allymem:$id")) warm_now();
+    }
+    return $c ?: null;
+}
+function ally_members_count(int $id): ?array {
+    // DOTLAN counts every member corp each day: one page to read, where ESI needs a request per corporation
+    if ($r = ally_members_dotlan($id)) { kv_set("allymem:$id", $r); return $r; }
+    $corps = esi('GET', "/alliances/$id/corporations");
+    if (!is_array($corps)) return null;
+    $corps = array_values(array_unique(array_map('intval', $corps)));
+    $sum = 0; $missing = 0; $ask = []; $old = [];
+    foreach ($corps as $cid) {
+        $ci = kv_get("corpinfo:$cid");
+        if ($ci && isset($ci['members']) && ($ci['at'] ?? 0) > time() - CORP_MEMBERS_TTL) $sum += (int)$ci['members'];
+        else { $ask[$cid] = "/corporations/$cid"; $old[$cid] = $ci['members'] ?? null; }
+    }
+    $got = esi_many($ask);
+    db_batch(function () use ($got, $old, &$sum, &$missing) {
+        foreach ($got as $cid => $d) {
+            if (is_array($d) && isset($d['member_count'])) { corp_info_save($cid, $d); $sum += (int)$d['member_count']; }
+            elseif ($old[$cid] !== null) $sum += (int)$old[$cid];   // ESI didn't answer this time: the last count it gave
+            else $missing++;
+        }
+    });
+    $r = ['at' => time(), 'members' => $sum, 'corps' => count($corps), 'missing' => $missing, 'src' => 'esi'];
+    kv_set("allymem:$id", $r);
+    return $r;
+}
+/** An alliance's pilots and corporations from its DOTLAN page (evemaps.dotlan.net/alliance/<id>), or null if that fails. */
+function ally_members_dotlan(int $id): ?array {
+    $r = http_req('GET', "https://evemaps.dotlan.net/alliance/$id", ['Accept: text/html'], null, 15);
+    if ($r['status'] === 200 && preg_match('~<b>Members</b>\s*</td>\s*<td>\s*([\d,.]+)\s*</td>~i', $r['body'], $m)
+        && preg_match('~<b>Corporations</b>\s*</td>\s*<td>\s*([\d,.]+)\s*</td>~i', $r['body'], $c))
+        return ['at' => time(), 'members' => (int)preg_replace('/\D/', '', $m[1]), 'corps' => (int)preg_replace('/\D/', '', $c[1]), 'missing' => 0, 'src' => 'dotlan'];
+    wl_log("dotlan alliance $id: HTTP {$r['status']}" . ($r['status'] === 200 ? ' (no member count on the page)' : '') . ', adding up ESI instead');
+    return null;
+}
+/**
+ * GET several ESI paths, a few at a time: [key => decoded answer, or null]. When ESI says to slow down (its error
+ * limit runs low, or it answers 420 or 429), the rest are asked one by one through esi(), which waits as ESI asks.
+ */
+function esi_many(array $paths, int $atOnce = 8): array {
+    $out = array_fill_keys(array_keys($paths), null);
+    if (!$paths) return $out;
+    $one = function ($k) use ($paths, &$out) { $out[$k] = esi('GET', $paths[$k]); };
+    if (getenv('WRECKLOG_FIXTURES') || !function_exists('curl_multi_init')) { foreach (array_keys($paths) as $k) $one($k); return $out; }
+    $h = ['X-Compatibility-Date: ' . cfg('esi_compat_date', '2026-05-19'), 'Accept: application/json'];
+    $todo = array_keys($paths); $later = []; $slow = false; $live = [];
+    $mh = curl_multi_init();
+    $start = function ($k) use ($paths, $h, $mh, &$live) {
+        $ch = curl_init(ESI . $paths[$k]);
+        $hd = new ArrayObject();
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_ENCODING => '',
+            CURLOPT_USERAGENT => http_ua(), CURLOPT_HTTPHEADER => $h,
+            CURLOPT_HEADERFUNCTION => function ($c, $line) use ($hd) { $p = strpos($line, ':'); if ($p) $hd[strtolower(trim(substr($line, 0, $p)))] = trim(substr($line, $p + 1)); return strlen($line); }]);
+        curl_multi_add_handle($mh, $ch);
+        $live[spl_object_id($ch)] = [$k, $ch, $hd];
+    };
+    while ($live || ($todo && !$slow)) {
+        while (!$slow && $todo && count($live) < $atOnce) $start(array_shift($todo));
+        curl_multi_exec($mh, $running);
+        if ($running) curl_multi_select($mh, 1.0);
+        while ($info = curl_multi_info_read($mh)) {
+            $ch = $info['handle']; [$k, , $hd] = $live[spl_object_id($ch)]; unset($live[spl_object_id($ch)]);
+            $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE); $body = (string)curl_multi_getcontent($ch);
+            curl_multi_remove_handle($mh, $ch); curl_close($ch);
+            $left = $hd['x-esi-error-limit-remain'] ?? null;
+            if ($status === 420 || $status === 429 || ($left !== null && (int)$left < 30)) $slow = true;
+            if ($status >= 200 && $status < 300) $out[$k] = json_decode($body, true);
+            elseif ($status === 404) $out[$k] = null;   // a closed corporation
+            else $later[] = $k;
+        }
+    }
+    curl_multi_close($mh);
+    foreach (array_merge($later, $todo) as $k) $one($k);
+    return $out;
 }
 
 /* ---------- types, groups, systems ---------- */

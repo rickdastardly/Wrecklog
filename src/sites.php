@@ -165,7 +165,7 @@ function sites_all(): array {
     $nm = names_map(array_merge(array_column($rows, 'eid'), array_column($rows, 'requested_by')));
     return array_map(fn($s) => site_row($s) + ['ent' => $nm[(int)$s['eid']] ?? '', 'by' => $nm[(int)$s['requested_by']] ?? '', 'note' => (string)($s['note'] ?? ''),
         'theme' => site_settings($s)['theme'], 'logo' => site_logo_url($s), 'admins' => count(site_admin_ids($s)), 'visibility' => site_settings($s)['visibility'],
-        'kills' => (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.public = 1 AND ' . site_scope($s)), 'members' => (int)(kv_get('corpinfo:' . $s['eid'])['members'] ?? 0), 'approved' => (int)$s['approved']], $rows);
+        'kills' => (int)db_val('SELECT COUNT(*) FROM killmails k WHERE k.public = 1 AND ' . site_scope($s)), 'members' => (int)($s['kind'] === 'alliance' ? (ally_members((int)$s['eid'])['members'] ?? 0) : (corp_members((int)$s['eid']) ?? 0)), 'approved' => (int)$s['approved']], $rows);
 }
 
 /** SQL limiting killmails (alias k) to a board's alliance or corp. */

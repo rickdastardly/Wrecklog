@@ -61,14 +61,14 @@ if ($SITE) {
 const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
-    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters', 'admin_side', 'ally_size'];
+    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters', 'admin_side'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 $EDGE = edge_ttl($a, $u, $V, $BADMIN);   // Cloudflare's cache: see edge_ttl()
 db_page_live();
 // the reads that scan many kills (Intel, comparisons, battles, rankings, search): a person clicking around stays far
 // below this; a script pulling them in a loop is told to slow down instead of keeping the database busy for everyone
 const API_HEAVY = ['intel', 'compare', 'battle', 'battles', 'where', 'report', 'search', 'item', 'fits', 'summary', 'leaderboard', 'entity_tops',
-    'entity_kills', 'calendar', 'facts', 'ranks', 'trophies', 'war_kills', 'camp_kills', 'months', 'entity_day', 'ally_size'];
+    'entity_kills', 'calendar', 'facts', 'ranks', 'trophies', 'war_kills', 'camp_kills', 'months', 'entity_day'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && in_array($a, API_HEAVY, true) && !rate_ok('read', $u ? 'u' . $u['character_id'] : 'ip' . client_ip(), $u ? 240 : 90))
     fail('That is a lot of pages in a minute. Wait a moment and try again.', 429);
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') $GLOBALS['WL_SOFT'] = true;   // see db_soft(): reads never wait long on a busy database
@@ -198,14 +198,6 @@ try {
             $g = swr('lsum', $k, $id, 0, private_ok($k, $id, $u));
             out(isset($g['pending']) ? $g : ['src' => 'local', 'groups' => $g]);
 
-        case 'ally_size':
-            // an alliance's pilots and corps, from DOTLAN: kept 6 hours, then counted again in the background
-            $id = int_arg('id');
-            if (!entity_info('alliance', $id)) fail('Nobody by that id.', 404);
-            $z = swr('size', 'alliance', $id, 0, false);
-            // neither DOTLAN nor ESI answered: try again in 10 minutes rather than 6 hours
-            if (is_array($z) && array_key_exists('src', $z) && $z['src'] === null && ($z['at'] ?? 0) < time() - 600 && bg_refresh("size:alliance:$id:0:0")) warm_now();
-            out($z);
         case 'facts':
             $k = kind_arg(); $id = int_arg('id');
             out(swr('facts', $k, $id, 0, private_ok($k, $id, $u)));

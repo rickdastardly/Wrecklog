@@ -1229,7 +1229,7 @@ async function viewEntity(kind, id, tab) {
     <div class="act"><span class="badge priv">Only you see this view</span><a class="btn" href="login.php?alt=1">Add a character</a></div></div>` : '';
   main().innerHTML = `<div class="wrap">
    ${head}${acct ? '' : `<section class="pn ehead eh2"${(m => m ? ` style="--mark:url(${m})"` : '')(e.ally ? pic.alliance(e.ally.id, 256) : e.corp ? pic.corporation(e.corp.id, 256) : kind === 'character' ? '' : pic[kind](id, 256))}>${im(pic[kind](id, 256), 128, '', 'pic')}
-    <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}${e.members ? ` · ${n0(e.members)} members` : ''}${kind === 'alliance' ? '<span id="esize"></span>' : ''} ${vis}</div><h1>${esc(e.name)}</h1>
+    <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}<span${e.membersSrc ? ` title="${e.membersSrc === 'dotlan' ? 'From DOTLAN' : 'Added up from ESI'}, counted ${ago(e.membersAt)}"` : ''}>${e.members != null ? ` · ${n0(e.members)}${e.membersPartial ? '+' : ''} member${e.members === 1 ? '' : 's'}` : ''}${e.corps ? ` · ${n0(e.corps)} corp${e.corps === 1 ? '' : 's'}` : ''}</span> ${vis}</div><h1>${esc(e.name)}</h1>
      <div class="aff">${e.corp ? `<a href="#/corporation/${e.corp.id}">${im(pic.corporation(e.corp.id, 64), 32)}${esc(e.corp.name)}</a>` : ''}${e.ally ? `<a href="#/alliance/${e.ally.id}">${im(pic.alliance(e.ally.id, 64), 32)}${esc(e.ally.name)}</a>` : ''}</div>
      ${b && b.blurb ? `<p style="margin:10px 0 0;max-width:70ch">${esc(b.blurb)}</p>` : ''}
      <div class="etools">${ME ? `<button class="btn${e.watching ? ' pri' : ''}" id="watchb" type="button" aria-pressed="${!!e.watching}">${e.watching ? 'Watching' : 'Watch'}</button>` : ''}<button class="btn" type="button" id="elink">Copy link</button><a class="btn" href="#/compare?e=${kind}:${id}">Compare</a><a class="btn" href="${repHref(kind, id, thisMonth())}">Report</a><a class="btn" href="rss.php?kind=${kind}&id=${id}" title="RSS feed of their kills and losses">RSS</a><span class="ext"><a href="https://zkillboard.com/${kind}/${id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/${kind}/${id}" rel="noopener">EVE-KILL</a>${kind === 'character' ? `<a href="https://evewho.com/character/${id}" rel="noopener">EVEWho</a>` : ''}${kind === 'alliance' ? `<a href="https://evemaps.dotlan.net/alliance/${id}" rel="noopener">DOTLAN</a>` : ''}</span></div><div class="facts" id="facts"></div><div id="cal" class="hcal"></div></div>
@@ -1269,11 +1269,6 @@ async function viewEntity(kind, id, tab) {
   if (!acct) api('statbox', {kind, id}).then(drawStatBox).catch(() => {});
   api('calendar', {kind, id}).then(r => drawCalendar(r, kind, id)).catch(() => {});
   if (!acct) api('facts', {kind, id}).then(drawFacts).catch(() => {});
-  if (kind === 'alliance') api('ally_size', {id}).then(z => {
-    const h = $('#esize'); if (!h || z.pilots == null && z.corps == null) return;
-    h.textContent = [z.pilots != null ? ` · ${n0(z.pilots)} pilot${z.pilots === 1 ? '' : 's'}` : '', z.corps != null ? ` · ${n0(z.corps)} corp${z.corps === 1 ? '' : 's'}` : ''].join('');
-    h.title = `${z.src === 'dotlan' ? 'From DOTLAN' : 'From ESI'}, counted ${ago(z.at)}`;
-  }).catch(() => {});
   api('summary', {kind, id}).then(s => { if (!$('#sumg')) return; sumRows = s.groups; $('#sumh').textContent = s.src === 'zkb' ? 'Summary · all time · zKillboard' : `Summary · from mails stored on ${SITE}`; drawSum(); }).catch(x => { if ($('#sumg')) $('#sumg').innerHTML = `<p class="empty">${esc(x.message)}</p>`; });
 
   if ($('#mkboard')) $('#mkboard').onclick = async ev => { ev.target.disabled = true; try { await post('board_create', {kind: e.canCreate}); await loadMe(); route(); } catch (x) { ev.target.disabled = false; alert(x.message); } };
@@ -1380,7 +1375,7 @@ async function intelTab(host, kind, id, e) {
     + g(d.historyCount ?? '—', 'Corporations joined') + g(d.history && d.history[0] ? span(d.history[0].from) : '—', 'In current corp');
   else if (kind === 'corporation') rec = g(r.founded ? yrs(r.founded) : '—', r.founded ? 'Founded ' + tEVE(r.founded).slice(0, 10) : 'Age') + g(r.members != null ? n0(r.members) : '—', 'Members')
     + g(n0(d.active || 0), 'Pilots on a kill, 30 days') + g(r.ceo ? ent(r.ceo, 'character') : '—', 'CEO') + g(r.tax != null ? r.tax + '%' : '—', 'Tax rate');
-  else if (kind === 'alliance') rec = g(r.founded ? yrs(r.founded) : '—', r.founded ? 'Founded ' + tEVE(r.founded).slice(0, 10) : 'Age') + g(r.corps != null ? n0(r.corps) : '—', 'Member corporations')
+  else if (kind === 'alliance') rec = g(r.founded ? yrs(r.founded) : '—', r.founded ? 'Founded ' + tEVE(r.founded).slice(0, 10) : 'Age') + g(r.members != null ? n0(r.members) + (r.membersPartial ? '+' : '') : '—', 'Members') + g(r.corps != null ? n0(r.corps) : '—', 'Member corporations')
     + g(n0(d.active || 0), 'Pilots on a kill, 30 days') + g(r.executor ? ent(r.executor, 'corporation') : '—', 'Executor');
   const G = d.gang, pc = n => G.kills ? Math.round(n / G.kills * 100) + '%' : '—';
   const L = d.last;
@@ -1391,7 +1386,7 @@ async function intelTab(host, kind, id, e) {
   const sysList = d.systems && d.systems.length ? d.systems.map((x, i) => `<a class="trow" href="#/system/${x.id}"><span class="r">${i + 1}</span><span class="nm"><span style="color:${secC(x.sec)}">${secT(x.sec)}</span> ${esc(x.name)} <span class="grp-ship">${esc(x.region)}</span></span><span class="c num">${n0(x.n)}</span></a>`).join('') : '<p class="empty">Nothing stored.</p>';
   const side = kind === 'character' || kind === 'account'
     ? iPn('Where they fight · 180 days', sysList)
-    : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
+    : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(r.corps ?? d.corps.length)}${d.corps.length >= 200 && r.corps > d.corps.length ? ` · ${n0(d.corps.length)} shown` : ''}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
   // corps and alliances: who they fly with leads the tab
   const flies = kind === 'character' || kind === 'account' ? pilotIntelHTML(d) : (d.flies ? fliesWithHTML(d.flies, kind) : '') + fightsHTML(d.shoots, d.killedBy, ` · not their own ${kind === 'alliance' ? 'alliance' : 'corp'}`);
   host.innerHTML = `${flies}${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
