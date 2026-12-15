@@ -399,12 +399,57 @@ function activity_days(string $kind, int $id, bool $private): array {
     $since = time() - (time() % 86400) - 370 * 86400;
     $c = ent_since($c, $since);
     $out = [];
+    // a big corp or alliance (tens of thousands of mails a year): count from the index alone, see activity_days_index
+    $n = (int)db_val('SELECT COUNT(*) FROM (' . inv_sql($c, 'any') . ' LIMIT 20001) x');
+    if ($n > 20000) return activity_days_index($c, $since);
     foreach (['k' => 'kills', 'l' => 'losses'] as $f => $side)
         foreach (db_all("SELECT (k.t - (k.t % 86400)) / 86400 d, COUNT(*) n FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($c, $side) . ' GROUP BY (k.t - (k.t % 86400)) / 86400', [$since]) as $r)
             $out[(int)$r['d']][$f] = (int)$r['n'];
     $rows = [];
     foreach ($out as $d => $v) $rows[] = ['d' => $d, 'k' => $v['k'] ?? 0, 'l' => $v['l'] ?? 0];
     return $rows;
+}
+
+/**
+ * activity_days for someone with a lot of mails: reading a year of them off the disk ran a request out of time on a
+ * home server. Their index rows (which mail, which side) are enough, with the first mail id of each day (km_day_starts)
+ * to put each on its day. NPC and private mails count here too, so a day can read one or two higher than on the mails.
+ */
+function activity_days_index(array $c, int $since): array {
+    $k = $c['code'];
+    $d0 = intdiv($since, 86400); $d1 = intdiv(time(), 86400);
+    $starts = km_day_starts($d0, $d1);
+    $st = db_q('SELECT kid, r FROM inv WHERE eid IN ' . $c['in'] . ' AND r IN (' . ($k * 4) . ',' . ($k * 4 + 1) . ',' . ($k * 4 + 2) . ')'
+        . (!empty($c['floor']) ? ' AND kid >= ' . (int)$c['floor'] : '') . ' ORDER BY kid');
+    $att = []; $vic = [];
+    while ($r = $st->fetch(PDO::FETCH_NUM)) { if ((int)$r[1] === $k * 4 + 2) $vic[(int)$r[0]] = 1; else $att[(int)$r[0]] = 1; }
+    $out = [];
+    $day = function (int $kid) use ($starts) {   // the last day whose first mail is at or before this one
+        $lo = 0; $hi = count($starts) - 1; $ans = null;
+        while ($lo <= $hi) { $m = ($lo + $hi) >> 1; if ($starts[$m][1] <= $kid) { $ans = $starts[$m][0]; $lo = $m + 1; } else $hi = $m - 1; }
+        return $ans;
+    };
+    foreach ($vic as $kid => $_) if (($d = $day($kid)) !== null) $out[$d]['l'] = ($out[$d]['l'] ?? 0) + 1;
+    foreach ($att as $kid => $_) if (!isset($vic[$kid]) && ($d = $day($kid)) !== null) $out[$d]['k'] = ($out[$d]['k'] ?? 0) + 1;
+    ksort($out);
+    $rows = [];
+    foreach ($out as $d => $v) $rows[] = ['d' => $d, 'k' => $v['k'] ?? 0, 'l' => $v['l'] ?? 0];
+    return $rows;
+}
+/** The first mail id of each day from $d0 to $d1 (days since 1970), as [[day, id], …] in order. Past days are kept in kv. */
+function km_day_starts(int $d0, int $d1): array {
+    $memo = (array)kv_get('kmday', []);
+    $out = []; $new = false;
+    for ($d = $d0; $d <= $d1; $d++) {
+        if (isset($memo[$d])) { $out[] = [$d, (int)$memo[$d]]; continue; }
+        $id = db_val('SELECT id FROM killmails WHERE t >= ? AND t < ? ORDER BY t LIMIT 1', [$d * 86400, ($d + 1) * 86400]);
+        if ($id === null || $id === false) continue;
+        $out[] = [$d, (int)$id];
+        if ($d < $d1) { $memo[$d] = (int)$id; $new = true; }   // today can still gain earlier mails
+    }
+    if ($new) { $memo = array_filter($memo, fn($k) => $k >= $d1 - 800, ARRAY_FILTER_USE_KEY); db_soft(fn() => kv_set('kmday', $memo)); }
+    usort($out, fn($a, $b) => $a[1] <=> $b[1]);
+    return $out;
 }
 
 /** One day on the activity calendar: what happened, when, where, and the mails themselves. */
