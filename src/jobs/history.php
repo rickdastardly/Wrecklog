@@ -15,7 +15,6 @@ $lock = fopen(WL_ROOT . '/data/history.lock', 'c');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('history');   // Site admin › Server shows it running, and can stop it
 kv_set('cron_history_at', time());
-keep_alive('history');   // and the feed started again if it's late (src/keepalive.php)
 @set_time_limit(0);
 $budget = max(10, (int)($argv[1] ?? 50));
 // php cron/history.php 50 --recheck: check the whole history for holes again, from the newest day
@@ -69,3 +68,8 @@ if ($dt && $dt['end'] === null && (int)$dt['start'] <= time() && hist_status()['
 if (!dt_import() && !glob(WL_ROOT . '/data/history/live/*.json')) { try { inv_trash_clear(microtime(true) + 3); } catch (Throwable $e) { wl_log('history: clearing old pilot rows: ' . $e->getMessage()); } }
 if ($s['kills'] > $before['kills']) wl_log('history: ' . ($s['kills'] - $before['kills']) . ' kills stored, now back to ' . ($s['oldest'] ?? '?'));
 if (PHP_SAPI === 'cli' && in_array('-v', $argv, true)) echo json_encode(hist_status() + ['flatOut' => !empty($GLOBALS['WL_HIST_MAX']), 'jit' => function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false)], JSON_PRETTY_PRINT), "\n";
+
+// last, the feed started again if it's late (src/keepalive.php). The lock is let go first: on Windows the new process
+// would get a copy of history.lock, and keep the import out for as long as it ran.
+flock($lock, LOCK_UN); fclose($lock);
+keep_alive('history');
