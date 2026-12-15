@@ -309,13 +309,30 @@ function account_page(array $u): array {
 
 /** Kills and losses per month for the last 12 months. */
 function months(string $kind, int $id, bool $private): array {
-    $c = ent_spec($kind, $id); $in = $c['in'];
-    $pub = $private ? '' : ' AND public = 1';
-    $first = strtotime(gmdate('Y-m-01', strtotime('-11 months', strtotime(gmdate('Y-m-15')))));
-    $c = ent_since($c, $first);
-    $out = [];
+    // public view: the monthly totals the stats box and rankings use (`stat`), not a year of mails. On a big alliance
+    // that was 300,000 mails read off the disk, and the request ran out of time. (Like zKillboard, those leave NPC kills out.)
+    if ($private || !isset(STAT_KIND[$kind])) return months_from_mails(ent_spec($kind, $id), $private);
+    $out = months_empty();
+    $first = months_first();
+    $p0 = stat_month($first);
+    foreach (db_all('SELECT p, k, ki, l, li FROM stat WHERE eid = ? AND kind = ? AND p BETWEEN ? AND ?', [$id, STAT_KIND[$kind], $p0, $p0 + 11]) as $r) {
+        $m = sprintf('%04d-%02d', intdiv((int)$r['p'], 12), (int)$r['p'] % 12 + 1);
+        if (isset($out[$m])) $out[$m] = ['m' => $m, 'k' => (int)$r['k'], 'ik' => (float)$r['ki'], 'l' => (int)$r['l'], 'il' => (float)$r['li']];
+    }
+    return array_values($out);
+}
+function months_first(): int { return strtotime(gmdate('Y-m-01', strtotime('-11 months', strtotime(gmdate('Y-m-15'))))); }
+function months_empty(): array {
+    $first = months_first(); $out = [];
     for ($i = 0; $i < 12; $i++) { $m = gmdate('Y-m', strtotime("+$i months", $first)); $out[$m] = ['m' => $m, 'k' => 0, 'ik' => 0.0, 'l' => 0, 'il' => 0.0]; }
-    $pubk = $private ? '' : ' AND k.public = 1';
+    return $out;
+}
+/** The last 12 months read from the mails themselves: private views (members-only mails count) and combined accounts. */
+function months_from_mails(array $c, bool $private): array {
+    $first = months_first();
+    $c = ent_since($c, $first);
+    $out = months_empty();
+    $pubk = $private ? '' : ' AND k.public = 1 AND k.npc = 0';
     foreach (db_all('SELECT k.t, k.value FROM killmails k WHERE k.t >= ? AND ' . inv_where($c, 'kills') . $pubk, [$first]) as $r) {
         $m = gmdate('Y-m', (int)$r['t']); if (isset($out[$m])) { $out[$m]['k']++; $out[$m]['ik'] += (float)$r['value']; }
     }
@@ -360,6 +377,7 @@ function leaderboard(string $kind, int $id, string $month, bool $private): array
 }
 
 /** Top lists for an entity or for the whole site. $days 0 means everything stored. */
+const TOPS_CAP = 10000;
 function tops(?string $kind, ?int $id, int $days, bool $private): array {
     $since = $days ? time() - $days * 86400 : 0;
     $pub = $private ? '' : ' AND k.public = 1';
@@ -367,6 +385,11 @@ function tops(?string $kind, ?int $id, int $days, bool $private): array {
     $res = [];
     if ($kind) {
         $c = $since ? ent_since(ent_spec($kind, $id), $since) : ent_spec($kind, $id);
+        // a big alliance has millions of mails: these lists then come from the newest TOPS_CAP of them, found on the index
+        // alone (the mail TOPS_CAP back), so a request never reads more than that off the disk. All of them ran out of time.
+        $edge = db_val('SELECT kid FROM inv WHERE eid IN ' . $c['in'] . ' AND r IN (' . implode(',', [$c['code'] * 4, $c['code'] * 4 + 1, $c['code'] * 4 + 2]) . ')'
+            . (!empty($c['floor']) ? ' AND kid >= ' . (int)$c['floor'] : '') . ' ORDER BY kid DESC LIMIT 1 OFFSET ' . TOPS_CAP);
+        if ($edge) { $c['floor'] = (int)$edge; $res['capped'] = TOPS_CAP; }
         $kw = inv_where($c, 'kills') . " AND k.t >= ?$pub";
         $lw = inv_where($c, 'losses') . " AND k.t >= ?$pub";
         $kargs = [$since];
@@ -409,6 +432,7 @@ function tops(?string $kind, ?int $id, int $days, bool $private): array {
     }
     // resolve names
     $ent = []; $typ = [];
+    $capped = $res['capped'] ?? null; unset($res['capped']);
     foreach ($res as $key => $rows) foreach ($rows as $r) {
         if (in_array($key, ['ships', 'victims'], true)) $typ[] = $r['id'];
         elseif (!in_array($key, ['systems', 'hours'], true)) $ent[] = $r['id'];
@@ -423,6 +447,7 @@ function tops(?string $kind, ?int $id, int $days, bool $private): array {
             else { $r['name'] = $nm[$r['id']] ?? ''; $r['cat'] = db_val("SELECT cat FROM names WHERE id = ? AND cat <> 'none'", [$r['id']]); }
         }
     }
+    if ($capped) $res['capped'] = $capped;
     return $res;
 }
 
@@ -615,10 +640,14 @@ function battles(?string $kind, ?int $id, bool $private, int $days = 30): array 
     $pub = $private ? '' : ' AND public = 1';
     if ($kind) {
         $c = ent_since(ent_spec($kind, $id), $since);
-        $seed = db_all('SELECT DISTINCT k.system_id, k.t FROM killmails k WHERE k.t >= ?' . str_replace('public', 'k.public', $pub) . ' AND ' . inv_where($c, 'all') . ' ORDER BY k.t DESC LIMIT 400', [$since]);
+        // their newest 400 mails, walking the index newest first (every mail in 30 days was tens of thousands on a big
+        // alliance, and the page ran out of time), then the other mails in those systems from the oldest of them on
+        [$sf, $sw] = inv_join($c, 'any');
+        $seed = db_all("SELECT k.system_id, k.t FROM $sf WHERE $sw AND k.t >= ?" . str_replace('public', 'k.public', $pub) . ' GROUP BY i.kid ORDER BY i.kid DESC LIMIT 400', [$since]);
         if (!$seed) return [];
         $sys = array_unique(array_map(fn($r) => (int)$r['system_id'], $seed));
-        $rows = db_all('SELECT id, t, system_id, value FROM killmails WHERE t >= ?' . $pub . ' AND system_id IN (' . implode(',', $sys) . ')', [$since]);
+        $from = max($since, min(array_map(fn($r) => (int)$r['t'], $seed)) - 3600);
+        $rows = db_all('SELECT id, t, system_id, value FROM killmails WHERE t >= ?' . $pub . ' AND system_id IN (' . implode(',', $sys) . ')', [$from]);
         // the fights they were in: any of its mails at one of their moments (one pass, not every row for every fight)
         $mine = []; foreach ($seed as $s) $mine[$s['system_id'] . ':' . $s['t']] = 1;
         $hit = []; foreach ($rows as $r) if (isset($mine[$r['system_id'] . ':' . $r['t']])) $hit[(int)$r['id']] = 1;
