@@ -140,7 +140,7 @@ try {
         case 'intel':
             $k = kind_arg(); $id = int_arg('id');
             $pv = private_ok($k, $id, $u);
-            out(kv_cached("c:intel:$k:$id:" . (int)$pv, 300, fn() => intel($k, $id, $pv)));
+            out(kv_swr(intel_key($k, $id, $pv), 300, "intel:$k:$id:" . (int)$pv, fn() => intel($k, $id, $pv)));
 
         case 'pull':
             // the viewer's browser drives the first load of someone's history, a few seconds at a time
@@ -177,8 +177,8 @@ try {
 
         case 'entity_tops':
             $k = kind_arg(); $id = int_arg('id');
-            $pv = private_ok($k, $id, $u); $dy = int_arg('days');
-            out(kv_cached("c:tops:$k:$id:$dy:" . (int)$pv, 300, fn() => tops($k, $id, $dy, $pv)));
+            $pv = private_ok($k, $id, $u); $dy = min(int_arg('days'), 3650);
+            out(kv_swr(tops_key($k, $id, $dy, $pv), 300, "tops:$k:$id:$dy:" . (int)$pv, fn() => tops($k, $id, $dy, $pv)));
 
         case 'summary':
             $k = kind_arg(); $id = int_arg('id');
