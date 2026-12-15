@@ -85,6 +85,7 @@ return function (string $method, string $url, ?string $body, array $headers = []
     if ($host === 'api.github.com') {
         $gh = "$dir/_gh";
         if (preg_match('~^/repos/[\w.-]+/[\w.-]+/commits/main$~', $path)) { $h = trim((string)@file_get_contents("$gh/head")); return $h ? ['sha' => $h, 'commit' => ['message' => "Release $h\n\nbody", 'committer' => ['date' => '2026-12-05T20:00:00Z']]] : null; }
+        if (preg_match('~/compare/e{40}\.\.\.~', $path)) return ['__status' => 404];   // an installed commit the branch no longer has (history rewritten)
         if (preg_match('~/compare/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$~', $path, $m)) return ['ahead_by' => 2, 'commits' => [
             ['sha' => $m[2], 'commit' => ['message' => 'Second change', 'committer' => ['date' => '2026-12-05T20:00:00Z'], 'author' => ['name' => 'Sam']]],
             ['sha' => str_repeat('c', 40), 'commit' => ['message' => "First change\nmore", 'committer' => ['date' => '2026-12-05T19:00:00Z'], 'author' => ['name' => 'Sam']]]],

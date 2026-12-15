@@ -49,9 +49,13 @@ function upd_check(bool $force = false, ?string $root = null): array {
         $head = upd_gh("/repos/$repo/commits/" . rawurlencode($br));
         $s['head'] = ['sha' => $head['sha'], 'date' => strtotime($head['commit']['committer']['date'] ?? 'now'), 'msg' => strtok((string)($head['commit']['message'] ?? ''), "\n")];
         $inst = upd_installed($root);
-        $s['ahead'] = null; $s['commits'] = []; $s['rebuild'] = false; $s['setup'] = false;
+        $s['ahead'] = null; $s['commits'] = []; $s['rebuild'] = false; $s['setup'] = false; $s['noCompare'] = false;
         if ($inst['sha'] && $inst['sha'] !== $head['sha']) {
-            $cmp = upd_gh("/repos/$repo/compare/{$inst['sha']}...{$head['sha']}");
+            // the list of changes is only for show: if GitHub can't compare (the installed commit is gone, as after the
+            // branch's history was rewritten: "No common ancestor"), the update is still offered and installs the whole
+            // newest copy as usual, just without the list
+            try { $cmp = upd_gh("/repos/$repo/compare/{$inst['sha']}...{$head['sha']}"); if (!is_array($cmp)) $cmp = []; }
+            catch (Throwable $e) { $cmp = []; $s['noCompare'] = true; wl_log('update: could not list the changes (' . $e->getMessage() . '); offering the full update'); }
             $s['ahead'] = (int)($cmp['ahead_by'] ?? 0);
             foreach (array_reverse($cmp['commits'] ?? []) as $c) $s['commits'][] = ['sha' => substr($c['sha'], 0, 7), 'msg' => strtok((string)$c['commit']['message'], "\n"),
                 'date' => strtotime($c['commit']['committer']['date'] ?? 'now'), 'by' => $c['commit']['author']['name'] ?? ''];
