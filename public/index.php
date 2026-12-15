@@ -61,9 +61,12 @@ $logo = $hp ? ($hp['logo'] ?: 'https://images.evetech.net/' . ($hp['kind'] === '
 $look = $hp ? $hp['look'] : look_body(main_look());
 // the visitor's own theme from Display settings (a cookie), if it's a free one or they have unlocked the faction themes.
 // It replaces the site's colours for them; the background picture stays as the site's admins chose it.
-if ($pt = viewer_theme($hs ? board_viewer($hs) : current_user())) {
+// Their own animated scene too. Both can be saved on their login, so they follow them to every board.
+$who = $hs ? board_viewer($hs) : current_user();
+$pt = viewer_theme($who); $ps = viewer_scene($who);
+if ($pt || $ps !== null) {
     $raw = $hs ? site_settings($hs) : main_look();
-    $look = look_body(['theme' => $pt, 'accent' => ''] + $raw);
+    $look = look_body(($pt ? ['theme' => $pt, 'accent' => ''] : []) + ($ps !== null ? ['scene' => $ps] : []) + $raw);
 }
 $tfont = THEME_FONTS[$look['theme']] ?? '';
 // the main site's icon: an uploaded one from Site admin, or Wrecklog's own (a wreck with loot in it)
@@ -122,7 +125,7 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
 <link rel="icon" href="<?= $icon ? htmlspecialchars($icon) : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 5h13l-2.5 4 3.5 2 1.5-3.5L27 10v17H5z' fill='none' stroke='%23c8d0d7' stroke-width='2.4' stroke-linejoin='round'/%3E%3Crect x='11' y='14' width='10' height='9' fill='%235fb4d6'/%3E%3C/svg%3E" ?>">
 <script type="importmap" nonce="<?= $nonce ?>">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
-<body<?= clean_urls() ? ' data-clean="1"' : '' ?> data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
+<body<?= clean_urls() ? ' data-clean="1"' : '' ?> data-theme="<?= htmlspecialchars($look['theme']) ?>"<?= !empty($look['scene']) ? ' data-scene="' . htmlspecialchars($look['scene']) . '"' : '' ?><?= $look['style'] ? ' style="' . htmlspecialchars($look['style']) . '"' : '' ?> class="<?= trim(($hp ? 'hosted ' : '') . $look['class']) ?>"<?= $hp ? ' data-assets="' . $A . '" data-site="' . htmlspecialchars(json_encode($hp, JSON_UNESCAPED_SLASHES)) . '"' : '' ?>>
 <div id="bgl" aria-hidden="true"></div><?php if ($dtd = dt_get()): /* planned downtime, or the owner looking round during it: app.js shows a notice */ ?><script type="application/json" id="wldt" nonce="<?= $nonce ?>"><?= json_encode(['start' => (int)$dtd['start'], 'end' => $dtd['end'], 'reason' => $dtd['reason'], 'import' => !empty($dtd['import']), 'down' => dt_active()], JSON_HEX_TAG | JSON_HEX_AMP) ?></script><?php endif ?><a class="skip" href="#main">Skip to content</a>
 <header class="top">
  <div class="wrap">

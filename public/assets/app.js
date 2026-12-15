@@ -564,10 +564,27 @@ const BTABS = [['', 'Overview'], ['branding', 'Look'], ['front', 'Front page'], 
 let boardLook = null, admTab = '';
 // which backdrop ships have a cut-out (id → version) and each scene's light colour, filled in by the look editor
 const SHIP_CUT = {}, BG_TINTS = {};
+/** A scene setting: 'theme' (the theme's own), a scene's key, or '' (none). true/false came from before 1.59. */
+const animPick = v => v === true || v == null ? 'theme' : v === false ? '' : String(v);
+/** The scene a pick shows on a theme (anim_resolve in looks.php): Photon's for themes without one. */
+const animKey = (list, pick, theme) => { const k = pick === 'theme' ? theme : pick; return (list || []).some(s => s.k === k) ? k : 'photon'; };
+const animThumb = (list, k) => ((list || []).find(s => s.k === k) || {}).thumb || '';
+const animName = (list, k) => ((list || []).find(s => s.k === k) || {}).name || k;
+/**
+ * Tiles for the animated scenes, each with CCP's screenshot: lead = tiles to put first, as [value, label, picture or '',
+ * small note, text in place of a picture]; cur = the value picked (marked Active); lockd(value) = a supporter scene.
+ */
+function animTiles(name, list, cur, lockd, lead) {
+  const tile = (k, label, thumb, note, ph) => { const lk = lockd(k), on = k === cur;
+    return `<label class="bgt anm${lk ? ' lck' : ''}${on ? ' on' : ''}"${lk ? ' title="Supporter scene"' : ''}><input type="radio" name="${name}" value="${esc(k)}" ${on ? 'checked' : ''}${lk ? ' disabled' : ''}>`
+      + (thumb ? `<img src="${esc(thumb)}" width="160" height="90" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<i class="anph" aria-hidden="true">${esc(ph || '')}</i>`)
+      + `<span>${esc(label)}${note ? ` <small>${esc(note)}</small>` : ''}</span>${on ? '<b class="bgpos">Active</b>' : ''}${lk ? LOCK_SVG : ''}</label>`; };
+  return `<div class="bgs anims" role="radiogroup" aria-label="Animated scene">${lead.map(t => tile(...t)).join('')}${(list || []).map(s => tile(s.k, s.name, s.thumb)).join('')}</div>`;
+}
 /** Show a look on this page right now (same rules as look_body in looks.php). Put back on leaving if it isn't saved. */
 function lookPreview(L) {
   const b = document.body, base = b.dataset.assets || '';
-  if (!boardLook) { boardLook = {t: b.dataset.theme, s: b.getAttribute('style') || '', c: b.className}; addEventListener('hashchange', lookRestore, {once: true}); }
+  if (!boardLook) { boardLook = {t: b.dataset.theme, s: b.getAttribute('style') || '', c: b.className, sc: b.dataset.scene || ''}; addEventListener('hashchange', lookRestore, {once: true}); }
   b.dataset.theme = L.theme; b.setAttribute('style', ''); themeFont(L.theme);
   const set = (k, v) => b.style.setProperty(k, v);
   if (L.theme === 'custom') { const c = L.custom;
@@ -579,7 +596,9 @@ function lookPreview(L) {
   const abs = p => new URL(base + p, document.baseURI).href;
   const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg?r=3`)}')`;
   b.classList.remove('has-bg', 'bg-ship', 'bg-cut', 'bg-ship2', 'bg-cut2');
-  b.classList.toggle('thscene', L.scene !== false); sceneSync();
+  const pk = animPick(L.scene); b.classList.toggle('thscene', pk !== '');
+  if (pk && pk !== 'theme') b.dataset.scene = pk; else delete b.dataset.scene;
+  sceneSync();
   if (g.kind !== 'none') {
     b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
     if (g.kind === 'scene') set('--bgimg', scene(g.id));
@@ -607,9 +626,9 @@ const LOOK_BC = (() => { try { return new BroadcastChannel('wl-look'); } catch (
 function lookShare(L) { try { LOOK_BC && LOOK_BC.postMessage({host: location.host, look: JSON.parse(JSON.stringify(L))}); } catch (e) {} }
 if (LOOK_BC) LOOK_BC.onmessage = e => {
   if (!e.data || e.data.host !== location.host || !e.data.look) return;
-  const keep = boardLook; boardLook = null; lookPreview(e.data.look); boardLook = keep && {t: document.body.dataset.theme, s: document.body.getAttribute('style') || '', c: document.body.className};
+  const keep = boardLook; boardLook = null; lookPreview(e.data.look); boardLook = keep && {t: document.body.dataset.theme, s: document.body.getAttribute('style') || '', c: document.body.className, sc: document.body.dataset.scene || ''};
 };
-function lookRestore() { if (boardLook) { const b = document.body; b.dataset.theme = boardLook.t; b.setAttribute('style', boardLook.s); b.className = boardLook.c; boardLook = null; sceneSync(); } }
+function lookRestore() { if (boardLook) { const b = document.body; b.dataset.theme = boardLook.t; b.setAttribute('style', boardLook.s); b.className = boardLook.c; if (boardLook.sc) b.dataset.scene = boardLook.sc; else delete b.dataset.scene; boardLook = null; sceneSync(); } }
 
 /**
  * The look editor, used by Site admin (main site) and each board's admin panel.
@@ -621,10 +640,12 @@ function lookEditor(host, d, save, upload, cutter) {
   Object.assign(THEME_FONT, d.fonts || {});
   // faction themes are for supporters: shown, but locked, unless this admin has unlocked them (or the board already uses one)
   const locked = k => !d.unlocked && d.free && k !== 'custom' && !d.free.includes(k) && k !== d.look.theme;
+  // the same for the animated scenes: each is locked like its theme (Match the theme and Off never are)
+  const sLocked = k => k !== '' && k !== 'theme' && !d.unlocked && d.free && !d.free.includes(k) && k !== animPick(d.look.scene);
   const base = document.body.dataset.assets || '';
   const sw = k => k === 'custom' ? [L.custom.bg, L.custom.pa, L.custom.ac] : (THEME_SW[k] || THEME_SW.wrecklog);
   const draw = () => {
-    const g = L.bg;
+    const g = L.bg, pk = animPick(L.scene), shown = pk ? animKey(d.anim, pk, L.theme) : '';
     host.innerHTML = `<form class="form pn lookf"><div class="ph">Theme</div><div class="bpad">
       <div class="themes" role="radiogroup" aria-label="Theme">${[...Object.entries(d.themes), ['custom', 'Your own colours']].map(([k, l]) => `<label class="thm${locked(k) ? ' lck' : ''}"${locked(k) ? ' title="Supporter theme"' : ''}><input type="radio" name="theme" value="${k}" ${L.theme === k ? 'checked' : ''}${locked(k) ? ' disabled' : ''}><span class="sw">${sw(k).map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(l)}</span>${locked(k) ? LOCK_SVG : ''}</label>`).join('')}</div>
       ${Object.keys(d.themes).some(locked) ? `<p class="hint">Locked themes are for supporters. ${esc(d.how || '')}</p>` : ''}
@@ -632,8 +653,12 @@ function lookEditor(host, d, save, upload, cutter) {
         <p class="hint">Text stays the same light grey, so the background and panels need to stay dark enough to read it.</p><p class="cwarn" role="status">${esc(lookProblem(L.custom))}</p>`
       : `<label class="ck"><input type="checkbox" name="own" ${L.accent ? 'checked' : ''}> Use my own accent colour</label>${L.accent ? `<label class="acc">Accent colour<input type="color" name="accent" value="${L.accent}"></label>` : ''}`}</div>
       <div class="ph">Background</div><div class="bpad">
-      <label class="ck"><input type="checkbox" name="scn" ${L.scene !== false ? 'checked' : ''}> Animated EVE backdrop</label>
-      <p class="hint">${L.scene !== false ? "The theme's official EVE Online scene, slowly drifting, with ships fighting, cynos lighting and jumps behind the page, as on EVE-Skillsheet. It covers the picture below; visitors who turn it off in Display settings see that picture instead." : 'Off: the picture below shows behind the page.'}</p>
+      <h4 class="bgg">Animated EVE scene</h4>
+      <p class="hint">CCP's official screenshot for each faction, slowly drifting, with ships fighting, cynos lighting and jumps behind the page, as on EVE-Skillsheet. ${shown ? `Showing now: <b>${esc(animName(d.anim, shown))}</b>.` : 'Off: the picture below shows instead.'}</p>
+      ${animTiles('scn', d.anim, pk, sLocked, [['theme', 'Match the theme', animThumb(d.anim, animKey(d.anim, 'theme', L.theme)), animName(d.anim, animKey(d.anim, 'theme', L.theme)), ''], ['', 'Off', '', '', 'No animation']])}
+      ${(d.anim || []).some(s => sLocked(s.k)) ? `<p class="hint">Locked scenes are for supporters. ${esc(d.how || '')}</p>` : ''}
+      <h4 class="bgg">${pk ? 'Still picture' : 'Background picture'}</h4>
+      <p class="hint">${pk ? 'Under the animated scene: visitors who turn animation off in Display settings see this instead.' : 'Shows behind the page.'}</p>
       <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg?r=3" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
       ${g.kind === 'ship' ? `<p class="hint">${cutter ? 'Ship' : "Ship, from CCP's image server"}</p><p class="hint">Pick one ship, or two to have them face each other across the page. The first sits on the right, the second on the left.</p><p class="hint cutm" role="status"></p>
@@ -647,7 +672,7 @@ function lookEditor(host, d, save, upload, cutter) {
       <div class="row"><button class="btn pri" type="submit">Save look</button><span class="msg" role="status"></span></div></div></form>`;
     const f = $('form', host);
     $$('input[name=theme]', f).forEach(r => r.onchange = () => { L.theme = r.value; if (r.value !== 'custom' && !L.accent) {} lookPreview(L); draw(); });
-    if (f.scn) f.scn.onchange = () => { L.scene = f.scn.checked; lookPreview(L); draw(); };
+    $$('input[name=scn]', f).forEach(r => r.onchange = () => { L.scene = r.value; lookPreview(L); draw(); });
     if (f.own) f.own.onchange = () => { L.accent = f.own.checked ? (THEME_SW[L.theme] || THEME_SW.wrecklog)[2] : ''; lookPreview(L); draw(); };
     if (f.accent) f.accent.oninput = () => { L.accent = f.accent.value; lookPreview(L); };
     $$('.cust input[type=color]', f).forEach(i => i.oninput = () => { L.custom[i.name.slice(2)] = i.value; i.nextElementSibling.textContent = i.value; $('.cwarn', f).textContent = lookProblem(L.custom); lookPreview(L); });
@@ -669,7 +694,7 @@ function lookEditor(host, d, save, upload, cutter) {
       if (file.size > 6291456) { m.textContent = 'That file is over 6 MB.'; return; }
       const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { const nl = await upload(rd.result); L.bg = nl.bg; lookPreview(L); boardLook = null; lookShare(L); draw(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
     f.onsubmit = async e => { e.preventDefault(); const m = $('.row .msg', f); m.textContent = 'Saving…';
-      const body = {theme: L.theme, scene: L.scene !== false, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, id2: L.bg.id2 || '', scene: L.bg.scene, dim: L.bg.dim}};
+      const body = {theme: L.theme, scene: animPick(L.scene), accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, id2: L.bg.id2 || '', scene: L.bg.scene, dim: L.bg.dim}};
       if (L.theme === 'custom') body.custom = L.custom;
       // keep the look from the moment Save is pressed, so leaving before the answer comes back doesn't undo it
       const was = boardLook; boardLook = null;
@@ -2566,7 +2591,7 @@ function drawAcct() {
   box.addEventListener('click', e => { if (e.target.closest('a')) box.hidden = true; });
 }
 async function loadMe() {
-  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = (HOSTED ? HOSTED.name : m.site) || 'Wrecklog'; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; MYTH = m.themes || null; if (MYTH) Object.assign(THEME_FONT, MYTH.fonts || {}); } catch (e) { ME = null; }
+  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = (HOSTED ? HOSTED.name : m.site) || 'Wrecklog'; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; MYTH = m.themes || null; if (MYTH) { Object.assign(THEME_FONT, MYTH.fonts || {}); MYTH.siteTheme = HOSTED ? HOSTED.theme : m.theme; MYTH.siteScene = m.siteScene; } } catch (e) { ME = null; }
   drawAcct();
 }
 
@@ -2802,24 +2827,54 @@ const DSP_OPTS = [
   ['hc', 'Contrast', [['', 'Standard'], ['1', 'High contrast']], 'Brighter text and lines, and solid panels over any background picture.'],
   ['tz', 'Times', [['', 'EVE time'], ['local', 'My local time']], 'Kill times and dates. Charts of busy hours stay in EVE time.'],
   ['dense', 'Kill lists', [['', 'Comfortable'], ['1', 'Compact']]],
-  ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]],
-  ['nosc', 'Animated backdrop', [['', 'On'], ['1', 'Off']], "The theme's EVE Online scene with ships fighting behind the page. Off shows the site's own background instead."]];
-/* each visitor's own theme: a cookie, so the server can check it's one they may use before it draws the page */
-const myTheme = () => (document.cookie.match(/(?:^|;\s*)wl_theme=([\w-]+)/) || [])[1] || '';
-function setMyTheme(t) {
-  document.cookie = t ? `wl_theme=${t}; path=/; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}` : 'wl_theme=; path=/; max-age=0; samesite=lax';
-  location.reload();   // the page head brings the theme's fonts and the server checks the pick
+  ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]]];
+/* each visitor's own theme and animated scene. Kept in cookies, so the server can check they may use them before it
+   draws the page, and for a logged-in pilot on their login too (my_look in supporters.php), so they follow them to every
+   page, browser and board. Picking previews at once; Save keeps it. */
+const ckGet = n => (document.cookie.match(new RegExp(`(?:^|;\\s*)${n}=([\\w-]+)`)) || [])[1] || '';
+const ckSet = (n, v) => { document.cookie = v ? `${n}=${v}; path=/; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}` : `${n}=; path=/; max-age=0; samesite=lax`; };
+let DSPSEL = {}, DSPWAS = null;   // the unsaved pick, and the page as it was before the preview
+const dspMine = () => { const T = MYTH || {}; return T.mine || {theme: ckGet('wl_theme'), scene: ckGet('wl_scene') || (dspGet().nosc ? 'off' : '')}; };
+const dspPick = () => { const m = dspMine(); return {theme: DSPSEL.theme ?? m.theme, scene: DSPSEL.scene ?? m.scene}; };
+function dspPreview() {
+  const T = MYTH; if (!T) return;
+  const b = document.body, p = dspPick();
+  if (!DSPWAS) DSPWAS = {t: b.dataset.theme, c: b.className, sc: b.dataset.scene || '', nosc: document.documentElement.classList.contains('nosc')};
+  const t = p.theme || T.siteTheme || DSPWAS.t; b.dataset.theme = t; themeFont(t);
+  // '' = as the site has it; 'off' = none; 'theme' = the theme's own; or one by name
+  const s = p.scene === '' ? animPick(T.siteScene) : p.scene === 'off' ? '' : p.scene;
+  b.classList.toggle('thscene', s !== ''); if (s && s !== 'theme') b.dataset.scene = s; else delete b.dataset.scene;
+  if (p.scene !== '') document.documentElement.classList.remove('nosc'); else document.documentElement.classList.toggle('nosc', !!DSPWAS.nosc);
+  sceneSync();
+}
+function dspUndo() {   // closed without saving: back to how the page was
+  if (!DSPWAS) return; const b = document.body;
+  b.dataset.theme = DSPWAS.t; b.className = DSPWAS.c; if (DSPWAS.sc) b.dataset.scene = DSPWAS.sc; else delete b.dataset.scene;
+  document.documentElement.classList.toggle('nosc', DSPWAS.nosc); themeFont(DSPWAS.t); DSPWAS = null; DSPSEL = {}; sceneSync();
+}
+async function dspSave() {
+  const T = MYTH, p = dspPick(), m = $('#dspm');
+  if (T && T.login) { m.textContent = 'Saving…'; try { await post(HOSTED ? 'b_my_look' : 'my_look', p); } catch (x) { m.textContent = x.message; return; } }
+  ckSet('wl_theme', p.theme); ckSet('wl_scene', p.scene);
+  const d = dspGet(); if (d.nosc) { delete d.nosc; try { localStorage.setItem('wl-display', JSON.stringify(d)); } catch (x) {} }
+  DSPWAS = null; location.reload();   // the page head brings the theme's fonts, and the server checks the pick
 }
 function dspThemes() {
   const T = MYTH; if (!T) return '';
-  const cur = myTheme(), lockd = k => !T.unlocked && !T.free.includes(k), who = ME || BME;
-  const isk = n0(T.isk / 1e6) + 'm ISK';
+  const p = dspPick(), cur = p.theme, lockd = k => !T.unlocked && !T.free.includes(k), who = ME || BME;
+  const sLockd = k => !['', 'theme', 'off'].includes(k) && lockd(k);
+  const isk = n0(T.isk / 1e6) + 'm ISK', mineK = animKey(T.anim, 'theme', cur || T.siteTheme || document.body.dataset.theme);
   const how = T.unlocked ? `Thank you for supporting ${esc(SITE)}: every theme is yours.`
     : `Faction themes unlock when you give ${isk} in game to <b translate="no">${esc(T.to || 'the site admin')}</b>, in one go or a few. ${T.wallet ? "It's picked up within the hour." : 'The site admin then unlocks them for you.'} ${who ? 'Any character on your login counts.' : `<a href="login.php?next=${encodeURIComponent(HASH() || '#/')}">Log in</a> with the character that gave, or one linked to it.`}`;
+  const changed = DSPSEL.theme !== undefined || DSPSEL.scene !== undefined;
   return `<fieldset><legend>Theme</legend><div class="themes dthm" role="radiogroup" aria-label="Theme">
     <label class="thm"><input type="radio" name="wlth" value="" ${cur === '' || (lockd(cur) && cur) ? 'checked' : ''}><span class="sw"><i style="background:var(--bg)"></i><i style="background:var(--pa)"></i><i style="background:var(--ac)"></i></span><span>Site default</span></label>
     ${Object.entries(T.list).map(([k, l]) => `<label class="thm${lockd(k) ? ' lck' : ''}"${lockd(k) ? ' title="Supporter theme"' : ''}><input type="radio" name="wlth" value="${k}" ${cur === k && !lockd(k) ? 'checked' : ''}${lockd(k) ? ' disabled' : ''}><span class="sw">${(THEME_SW[k] || THEME_SW.wrecklog).map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(l)}</span>${lockd(k) ? LOCK_SVG : ''}</label>`).join('')}</div>
-    <p class="hint">${how}</p></fieldset>`;
+    <p class="hint">${how}</p></fieldset>
+    <fieldset><legend>Animated backdrop</legend><p class="hint">CCP's EVE Online scene for a faction, with ships fighting behind the page.</p>
+    ${animTiles('wlsc', T.anim, p.scene, sLockd, [['', "The site's", '', '', 'As the site has it'], ['theme', 'Match my theme', animThumb(T.anim, mineK), animName(T.anim, mineK), ''], ['off', 'Off', '', '', 'No animation']])}</fieldset>
+    <div class="row"><button class="btn pri" type="button" id="dsps">${changed ? 'Save' : 'Saved'}</button><span class="msg" id="dspm" role="status"></span></div>
+    <p class="hint">${T.login ? 'Saved on your login: your theme and backdrop follow you to every page and every board, in any browser.' : `Saved in this browser. <a href="login.php?next=${encodeURIComponent(HASH() || '#/')}">Log in</a> to keep them on every board and every browser.`}</p>`;
 }
 const dspGet = () => { try { return JSON.parse(localStorage.getItem('wl-display') || '{}') || {}; } catch (x) { return {}; } };
 function dspApply(d) {
@@ -2835,7 +2890,7 @@ function openDisplay() {
     document.body.insertAdjacentHTML('beforeend', `<dialog id="dspd" class="dspd" aria-labelledby="dspt"><form method="dialog" class="pn">
       <div class="ph" id="dspt">Display settings<span class="sp"></span><button class="btn" value="close" style="min-height:30px">Done</button></div>
       <div class="dspbody">
-       <p class="sub">For you only, saved in this browser. Unless you pick a theme of your own, ${esc(SITE)}'s colours stay as its admins chose them; its background picture always does.</p>
+       <p class="sub">For you only. Text size and the rest are saved in this browser as you pick them; your theme and animated backdrop once you press Save. Unless you pick your own, ${esc(SITE)}'s stay as its admins chose them.</p>
        <fieldset><legend>Language</legend><select name="lang" id="dspl" aria-label="Language">${LANGS.map(([v, l]) => `<option value="${v}"${v ? ' translate="no"' : ''}>${l}</option>`).join('')}</select><p class="hint">Ship, item and place names stay in English, as EVE gives them.</p></fieldset>
        <div id="dspth"></div>
        ${DSP_OPTS.map(([k, label, opts, hint]) => `<fieldset><legend>${label}</legend><div class="dseg">${opts.map(([v, l]) => `<label><input type="radio" name="${k}" value="${v}"><span>${l}</span></label>`).join('')}</div>${hint ? `<p class="hint">${hint}</p>` : ''}</fieldset>`).join('')}
@@ -2846,14 +2901,15 @@ function openDisplay() {
     const sync = () => { const d = dspGet(); for (const [k] of DSP_OPTS) for (const r of $$(`input[name=${k}]`, dlg)) r.checked = (d[k] || '') === r.value; $('#dspl').value = d.lang || ''; $('#dspth').innerHTML = dspThemes(); $('#dspx').innerHTML = `<span>Example time:</span> <span translate="no">${tEVE(Date.now() / 1000)} ${TZ()}</span>`; };
     dlg.addEventListener('change', e => {
       if (!e.target.name) return;
-      if (e.target.name === 'wlth') { setMyTheme(e.target.value); return; }
+      if (e.target.name === 'wlth' || e.target.name === 'wlsc') { DSPSEL[e.target.name === 'wlth' ? 'theme' : 'scene'] = e.target.value; dspPreview(); sync(); return; }
       const d = dspGet(), was = d.tz; if (e.target.value) d[e.target.name] = e.target.value; else delete d[e.target.name];
       try { localStorage.setItem('wl-display', JSON.stringify(d)); } catch (x) {}
       if (e.target.name === 'lang') { location.reload(); return; }   // the page head picks the words up again
       dspApply(d); sync(); if ((d.tz || '') !== (was || '')) route();
     });
     $('#dspr').onclick = () => { const lang = dspGet().lang; try { localStorage.removeItem('wl-display'); if (lang) localStorage.setItem('wl-display', JSON.stringify({lang})); } catch (x) {} const was = document.documentElement.dataset.tz; dspApply({}); sync(); if (was) route(); };
-    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); if (e.target.id === 'dsps') dspSave(); });
+    dlg.addEventListener('close', dspUndo);
     dlg.sync = sync;
   }
   dlg.sync(); dlg.showModal();
