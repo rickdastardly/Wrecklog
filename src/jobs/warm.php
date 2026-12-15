@@ -3,8 +3,8 @@
 // background, so the next visitor gets the fresh one and nobody waits. One at a time.
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = fopen(WL_ROOT . '/data/warm.lock', 'c');
-if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
+$lock = job_lock('warm');   // one at a time (src/serverstats.php)
+if (!$lock) exit(0);
 job_start('warm');   // Site admin › Server shows it running, and can stop it
 @set_time_limit(300);
 $until = microtime(true) + 240;

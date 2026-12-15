@@ -43,6 +43,13 @@ ok($u && (int)$u['character_id'] === 825291091, 'login verifies the signed JWT a
 ok($u && $u['is_admin'] == 1, 'first user is site admin');
 ok(unseal($u['refresh']) === 'refresh-825291091', 'refresh token stored encrypted and readable');
 ok(sso_verify('a.b.c') === null, 'garbage token rejected');
+$sdown = sso_access_for(['character_id' => 1, 'refresh' => seal('down-1')]); $srev = sso_access_for(['character_id' => 1, 'refresh' => seal('revoked-1')]);
+db_q('UPDATE users SET refresh = ? WHERE character_id = ?', [seal('down-825291091'), 825291091]);
+sso_access_for(db_one('SELECT * FROM users WHERE character_id = 825291091')); $kept = db_val('SELECT refresh FROM users WHERE character_id = 825291091') !== null;
+db_q('UPDATE users SET refresh = ? WHERE character_id = ?', [seal('revoked-825291091'), 825291091]);
+sso_access_for(db_one('SELECT * FROM users WHERE character_id = 825291091')); $cleared = db_val('SELECT refresh FROM users WHERE character_id = 825291091') === null;
+db_q('UPDATE users SET refresh = ? WHERE character_id = ?', [$u['refresh'], 825291091]);
+ok($sdown === null && $srev === null && $kept && $cleared, 'a pilot\'s token is kept while EVE\'s login is down, and thrown away only when EVE refuses it');
 $bad = sso_token(['grant_type' => 'authorization_code', 'code' => 'good'])['access_token'];
 $p = explode('.', $bad); $c = json_decode(b64url($p[1]), true); $c['name'] = 'Forged';
 ok(sso_verify($p[0] . '.' . rtrim(strtr(base64_encode(json_encode($c)), '+/', '-_'), '=') . '.' . $p[2]) === null, 'tampered token rejected');
@@ -1502,12 +1509,39 @@ ok($e1 === 120 && $e2 === 0 && $e3 === 0 && $e4 === 0 && $e5 === 0 && $e6 === 0 
     && str_contains(file_get_contents("$root/public/assets/app.js"), "...(ME || BME ? {u: 1} : {})"),
     'Cloudflare may keep public answers for logged-out visitors only: never for anyone logged in (who ask at another address), never "me", never with a cookie');
 // Site admin can stop a stuck job: the request is carried out by the next job to start
-$jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
-file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 4000]));
+// (a stand-in job: a process that holds the job's lock, as a real one does, and waits)
+$fakeJob = fn(string $name) => proc_open([PHP_BINARY, '-r', '$f = fopen(' . var_export(job_lock_file($name), true) . ', "c"); flock($f, LOCK_EX); sleep(60);'], [], $jpipes);
+$jp = $fakeJob('sync'); $jpid = proc_get_status($jp)['pid']; usleep(300000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 1000, 'host' => job_host()]));
 $jr = job_running(); job_stop_request('sync'); $jstopping = job_running()['sync']['stopping'] ?? false;
 job_stops(); usleep(300000); $jgone = !proc_get_status($jp)['running'];
 ok(($jr['sync']['pid'] ?? 0) === $jpid && $jstopping && $jgone && !isset(job_running()['sync']) && str_contains(file_get_contents("$root/src/jobs/sync.php"), "job_start('sync')")
     && str_contains(file_get_contents("$root/public/api.php"), "case 'admin_job'"), 'Site admin shows a stuck job running and can stop it (the next job to start ends it)');
+@proc_close($jp);
+// a process a job starts never keeps the job's lock: the backup the sync started kept the sync from running for hours
+$jl = job_lock('sync'); $jc = proc_open([PHP_BINARY, '-r', 'sleep(5);'], [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r']], $jpipes);
+$heldMine = job_lock_held('sync'); flock($jl, LOCK_UN); fclose($jl); $heldChild = job_lock_held('sync');
+proc_terminate($jc); @proc_close($jc);
+$jsrc = implode('', array_map(fn($f) => file_get_contents($f), glob("$root/src/jobs/*.php")));
+ok($heldMine === true && $heldChild === false && !preg_match("/fopen\\(WL_ROOT \\. '\\/data\\/[a-z]+\\.lock', 'c'\\)/", $jsrc), 'a job\'s lock is let go when the job ends, even while a process it started runs on');
+// a run file whose process number now belongs to something else (the job's lock is free) is a job that ended
+$jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => $jpid, 'start' => time() - 100, 'host' => job_host()]));
+$reused = isset(job_running()['warm']); job_stops(); $alive = proc_get_status($jp)['running'];
+ok(!$reused && $alive && !is_file(job_dir() . '/warm.json'), 'a job that ended is not shown running because its process number went to another process (and that process is left alone)');
+// with Docker the site and the jobs are two containers: a job from the other one is judged by its lock, and never ended by number from here
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 13 * 3600, 'host' => 'another-container']));
+$other = isset(job_running()['backup']);   // its lock is free: ended
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 13 * 3600, 'host' => 'another-container']));
+$jb = $fakeJob('backup'); usleep(300000);
+$otherRun = isset(job_running()['backup']); job_stops(); usleep(200000);
+ok(!$other && $otherRun && proc_get_status($jp)['running'] && is_file(job_dir() . '/backup.json'), 'a job in another container is shown by its lock, and its process number is never used here');
+proc_terminate($jb); @proc_close($jb); proc_terminate($jp); @proc_close($jp); @unlink(job_dir() . '/backup.json');
+// past its time a job is ended without anyone asking: on Linux PHP's time limit doesn't count waiting on the disk or the database
+$jp = $fakeJob('warm'); $jpid = proc_get_status($jp)['pid']; usleep(300000);
+file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => $jpid, 'start' => time() - JOB_HARD['warm'] - 60, 'host' => job_host()]));
+$wants = job_wants_stop('warm'); $n = job_stops(); usleep(300000);
+ok($wants && $n === 1 && !proc_get_status($jp)['running'] && !isset(job_running()['warm']) && str_contains(file_get_contents("$root/src/views.php"), "job_wants_stop('warm')"), 'a job stuck past its limit is stopped by the next job to start (a warm job ran for 2 hours)');
 @proc_close($jp);
 echo "History import in parallel\n";
 // the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same

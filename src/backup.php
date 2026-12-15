@@ -57,14 +57,11 @@ function backup_run(): array {
         if (!@mkdir($to, 0770, true)) throw new RuntimeException("Can't write to $dir.");
         if ($sqlite) {
             // a copy that's consistent at one moment, made while pages and jobs carry on (it reads; it never locks writers out)
-            $pdo = new PDO((string)cfg('db_dsn'));
-            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $pdo->exec('PRAGMA busy_timeout = 60000');
-            $pdo->prepare('VACUUM INTO ?')->execute(["$to/database.sqlite"]);
-            $pdo = null;
+            $r['how'] = backup_sqlite($dbFile, "$to/database.sqlite");
             $chk = new PDO('sqlite:' . "$to/database.sqlite");
             if ((string)$chk->query('PRAGMA quick_check')->fetchColumn() !== 'ok') throw new RuntimeException('The copy of the database failed its check.');
-            $r['kills'] = (int)$chk->query('SELECT COUNT(*) FROM killmails')->fetchColumn();
+            // (it counted the killmails in the copy too: on a full history that read all 96 million rows again, an
+            // hour or more on spinning disks, for a number nothing showed)
             $chk = null;
         } else $r['note'] = 'MySQL: back the database up with mysqldump. Settings and uploads were copied.';
         foreach ([(getenv('WRECKLOG_CONFIG') ?: WL_ROOT . '/src/config.php') => 'config.php', WL_ROOT . '/.env' => '.env', WL_ROOT . '/data/installed.json' => 'installed.json'] as $from => $as)
@@ -83,6 +80,32 @@ function backup_run(): array {
     }
     kv_set('backup_last', $r);
     return $r;
+}
+/**
+ * Copy the SQLite database. SQLite's own backup (PHP's SQLite3 extension) copies it page by page, as it lies on the
+ * disk; VACUUM INTO, the fallback, builds a new database row by row and every index again, which on a full history
+ * (tens of gigabytes on spinning disks) took over 11 hours. Either way it's one read from start to finish, and while it
+ * reads the write-ahead log can't start over, so the shorter the better.
+ */
+function backup_sqlite(string $from, string $to): string {
+    if (class_exists('SQLite3') && method_exists('SQLite3', 'backup')) {
+        $src = new SQLite3($from, SQLITE3_OPEN_READWRITE);
+        $src->enableExceptions(true);
+        $src->busyTimeout(60000);
+        $dst = new SQLite3($to);
+        $dst->enableExceptions(true);
+        try {
+            if (!$src->backup($dst)) throw new RuntimeException('SQLite could not copy the database: ' . $src->lastErrorMsg());
+            $dst->exec('PRAGMA journal_mode = DELETE');   // one file on its own, without a -wal beside it
+        } finally { $dst->close(); $src->close(); }
+        return 'backup';
+    }
+    $pdo = new PDO('sqlite:' . $from);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec('PRAGMA busy_timeout = 60000');
+    $pdo->prepare('VACUUM INTO ?')->execute([$to]);
+    $pdo = null;
+    return 'vacuum';
 }
 function backup_copy_dir(string $from, string $to): void {
     if (!is_dir($from)) return;
@@ -119,7 +142,7 @@ function backup_auto(): void {
 }
 /** Is a backup being made right now (src/jobs/backup.php holds data/backup.lock)? */
 function backup_busy(): bool {
-    $f = @fopen(WL_ROOT . '/data/backup.lock', 'c');
+    $f = @fopen(WL_ROOT . '/data/backup.lock', 'ce');
     if (!$f) return false;
     $free = flock($f, LOCK_EX | LOCK_NB);
     if ($free) flock($f, LOCK_UN);
