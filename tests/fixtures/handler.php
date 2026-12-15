@@ -5,6 +5,12 @@ return function (string $method, string $url, ?string $body, array $headers = []
     $dir = __DIR__;
     if ($D === null) {
         $D = json_decode(file_get_contents("$dir/data.json"), true);
+        // the mails were recorded in Oct–Nov 2026; checks that look back 30 or 60 days lost them as time went on. Move them
+        // forward by whole weeks (weekdays and hours stay the same) so the newest is always less than a week old.
+        $newest = max(array_map(fn($k) => strtotime($k['km']['killmail_time']), $D['kms']));
+        $shift = intdiv(max(0, time() - $newest), 7 * 86400) * 7 * 86400;
+        if ($shift) foreach ($D['kms'] as &$k) $k['km']['killmail_time'] = gmdate('Y-m-d\\TH:i:s\\Z', strtotime($k['km']['killmail_time']) + $shift);
+        unset($k);
         $I = ['name' => [], 'byName' => [], 'km' => []];
         foreach ($D['names'] as $n) { $I['name'][$n['id']] = $n; $I['byName'][strtolower($n['name'])] = $n; }
         foreach ($D['kms'] as $k) $I['km'][$k['km']['killmail_id']] = $k;
