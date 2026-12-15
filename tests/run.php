@@ -855,14 +855,23 @@ ok(count(THEMES) === 19 && THEMES_FREE === ['wrecklog', 'amarr', 'caldari', 'gal
 $lbA = look_body(look_norm(['theme' => 'amarr'])); $lbW = look_body(look_norm(['theme' => 'wrecklog'])); $lbS = look_body(look_norm(['theme' => 'amarr', 'bg' => ['kind' => 'scene', 'id' => 'deep-space', 'dim' => 60]]));
 $scene = file_get_contents("$root/public/assets/scene.js");
 $lbO = look_body(look_norm(['theme' => 'amarr', 'scene' => false, 'bg' => ['kind' => 'scene', 'id' => 'deep-space', 'dim' => 60]]));
-ok($lbA['class'] === 'thscene' && $lbW['class'] === 'thscene' && str_starts_with($lbS['class'], 'thscene has-bg') && look_norm([])['scene'] === true
+ok($lbA['class'] === 'thscene' && $lbW['class'] === 'thscene' && str_starts_with($lbS['class'], 'thscene has-bg') && look_norm([])['scene'] === 'theme' && $lbA['scene'] === ''
     && $lbO['class'] === 'has-bg' && str_contains(look_body(look_norm(['theme' => 'custom']))['class'], 'thscene'),
     "every theme brings its animated backdrop by default, over any background picture, until the admin turns it off");
 $was = main_look();
 $r1 = main_look_save(['scene' => false]); $off = main_look()['scene']; $r2 = main_look_save(['scene' => true]);
-ok($off === false && main_look()['scene'] === true && $r1['changed'] === ['turned the animated backdrop off'] && $r2['changed'] === ['turned the animated backdrop on'], 'Site admin can turn the animated backdrop off and on');
-ok(str_contains(file_get_contents("$root/public/index.php"), "['cb','hc','dense','rm','nosc']") && str_contains($scene, "classList.contains('nosc')") && str_contains(file_get_contents("$root/public/assets/app.js"), "['nosc', 'Animated backdrop'"),
-    'each visitor can turn the animated backdrop off in Display settings, before the page draws');
+ok($off === '' && main_look()['scene'] === 'theme' && $r1['changed'] === ['turned the animated backdrop off'] && $r2['changed'] === ['turned the animated backdrop on'], 'Site admin can turn the animated backdrop off and on');
+$r3 = main_look_save(['scene' => 'triglavian']); $lbT = look_body(main_look());
+ok($r3['changed'] === ['animated backdrop to Triglavian'] && $lbT['scene'] === 'triglavian' && str_starts_with($lbT['class'], 'thscene') && look_norm(['scene' => 'nope'])['scene'] === 'theme',
+    'Site admin picks an animated scene by name; the page shell names it, and unknown names fall back to the theme\'s');
+$bad = 0; try { main_look_save(['scene' => '../x']); } catch (RuntimeException $e) { $bad++; }
+ok($bad === 1 && count(anim_list()) === 18 && anim_resolve('theme', 'wrecklog') === 'photon' && anim_resolve('theme', 'jove') === 'jove' && anim_resolve('', 'jove') === ''
+    && str_contains(anim_thumb('amarr'), 'ctfassets.net') && !array_diff(array_keys(ANIM_ART), array_keys(THEMES)),
+    '18 animated scenes, each a theme\'s with a tile picture; unknown scenes are refused; Wrecklog\'s own colours get Photon\'s');
+main_look_save(['scene' => 'theme']);
+ok(str_contains(file_get_contents("$root/public/index.php"), "['cb','hc','dense','rm','nosc']") && str_contains($scene, "classList.contains('nosc')") && str_contains($scene, "getAttribute('data-scene') || document.body.getAttribute('data-theme')")
+    && str_contains(file_get_contents("$root/public/index.php"), 'data-scene="') && str_contains(file_get_contents("$root/public/assets/app.js"), "animTiles('wlsc'"),
+    'each visitor picks their own animated scene, or none, in Display settings; a scene picked by name reaches scene.js');
 ok(!array_filter(array_keys(THEMES), fn($t) => $t !== 'wrecklog' && !preg_match('/^      ' . $t . ': \{$/m', $scene)) && str_contains($scene, "classList.contains('thscene')")
     && is_file("$root/public/assets/fx/jump-drive.webp") && is_file("$root/public/assets/fx/CREDITS.txt") && str_contains(file_get_contents("$root/public/index.php"), 'https://images.ctfassets.net'),
     "every theme but Wrecklog's own has its backdrop, the effects keep their credit, and the page may load CCP's pictures");
@@ -895,6 +904,14 @@ ok($n1 === 3 && $n2 === 0 && $n3 === 0, 'donations are read from the wallet jour
 ok(user_supporter($pilot) && !user_supporter($small) && abs(supporters_all()[90000005]['isk'] - 55e6) < 1, '55m ISK in two gifts unlocks every theme; 20m does not yet');
 $_COOKIE['wl_theme'] = 'serpentis';
 ok(viewer_theme($pilot) === 'serpentis' && viewer_theme($small) === null, 'a supporter can wear a faction theme');
+$_COOKIE['wl_scene'] = 'off'; $sc1 = viewer_scene($small); $_COOKIE['wl_scene'] = 'sansha'; $sc2 = viewer_scene($small); $sc3 = viewer_scene($pilot); $_COOKIE['wl_scene'] = 'x/y'; $sc4 = viewer_scene($small); unset($_COOKIE['wl_scene']);
+ok($sc1 === '' && $sc2 === null && $sc3 === 'sansha' && $sc4 === null && viewer_scene($small) === null, "a visitor's own scene: off for anyone, a locked one only for a supporter, made-up ones ignored");
+$m1 = my_look_save($pilot, ['theme' => 'serpentis', 'scene' => 'jove']); $_COOKIE['wl_theme'] = 'amarr';
+ok($m1 === ['theme' => 'serpentis', 'scene' => 'jove'] && viewer_theme($pilot) === 'serpentis' && viewer_scene($pilot) === 'jove' && my_look($small) === null && viewer_theme($small) === 'amarr',
+    "a pilot's own theme and scene are kept on their login and win over this browser's, on every board");
+$lk = 0; foreach ([['theme' => 'serpentis'], ['scene' => 'sansha'], ['theme' => 'nope'], ['scene' => '../x']] as $try) { try { my_look_save($small, $try); } catch (RuntimeException $e) { $lk++; } }
+ok($lk === 4 && my_look($small) === null && str_contains(file_get_contents("$root/public/api.php"), "case 'my_look': case 'b_my_look':"), "locked themes and scenes can't be saved before they're unlocked ($lk of 4 refused)");
+kv_set(my_look_key($pilot), null); $_COOKIE['wl_theme'] = 'serpentis';
 $GLOBALS['WALLET_FAKE'] = [];
 donations_sync(true);
 ok(user_supporter($pilot) && count(kv_get('donations')) === 3, 'gifts older than the 30 days EVE shows are kept');
