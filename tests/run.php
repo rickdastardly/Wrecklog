@@ -206,6 +206,15 @@ ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['gr
 $ia = intel('alliance', 99003214, false);
 ok(isset($ia['shoots'], $ia['killedBy']) && !in_array(99003214, array_column($ia['shoots']['groups'], 'id'), true) && !in_array(99003214, array_column($ia['killedBy']['groups'], 'id'), true), "an alliance's Intel says who they shoot and who kills them, outside the alliance");
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
+ok($ia['record']['members'] === 126 && empty($ia['record']['membersPartial']), "an alliance's members are its corporations' added up ({$ia['record']['members']})");
+$ea = entity_page('alliance', 99003214, null);
+ok($ea['members'] === 126 && $ea['corps'] === 3 && $ea['membersPartial'] === false, 'and the alliance page says so at the top');
+kv_set('corpinfo:98100003', ['members' => 40, 'ceo' => 825291091, 'at' => time() - 7200]);
+ok(corp_members(98100003) === 42 && kv_get('corpinfo:98100003')['at'] > time() - 60, "a corp's member count over an hour old is asked of ESI again");
+kv_set('allymem:99003214', ['at' => time() - 4 * 3600, 'members' => 1, 'corps' => 1, 'missing' => 0]);
+ok(ally_members(99003214)['members'] === 126, "and an alliance's count over three hours old is counted again");
+$esb = esi_many(['a' => '/corporations/98665672', 'b' => '/corporations/1']);
+ok(($esb['a']['member_count'] ?? 0) === 42 && $esb['b'] === null, 'esi_many asks ESI for several at once, null for ones it has no answer for');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
 ok(isset($ia['flies']) && $okF($ia, [99003214]) && !isset($ia['associates']), 'alliance flies with: other alliances and corps on their kills, never their own (' . count($ia['flies']['groups']) . ' groups on ' . $ia['flies']['kills'] . ' kills)');
 $i4 = intel('alliance', 99100004, false); $i4c = array_column($i4['corps'] ?? [], 'id');
