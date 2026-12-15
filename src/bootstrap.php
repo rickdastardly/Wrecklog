@@ -82,6 +82,9 @@ if (PHP_SAPI !== 'cli') {
     // never show PHP's own warnings or errors to visitors, whatever php.ini says: they name files and settings
     ini_set('display_errors', '0');
     ini_set('log_errors', '1');
+    // with no error_log set, PHP writes errors to stderr, and IIS's FastCGI hands stderr to the visitor as the page (a
+    // request that ran out of time showed its stack trace, with the server's paths). Into a file instead.
+    if ((string)ini_get('error_log') === '' && (is_dir(WL_ROOT . '/data/logs') || @mkdir(WL_ROOT . '/data/logs', 0775, true))) ini_set('error_log', WL_ROOT . '/data/logs/php-errors.log');
     set_exception_handler(function (Throwable $e) {
         wl_log('uncaught: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
         if (!headers_sent()) { http_response_code(500); header('Content-Type: text/plain; charset=utf-8'); }

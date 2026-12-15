@@ -70,8 +70,6 @@ function intel(string $kind, int $id, bool $private): array {
 
     /* what the killmails say (last 180 days) */
     $cs = ent_since($c, $since);
-    $kw = inv_where($cs, 'kills');
-    $any = inv_where($cs, 'all');
     $col = ['character' => 'char_id', 'corporation' => 'corp_id', 'alliance' => 'ally_id', 'account' => 'char_id'][$kind];
     [$lf, $lw] = inv_join($c, 'any');
     $last = db_one("SELECT k.* FROM $lf WHERE $lw$pub ORDER BY i.kid DESC LIMIT 1");
@@ -84,30 +82,40 @@ function intel(string $kind, int $id, bool $private): array {
         $out['last'] = ['kill' => (int)$last['id'], 't' => (int)$last['t'], 'sys' => $sy ? ['id' => (int)$sy['id'], 'name' => $sy['name'], 'sec' => (float)$sy['sec'], 'region' => $sy['region']] : null,
             'ship' => $ship ? ['id' => $ship, 'name' => $tm[$ship]['n'] ?? ''] : null];
     }
-    $g = db_one("SELECT COUNT(*) n, AVG(k.n_att) avg, SUM(k.solo) solo, SUM(CASE WHEN k.n_att <= 5 THEN 1 ELSE 0 END) small, SUM(CASE WHEN k.n_att >= 30 THEN 1 ELSE 0 END) big FROM killmails k WHERE $kw AND k.t >= ?$pub", [$since]);
-    $out['gang'] = ['kills' => (int)$g['n'], 'avg' => $g['n'] ? round((float)$g['avg'], 1) : null, 'solo' => (int)$g['solo'], 'small' => (int)$g['small'], 'big' => (int)$g['big']];
+    // the newest 3000 kills in the window answer the rest. Read by walking the index newest first (inv_join), which stops
+    // at the limit: "every kill in 180 days" was 100,000+ mails on a big alliance and took over a minute on a home server.
+    [$kf, $kwj] = inv_join($cs, 'kills');
+    $sample = db_all("SELECT k.id, k.t, k.n_att, k.solo FROM $kf WHERE $kwj AND k.t >= ?$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 3000", [$since]);
+    $nS = count($sample);
+    // how many kills in all: counted on the index alone (no mail is read), so it's quick on any size
+    $total = $nS < 3000 ? $nS : (int)db_val('SELECT COUNT(DISTINCT kid) FROM (' . inv_sql($cs, 'att') . ') x');
+    $sum = 0; $solo = 0; $small = 0; $big = 0;
+    foreach ($sample as $r) { $n = (int)$r['n_att']; $sum += $n; $solo += (int)$r['solo']; if ($n <= 5) $small++; if ($n >= 30) $big++; }
+    // solo, small and big are shares of the sample, scaled to the total so the page's percentages stay right
+    $sc = $nS ? $total / $nS : 0;
+    $out['gang'] = ['kills' => $total, 'avg' => $nS ? round($sum / $nS, 1) : null, 'solo' => (int)round($solo * $sc), 'small' => (int)round($small * $sc), 'big' => (int)round($big * $sc), 'sample' => $nS];
 
-    // weekday × hour heatmap, from zKillboard's all-time activity when it has it, else from stored mails
+    // weekday × hour heatmap, from zKillboard's all-time activity when it has it, else from the stored kills above
     $heat = array_fill(0, 7, array_fill(0, 24, 0)); $src = 'local';
     $z = $kind !== 'account' ? zkb_stats($kind, $id, false) : null;
     if (!empty($z['activity'])) {
         foreach ($z['activity'] as $day => $hours) if (is_numeric($day) && is_array($hours)) foreach ($hours as $h => $n) if (is_numeric($h)) $heat[(int)$day][(int)$h] = (int)$n;
         $src = 'zkb';
     } else {
-        foreach (db_all("SELECT k.t FROM killmails k WHERE $kw AND k.t >= ?$pub ORDER BY k.id DESC LIMIT 5000", [$since]) as $r)
-            $heat[(int)gmdate('w', (int)$r['t'])][(int)gmdate('G', (int)$r['t'])]++;
+        foreach ($sample as $r) $heat[(int)gmdate('w', (int)$r['t'])][(int)gmdate('G', (int)$r['t'])]++;
     }
     $out['heat'] = ['src' => $src, 'grid' => $heat];
     $hours = array_fill(0, 24, 0);
     foreach ($heat as $row) foreach ($row as $h => $n) $hours[$h] += $n;
     $out['peak'] = array_sum($hours) ? peak_window($hours) : null;
 
-    // the newest 3000 kills in the window, with their attackers, answer the rest
-    $recent = array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE $kw AND k.t >= ?$pub ORDER BY k.id DESC LIMIT 3000", [$since]), 'id'));
+    $recent = array_map(fn($r) => (int)$r['id'], $sample);
     $att = att_rows($recent);
     $ships = []; $mates = []; $corpOf = []; $active = [];
     $byKill = [];
     $groups = []; $gKind = []; $gPilots = []; $nMine = 0;
+    // an alliance's member corps today (ESI) are its own, even on a mail from before they joined
+    $members = $kind === 'alliance' ? array_flip(array_map('intval', array_column($out['corps'] ?? [], 'id'))) : [];
     foreach ($att as $a) $byKill[$a['kill_id']][] = $a;
     foreach ($byKill as $kid => $list) {
         $mine = array_filter($list, fn($a) => in_array((int)$a[$col], $c['ids'], true));
@@ -123,7 +131,7 @@ function intel(string $kind, int $id, bool $private): array {
             foreach ($list as $a) {
                 if (!$a['char_id'] || !$a['corp_id'] || (int)$a['corp_id'] < 98000000) continue;   // NPCs and NPC corps
                 $g = (int)($a['ally_id'] ?: $a['corp_id']);
-                if (isset($own[$g]) || isset($own[(int)$a['corp_id']])) continue;   // their own corp or alliance
+                if (isset($own[$g]) || isset($own[(int)$a['corp_id']]) || isset($members[(int)$a['corp_id']])) continue;   // their own corp or alliance
                 $here[$g] ??= $a['ally_id'] ? 'alliance' : 'corporation';
                 $gPilots[$g][(int)$a['char_id']] = 1;
             }
@@ -141,10 +149,11 @@ function intel(string $kind, int $id, bool $private): array {
     $tm = types_map(array_keys($ships));
     $out['ships'] = array_map(fn($id, $n) => ['id' => (int)$id, 'name' => $tm[(int)$id]['n'] ?? '', 'group' => $tm[(int)$id]['g'] ?? '', 'n' => $n], array_keys($ships), $ships);
     $regs = [];
-    foreach (db_all("SELECT k.system_id id, COUNT(*) n FROM killmails k WHERE $any AND k.t >= ?$pub GROUP BY k.system_id ORDER BY n DESC LIMIT 60", [$since]) as $r) {
-        $sy = system_info((int)$r['id']);
+    [$af, $aw] = inv_join($cs, 'any');
+    foreach (db_all("SELECT k.system_id FROM $af WHERE $aw AND k.t >= ?$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 3000", [$since]) as $r) {
+        $sy = system_info((int)$r['system_id']);
         $key = $sy['region'] ?? '?';
-        $regs[$key] = ($regs[$key] ?? 0) + (int)$r['n'];
+        $regs[$key] = ($regs[$key] ?? 0) + 1;
     }
     arsort($regs);
     $out['regions'] = array_map(fn($k, $v) => ['name' => $k, 'n' => $v], array_keys(array_slice($regs, 0, 6, true)), array_slice($regs, 0, 6, true));
@@ -381,7 +390,9 @@ function threat_profile(string $kind, int $id, bool $private): array {
     $pub = $private ? '' : ' AND k.public = 1';
     $since = time() - THREAT_DAYS * 86400;
     $spec = ent_since($spec, $since);
-    $kids = array_map('intval', array_column(db_all("SELECT k.id FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($spec, 'kills') . ' ORDER BY k.id DESC LIMIT 2500', [$since]), 'id'));
+    // newest first along the index, stopping at the limit (see intel)
+    [$kf, $kwj] = inv_join($spec, 'kills');
+    $kids = array_map('intval', array_column(db_all("SELECT k.id FROM $kf WHERE $kwj AND k.t >= ? AND k.npc = 0$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 2500", [$since]), 'id'));
     $att = att_rows($kids);
     $types = array_values(array_unique(array_filter(array_map(fn($a) => (int)$a['ship_type_id'], $att))));
     $tm = types_map($types);
@@ -408,7 +419,8 @@ function threat_profile(string $kind, int $id, bool $private): array {
         if ($blopsOnMail) { $blopsDrops++; $lastDrop = max($lastDrop, $t); }
     }
     // losses: what they fitted
-    $loss = db_all("SELECT k.* FROM killmails k WHERE k.t >= ? AND k.npc = 0$pub AND " . inv_where($spec, 'losses') . ' ORDER BY k.id DESC LIMIT 800', [$since]);
+    [$lf, $lwj] = inv_join($spec, 'losses');
+    $loss = db_all("SELECT k.* FROM $lf WHERE $lwj AND k.t >= ? AND k.npc = 0$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 800", [$since]);
     $itemTypes = []; $mails = [];
     foreach ($loss as $r) {
         $km = km_unpack($r);

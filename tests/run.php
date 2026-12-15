@@ -128,6 +128,23 @@ ok(count(entity_kills('character', 825291091, 'all', 'ns', 0, true)) > 0 && coun
 ok(count(entity_kills('character', 825291091, 'all', 'wh', 0, true)) === 0, 'no W-space kills in the data');
 $ms = months('character', 825291091, true);
 ok(count($ms) === 12, '12 monthly buckets');
+// big corps and alliances: the 12 months from the stat table, the calendar from the index; both agree with the mails
+stat_flush();
+$msP = months('corporation', 98665672, false); $msM = (function () { $c = ent_spec('corporation', 98665672); return array_sum(array_column(months_from_mails($c, false), 'k')); })();
+ok(array_sum(array_column($msP, 'k')) === $msM && $msM > 0, "12 months from the running totals match the mails ($msM kills)");
+$cSince = time() - (time() % 86400) - 370 * 86400;
+// mails for a made-up corp, 200 to 210 days ago, with ids in time order as CCP hands them out
+$calTpl = km_unpack(db_one('SELECT * FROM killmails ORDER BY id LIMIT 1'));
+for ($i = 0; $i < 40; $i++) {
+    $m = $calTpl; $m['killmail_id'] = 996000000 + $i; $m['killmail_time'] = gmdate('Y-m-d\TH:i:s\Z', time() - 210 * 86400 + $i * 6 * 3600);
+    if ($i % 4 === 0) $m['victim']['corporation_id'] = 98999991; else { $m['victim']['corporation_id'] = 98999992; $m['attackers'][0]['corporation_id'] = 98999991; }
+    km_store($m, ['hash' => str_repeat('c', 40), 'totalValue' => 1e6, 'points' => 1, 'solo' => false, 'npc' => false], 'zkb');
+}
+$calM = activity_days('corporation', 98999991, false);
+$calI = activity_days_index(ent_since(ent_spec('corporation', 98999991), $cSince), $cSince);
+$byDay = fn($rows) => array_combine(array_column($rows, 'd'), array_map(fn($r) => [$r['k'], $r['l']], $rows));
+ok($calM && $byDay($calM) == $byDay($calI), 'calendar from the index alone matches the one from the mails (' . count($calI) . ' days)');
+kill_delete(range(996000000, 996000039)); stat_flush(); db_q("DELETE FROM kv WHERE k = 'kmday'");
 $lb = leaderboard('corporation', 98665672, '2026-10', true);
 ok(count($lb['rows']) > 0 && $lb['rows'][0]['kills'] >= $lb['rows'][count($lb['rows']) - 1]['kills'], 'corp leaderboard for October (' . count($lb['rows']) . ' pilots)');
 try { unlink_alt($u, 12345); ok(false, 'cannot unlink a stranger'); } catch (RuntimeException $x) { ok(true, 'cannot unlink a stranger'); }
@@ -174,6 +191,8 @@ $ia = intel('alliance', 99003214, false);
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
 ok(isset($ia['flies']) && $okF($ia, [99003214]) && !isset($ia['associates']), 'alliance flies with: other alliances and corps on their kills, never their own (' . count($ia['flies']['groups']) . ' groups on ' . $ia['flies']['kills'] . ' kills)');
+$i4 = intel('alliance', 99100004, false); $i4c = array_column($i4['corps'] ?? [], 'id');
+ok($i4c && $i4['flies']['kills'] > 0 && !array_intersect($i4c, array_column($i4['flies']['groups'], 'id')), 'alliance flies with leaves out its member corps, even from mails before they joined');
 $icA = (int)db_val('SELECT ally_id FROM names WHERE id = 98665672');
 ok(isset($ic['flies']) && $okF($ic, array_values(array_filter([98665672, $icA]))), 'corp flies with: groups outside its own corp and alliance');
 $fl = []; foreach ([[$ia, 99003214, 'alliance'], [$ic, 98665672, 'corporation']] as [$i, $eid, $ek]) foreach ($i['flies']['groups'] as $g) $fl[] = [$ek, $eid, $g];
