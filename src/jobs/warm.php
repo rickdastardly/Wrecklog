@@ -9,9 +9,14 @@ job_start('warm');   // Site admin › Server shows it running, and can stop it
 @set_time_limit(300);
 $until = microtime(true) + 240;
 $n = 0;
-// pages add notes while this runs (a first look at a big alliance waits on it): read them again until none are left
-while (($todo = warm_wanted()) && microtime(true) < $until) foreach ($todo as $what) {
-    if (microtime(true) > $until) break;
+// pages add notes while this runs (a first look at a big alliance waits on it): the list is read again after each
+// one, so a page that's waiting goes next, not after everything that was noted before it
+$done = [];
+while (microtime(true) < $until) {
+    $what = null;
+    foreach (warm_wanted() as $w) if (!isset($done[$w])) { $what = $w; break; }
+    if ($what === null) break;
+    $done[$what] = 1;   // once a run, even if its note can't be removed
     @unlink(warm_dir() . "/$what.want");
     try {
         if (warm_one($what)) $n++;

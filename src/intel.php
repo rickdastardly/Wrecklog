@@ -38,7 +38,7 @@ function intel(string $kind, int $id, bool $private): array {
         $d = esi_cached("corp:$id", "/corporations/$id");
         if ($d) {
             $nm = names_map([$d['ceo_id'] ?? 0, $d['creator_id'] ?? 0]);
-            $out['record'] = ['founded' => isset($d['date_founded']) ? strtotime($d['date_founded']) : null, 'members' => corp_members($id) ?? $d['member_count'] ?? null, 'tax' => isset($d['tax_rate']) ? round($d['tax_rate'] * 100, 1) : null,
+            $out['record'] = ['founded' => isset($d['date_founded']) ? strtotime($d['date_founded']) : null, 'members' => corp_members($id, false) ?? $d['member_count'] ?? null, 'tax' => isset($d['tax_rate']) ? round($d['tax_rate'] * 100, 1) : null,
                 'ceo' => ent_ref($nm, $d['ceo_id'] ?? 0), 'url' => $d['url'] ?? null, 'war' => !empty($d['war_eligible'])];
         }
         $h = esi_cached("corphist:$id", "/corporations/$id/alliancehistory");
@@ -60,7 +60,9 @@ function intel(string $kind, int $id, bool $private): array {
         if ($d) {
             $nm = names_map([$d['executor_corporation_id'] ?? 0]);
             $out['record'] = ['founded' => isset($d['date_founded']) ? strtotime($d['date_founded']) : null, 'executor' => ent_ref($nm, $d['executor_corporation_id'] ?? 0), 'corps' => is_array($corps) ? count($corps) : null];
-            if ($am = ally_members($id)) $out['record'] += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0];
+            // counted by the warm job on its own: an alliance with hundreds of corps is hundreds of ESI calls, and
+            // counting them here held up every Intel and Top list waiting behind this one (1.63.3)
+            if ($am = ally_members($id, false)) $out['record'] += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0];
         }
         if (is_array($corps) && $corps) {
             $nm = names_map(array_slice($corps, 0, 200));
