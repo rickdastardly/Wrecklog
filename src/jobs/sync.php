@@ -3,7 +3,7 @@
 // Private ESI killmails, corp membership, prices, Discord posts.
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = fopen(WL_ROOT . '/data/sync.lock', 'c');
+$lock = fopen(WL_ROOT . '/data/sync.lock', 'ce');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('sync');   // Site admin › Server shows it running, and can stop it
 @set_time_limit(1800);   // never stuck for hours: on Windows this counts real time

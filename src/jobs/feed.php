@@ -3,7 +3,7 @@
    Reads live kills (Wreckwire, from zKillboard's R2Z2; RedisQ as a fallback) for ~50 seconds, then fetches queued mails and backfills. */
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = fopen(WL_ROOT . '/data/feed.lock', 'c');
+$lock = fopen(WL_ROOT . '/data/feed.lock', 'ce');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('feed');   // Site admin › Server shows it running, and can stop it
 // Downtime import: the history writer is the database's only writer, so its memory cache stays good (any other

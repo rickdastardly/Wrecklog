@@ -126,6 +126,8 @@ return function (string $method, string $url, ?string $body, array $headers = []
         if ($path === '/oauth/jwks') { $d = openssl_pkey_get_details($key)['rsa']; $u = fn($s) => rtrim(strtr(base64_encode($s), '+/', '-_'), '='); return ['keys' => [['kty' => 'RSA', 'kid' => 'JWT-Signature-Key', 'alg' => 'RS256', 'use' => 'sig', 'n' => $u($d['n']), 'e' => $u($d['e'])]]]; }
         if ($path === '/v2/oauth/token') {
             parse_str($body, $f);
+            if (str_starts_with((string)($f['refresh_token'] ?? ''), 'down-')) return ['__status' => 503];      // EVE's login is down
+            if (str_starts_with((string)($f['refresh_token'] ?? ''), 'revoked-')) return ['__status' => 400];   // the pilot took the permission back
             $who = ($f['code'] ?? '') === 'other' ? [90000005, 'Other Pilot'] : [$rick, 'Rick Dastardly'];
             $u = fn($s) => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
             $claims = ['scp' => ($f['code'] ?? '') === 'narrow' ? ['esi-characters.read_corporation_roles.v1'] : array_merge(['esi-killmails.read_killmails.v1', 'esi-killmails.read_corporation_killmails.v1', 'esi-characters.read_corporation_roles.v1'], ($f['code'] ?? '') === 'fits' ? ['esi-fittings.write_fittings.v1'] : []), 'jti' => 'x', 'kid' => 'JWT-Signature-Key', 'sub' => "CHARACTER:EVE:{$who[0]}", 'azp' => 'testclient', 'tenant' => 'tranquility', 'tier' => 'live', 'region' => 'world', 'aud' => ['testclient', 'EVE Online'], 'name' => $who[1], 'owner' => 'ownerhash' . $who[0], 'exp' => time() + 1200, 'iat' => time(), 'iss' => 'https://login.eveonline.com'];

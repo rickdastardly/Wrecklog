@@ -1063,7 +1063,14 @@ function php_cli(): ?string {
 /** Start the warm job now, unless it is running (it holds data/warm.lock, and goes on until no notes are left). */
 function warm_now(): void {
     $lock = @fopen(WL_ROOT . '/data/warm.lock', 'c');
-    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) return;   // running: it reads the notes again before it stops
+    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) {
+        // running: it reads the notes again before it stops. Unless it's stuck past twice its limit in this container
+        // (with Docker, one a page started runs beside the site, where no job starts to end it): the copy started now does
+        $j = json_decode((string)@file_get_contents(job_dir() . '/warm.json'), true);
+        fclose($lock);
+        if (!$j || !job_here($j) || time() - (int)$j['start'] < 2 * JOB_LIMIT['warm']) return;
+        warm_start(); return;
+    }
     if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
     warm_start();
 }
