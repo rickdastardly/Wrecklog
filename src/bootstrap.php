@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.59.6';
+const WL_VERSION = '1.59.7';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -104,21 +104,33 @@ function client_ip(): string {
     return $near && filter_var($cf, FILTER_VALIDATE_IP) ? $cf : $ra;
 }
 /** A simple counter per minute (or other window) in kv: true while under $max. Old counters are cleared by the sync job. */
+/**
+ * At most $max of $what from $who in each $window seconds. Counted in small files in data/run/rl, not the database:
+ * a count kept in kv was a write on every Intel, calendar and Top request, and while the history import held the
+ * write lock each of those waited up to 10 seconds for it (the "slowest requests" table in Site admin).
+ */
 function rate_ok(string $what, string $who, int $max, int $window = 60): bool {
-    $k = "rl:$what:" . substr(hash('sha256', $who), 0, 24) . ':' . $window . ':' . intdiv(time(), $window);
-    $n = (int)kv_get($k, 0);
-    if ($n >= $max) return false;
-    kv_set($k, $n + 1);
-    return true;
+    $dir = WL_ROOT . '/data/run/rl';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $f = "$dir/" . preg_replace('/\W/', '', $what) . '-' . substr(hash('sha256', $who), 0, 24) . "-$window-" . intdiv(time(), $window);
+    $h = @fopen($f, 'c+');
+    if (!$h) return true;   // can't count: let it through rather than refuse everyone
+    flock($h, LOCK_EX);
+    $n = (int)stream_get_contents($h);
+    $ok = $n < $max;
+    if ($ok) { ftruncate($h, 0); rewind($h); fwrite($h, (string)($n + 1)); }
+    flock($h, LOCK_UN); fclose($h);
+    return $ok;
 }
+/** From the sync job: counts from earlier windows (and the kv rows older versions kept). */
 function rate_prune(): void {
-    foreach (db_all("SELECT k FROM kv WHERE k LIKE 'rl:%'") as $r) {
-        $p = explode(':', $r['k']); $win = (int)($p[count($p) - 2] ?? 60); $slot = (int)end($p);
-        if ($win <= 0 || $slot < intdiv(time(), $win)) db_q('DELETE FROM kv WHERE k = ?', [$r['k']]);
+    foreach (glob(WL_ROOT . '/data/run/rl/*') ?: [] as $f) {
+        $p = explode('-', basename($f)); $slot = (int)array_pop($p); $win = (int)array_pop($p);
+        if ($win <= 0 || $slot < intdiv(time(), $win)) @unlink($f);
     }
+    db_q("DELETE FROM kv WHERE k LIKE 'rl:%'");
 }
 
-/* ---------- sessions (web only) ---------- */
 function session_boot(): void {
     if (PHP_SAPI === 'cli' || session_status() === PHP_SESSION_ACTIVE) return;
     $https = str_starts_with((string)cfg('site_url'), 'https://');

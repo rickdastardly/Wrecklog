@@ -983,13 +983,13 @@ function front_refresh_start(): void {
  * "fits:<ship>". A crawler walking ship pages leaves at most 200 notes.
  */
 function warm_dir(): string { return WL_ROOT . '/data/run/warm'; }
-function bg_refresh(string $what): void {
-    if (!preg_match('/^[a-z]+(:[a-z]+)?(:\d{1,12}){1,4}$/', $what)) return;
+function bg_refresh(string $what): bool {
+    if (!preg_match('/^[a-z]+(:[a-z]+)?(:\d{1,12}){1,4}$/', $what)) return false;
     $dir = warm_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $f = "$dir/" . str_replace(':', '-', $what) . '.want';
-    if (is_file($f) || count(glob("$dir/*.want") ?: []) >= 200) return;
-    @touch($f);
+    if (is_file($f) || count(glob("$dir/*.want") ?: []) >= 200) return false;
+    return @touch($f);
 }
 /**
  * The heavy panels of pilot, corp and alliance pages (Intel, Top, the calendar, the member leaderboard, battles, the
@@ -1000,7 +1000,7 @@ function bg_refresh(string $what): void {
  * gets {pending: true}, which app.js asks again for every 2 seconds. Before, a big alliance's first look held a PHP
  * worker for up to two minutes (and ran out of time), and every other page queued behind it.
  */
-const SWR_TTL = ['intel' => 300, 'tops' => 300, 'cal' => 600, 'lb' => 300, 'battles' => 120, 'sb' => 300];
+const SWR_TTL = ['intel' => 300, 'tops' => 300, 'cal' => 600, 'lb' => 300, 'battles' => 120, 'sb' => 300, 'months' => 600, 'facts' => 3600, 'lsum' => 600];
 function swr_build(string $p, string $k, int $id, int $x, bool $pv) {
     return match ($p) {
         'intel' => intel($k, $id, $pv),
@@ -1009,6 +1009,9 @@ function swr_build(string $p, string $k, int $id, int $x, bool $pv) {
         'lb' => leaderboard($k, $id, sprintf('%04d-%02d', intdiv($x, 100), $x % 100), $pv),
         'battles' => battles($k, $id, $pv, 90),
         'sb' => stat_box($k, $id),
+        'months' => months($k, $id, $pv),
+        'facts' => entity_facts($k, $id, $pv),
+        'lsum' => local_summary($k, $id, $pv),
     };
 }
 function swr_path(string $what): string { return WL_ROOT . '/data/cache/swr-' . str_replace(':', '-', $what) . '.json.gz'; }
@@ -1044,7 +1047,7 @@ function swr(string $p, string $kind, int $id, int $x, bool $pv) {
     $web = PHP_SAPI !== 'cli';
     if ($c) {
         if ($c['at'] > time() - SWR_TTL[$p] || !$web) return $c['d'];
-        bg_refresh($what); warm_now();
+        if (bg_refresh($what)) warm_now();   // already noted: the warm job is on it, so this page starts nothing
         return $c['d'];
     }
     if ($web && function_exists('proc_open') && swr_big($kind, $id)) { bg_refresh($what); warm_now(); return ['pending' => true]; }
@@ -1067,6 +1070,38 @@ function warm_now(): void {
     if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
     warm_start();
 }
+/**
+ * From the sync job: the busiest corps and alliances of this month and last (the stat table) get their panels worked
+ * out ahead of time, so even the first person to open one after the warm job's last pass is answered from a file.
+ * Only panels missing or past their time are noted; the warm job does them one at a time.
+ */
+function warm_popular(int $each = 10): int {
+    $p = (int)gmdate('Y') * 12 + (int)gmdate('n') - 1;
+    $mo = (int)gmdate('Ym'); $n = 0;
+    foreach (['alliance' => STAT_ALLY, 'corporation' => STAT_CORP] as $kind => $sk) {
+        $ids = db_all('SELECT eid FROM stat WHERE p IN (?, ?) AND kind = ? GROUP BY eid ORDER BY SUM(k + l) DESC LIMIT ' . (int)$each, [$p, $p - 1, $sk]);
+        foreach ($ids as $r) {
+            $id = (int)$r['eid'];
+            if ($kind === 'corporation' && $id < 98000000) continue;   // NPC corps
+            $pv = private_ok_any($kind, $id);
+            foreach (['intel:0', 'cal:0', 'tops:0', "lb:$mo", 'battles:0', 'months:0', 'facts:0', 'lsum:0'] as $px) {
+                [$pn, $x] = explode(':', $px);
+                foreach ($pv ? [0, 1] : [0] as $b) {
+                    $what = "$pn:$kind:$id:$x:$b";
+                    $c = swr_read($what);
+                    if ((!$c || $c['at'] <= time() - SWR_TTL[$pn]) && bg_refresh($what)) $n++;
+                }
+            }
+            $what = "sb:$kind:$id:0:0";   // the stats box is the same for everyone
+            $c = swr_read($what);
+            if ((!$c || $c['at'] <= time() - SWR_TTL['sb']) && bg_refresh($what)) $n++;
+        }
+    }
+    if ($n) warm_start();
+    return $n;
+}
+/** Has this corp a killboard here whose members could see its private mails? Then those panels are warmed too. */
+function private_ok_any(string $kind, int $id): bool { return $kind === 'corporation' && (bool)board_get('corp', $id); }
 /** The old kv copies of these (1.54–1.55): no longer read. Run by the sync job. */
 function swr_prune(): void { db_q("DELETE FROM kv WHERE k LIKE 'swr:%'"); }
 /** The warm job: work one noted answer out again (the name of a note, as warm_wanted gives it). */

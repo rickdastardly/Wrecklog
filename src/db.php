@@ -287,7 +287,12 @@ function db_insert_ignore(string $table, array $row): bool {
 }
 
 function kv_get(string $k, $def = null) { $v = db_val('SELECT v FROM kv WHERE k = ?', [$k]); return $v === null ? $def : json_decode($v, true); }
-function kv_set(string $k, $v): void { db_upsert('kv', ['k' => $k, 'v' => json_encode($v)], ['k']); }
+/** From a page that only reads (WL_SOFT), a save waits at most 400 ms for a busy database and is otherwise skipped (db_soft). */
+function kv_set(string $k, $v): void {
+    $row = ['k' => $k, 'v' => json_encode($v)];
+    if (!empty($GLOBALS['WL_SOFT'])) { db_soft(fn() => db_upsert('kv', $row, ['k'])); return; }
+    db_upsert('kv', $row, ['k']);
+}
 
 function db_migrate(PDO $pdo): void {
     $sqlite = db_is_sqlite($pdo);

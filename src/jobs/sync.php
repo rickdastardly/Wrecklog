@@ -27,6 +27,8 @@ if ($dg) wl_log("sync: sent $dg weekly summaries");
 $pruned = prune();
 roll_prune();
 scan_prune(); rate_prune(); srv_prune(); since_prune(); file_cache_prune();
+$wp = warm_popular();   // the busiest corps and alliances: their panels ready before anyone asks
+if ($wp) wl_log("sync: $wp panels of busy corps and alliances noted for the warm job");
 systems_fill();
 zkb_refresh_queued(microtime(true) + 60);   // zKillboard figures pages showed while they were old
 $ws = dt_import() ? ['details' => 0, 'kills' => 0] : war_sync(microtime(true) + 90);   // not while the import runs flat out

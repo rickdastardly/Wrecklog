@@ -176,7 +176,8 @@ try {
         case 'months':
             $k = kind_arg(); $id = int_arg('id');
             $pv = private_ok($k, $id, $u);
-            out(['months' => kv_cached("c:months:$k:$id:" . (int)$pv, 600, fn() => months($k, $id, $pv))]);
+            $m = swr('months', $k, $id, 0, $pv);
+            out(isset($m['pending']) ? $m : ['months' => $m]);
 
         case 'leaderboard':
             $k = kind_arg(); $id = int_arg('id');
@@ -193,11 +194,13 @@ try {
         case 'summary':
             $k = kind_arg(); $id = int_arg('id');
             $z = ($_GET['src'] ?? '') === 'local' ? null : ($k === 'account' ? account_page($u)['zkb'] : zkb_stats($k, $id));
-            out($z ? ['src' => 'zkb', 'groups' => $z['groups']] : ['src' => 'local', 'groups' => kv_cached("c:lsum:$k:$id:" . (int)private_ok($k, $id, $u), 600, fn() => local_summary($k, $id, private_ok($k, $id, $u)))]);
+            if ($z) out(['src' => 'zkb', 'groups' => $z['groups']]);
+            $g = swr('lsum', $k, $id, 0, private_ok($k, $id, $u));
+            out(isset($g['pending']) ? $g : ['src' => 'local', 'groups' => $g]);
 
         case 'facts':
             $k = kind_arg(); $id = int_arg('id');
-            out(entity_facts($k, $id, private_ok($k, $id, $u)));
+            out(swr('facts', $k, $id, 0, private_ok($k, $id, $u)));
         case 'calendar':
             $k = kind_arg(); $id = int_arg('id');
             $pv = private_ok($k, $id, $u);
