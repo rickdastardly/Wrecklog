@@ -578,6 +578,12 @@ ok(str_contains($ujs, "api('admin_update_status')") && str_contains($ujs, "const
 $s = kv_get('update'); $s['head']['sha'] = $sha1; $s['requested'] = time(); kv_set('update', $s);
 upd_run_pending($target);
 ok(upd_installed($target)['sha'] === $sha2 && empty(kv_get('update')['requested']), 'Update now installs the newest commit, even when the last check is out of date');
+// the branch's history was rewritten: GitHub can't compare the installed commit with the new one, but the update is still offered
+$ij = json_decode(file_get_contents("$target/data/installed.json"), true); file_put_contents("$target/data/installed.json", json_encode(['sha' => str_repeat('e', 40)] + $ij));
+$c = upd_check(true, $target);
+ok(empty($c['error']) && $c['available'] && $c['noCompare'] && !$c['commits'] && $c['head']['sha'] === $sha2, 'after a history rewrite (no common ancestor) the update is still offered, without the list of changes');
+$r = upd_apply($target);
+ok($r['ok'] && upd_installed($target)['sha'] === $sha2, 'and installs the whole newest copy');
 file_put_contents("$gh/head", str_repeat('d', 40));
 upd_check(true, $target);
 ok(!upd_apply($target)['ok'] && is_file("$target/public/index.php"), 'a failed download changes nothing');
