@@ -80,3 +80,57 @@ function admin_set_access(string $mode, string $list): array {
     kv_set('access', ['mode' => $mode === 'list' ? 'list' : 'any', 'ids' => $ids]);
     return $missed;
 }
+
+/* ---------- the front page's sidebar: links to the owner's other projects and the Discord, set in Site admin › Sidebar ---------- */
+const SIDE_LINKS = [
+    'skillsheet' => ['EVE-Skillsheet', 'Skill plans and character sheets', 'https://gurista.co.uk/eve-skillsheet'],
+    'sovmap'     => ['Sov map', 'Who holds what in null-sec', ''],
+    'guides'     => ['Guides', 'How-tos for new and old pilots', ''],
+    'discord'    => ['Discord', 'Come and say hello', 'https://discord.gg/dJK6du9tsZ'],
+];
+/** Every link with its saved address and whether it shows. A link with no address yet shows as "Coming soon". */
+function side_links(): array {
+    $saved = kv_get('side_links', []);
+    $out = [];
+    foreach (SIDE_LINKS as $k => [$label, $blurb, $def]) {
+        $s = is_array($saved[$k] ?? null) ? $saved[$k] : [];
+        $out[] = ['key' => $k, 'label' => $label, 'blurb' => $blurb,
+            'url' => array_key_exists('url', $s) ? (string)$s['url'] : $def, 'show' => (bool)($s['show'] ?? true)];
+    }
+    return $out;
+}
+function side_activity_on(): bool { return (bool)(kv_get('side_activity') ?? true); }
+/** What visitors get: the links that are switched on, and the activity box's setting. */
+function side_public(): array {
+    return ['links' => array_values(array_map(fn($l) => ['key' => $l['key'], 'label' => $l['label'], 'blurb' => $l['blurb'], 'url' => $l['url']],
+        array_filter(side_links(), fn($l) => $l['show']))), 'activity' => side_activity_on()];
+}
+/** A link's address: https only (or empty), so nothing else can end up in the page's links. */
+function side_url_ok(string $u): bool {
+    return $u === '' || (strlen($u) <= 300 && preg_match('~^https://[^\s/?#<>"\']+(?:[/?#][^\s<>"\']*)?$~i', $u) === 1);
+}
+function side_links_save(array $in): array {
+    $save = [];
+    foreach (SIDE_LINKS as $k => [$label]) {
+        $l = is_array($in['links'][$k] ?? null) ? $in['links'][$k] : [];
+        $url = trim((string)($l['url'] ?? ''));
+        if (!side_url_ok($url)) throw new RuntimeException("$label: use a full address starting with https://, or leave it empty.");
+        $save[$k] = ['url' => $url, 'show' => !empty($l['show'])];
+    }
+    kv_set('side_links', $save);
+    if (array_key_exists('activity', $in)) kv_set('side_activity', (bool)$in['activity']);
+    return ['links' => side_links(), 'activity' => side_activity_on()];
+}
+
+/**
+ * The "Current activity" box: how many pilots, corporations, alliances, ships, systems and regions were on a kill in
+ * the last 7 days, and how many kills. From the daily counters kept as kills arrive (roll), so it never reads the mails.
+ */
+function side_activity(int $days = 7): array {
+    $d0 = intdiv(time(), 86400) - $days + 1;
+    $n = fn(int $c) => (int)db_val('SELECT COUNT(DISTINCT eid) FROM roll WHERE d >= ? AND c = ?', [$d0, $c]);
+    $regions = (int)db_val('SELECT COUNT(DISTINCT s.region_id) FROM roll r JOIN systems s ON s.id = r.eid WHERE r.d >= ? AND r.c = ? AND s.region_id > 0', [$d0, ROLL_SYSTEM]);
+    return ['days' => $days, 'characters' => $n(ROLL_PILOT), 'corporations' => $n(ROLL_CORP), 'alliances' => $n(ROLL_ALLY), 'ships' => $n(ROLL_SHIP),
+        'systems' => $n(ROLL_SYSTEM), 'regions' => $regions,
+        'kills' => (int)db_val('SELECT COALESCE(SUM(n), 0) FROM roll WHERE d >= ? AND c = ?', [$d0, ROLL_SYSTEM])];
+}

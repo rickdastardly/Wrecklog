@@ -59,7 +59,7 @@ if ($SITE) {
 const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
-    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters'];
+    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters', 'admin_side'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 $EDGE = edge_ttl($a, $u, $V, $BADMIN);   // Cloudflare's cache: see edge_ttl()
 db_page_live();
@@ -121,7 +121,8 @@ try {
             out(dt_status());
 
         case 'front':
-            out($SITE ? site_front($SITE) : front($u));
+            // the sidebar's links are read each time, so a change in Site admin shows at once
+            out($SITE ? site_front($SITE) : front($u) + ['side' => side_public()]);
 
         case 'since':
             if ($SITE) out(null);
@@ -545,6 +546,14 @@ try {
                 out(main_look_save($body));
             }
             out(['look' => main_look(), 'icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null] + look_options($u));
+
+        /* ---------- the front page's sidebar links ---------- */
+        case 'admin_side':
+            need_admin($u);
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                try { out(side_links_save($body)); } catch (RuntimeException $e) { fail(user_msg($e)); }
+            }
+            out(['links' => side_links(), 'activity' => side_activity_on()]);
 
         /* ---------- supporters: who has unlocked the faction themes ---------- */
         case 'admin_supporters':

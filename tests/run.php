@@ -1372,6 +1372,19 @@ $fb = front_build();
 $topT = (int)db_val('SELECT MAX(t) FROM killmails WHERE public = 1 AND npc = 0');
 ok(isset($fb['prev']['kills'], $fb['prev']['isk'], $fb['prev']['liveKills']) && str_contains(file_get_contents("$root/src/views.php"), "AND t < ? AND src <> 'everef'") && array_key_exists('kotd', $fb) && is_array($fb['otd']), 'the front page has the day before to compare with, a kill of the day and on-this-day');
 ok($fb['kotd'] === null || (isset($fb['kotd']['ship']['id'], $fb['kotd']['value']) && is_bool($fb['kotd']['today'])), 'the kill of the day says whether it really is from today, or the best of a quiet spell');
+$fa = $fb['active'] ?? null;
+ok(is_array($fa) && $fa['days'] === 7 && $fa['kills'] > 0 && $fa['characters'] > 0 && $fa['systems'] > 0 && $fa['regions'] >= 1 && $fa['regions'] <= $fa['systems'], 'current activity: pilots, corporations, systems and kills in the last 7 days, from the daily counters (' . json_encode($fa) . ')');
+kv_set('side_links', null); kv_set('side_activity', null);
+$sl = array_column(side_links(), null, 'key');
+ok($sl['skillsheet']['url'] === 'https://gurista.co.uk/eve-skillsheet' && $sl['discord']['url'] === 'https://discord.gg/dJK6du9tsZ' && $sl['guides']['url'] === '' && $sl['guides']['show'], 'sidebar: EVE-Skillsheet and the Discord linked, guides coming soon');
+$bad = null; try { side_links_save(['links' => ['guides' => ['url' => 'javascript:alert(1)', 'show' => true]]]); } catch (RuntimeException $e) { $bad = $e->getMessage(); }
+ok($bad && str_contains($bad, 'https://') && array_column(side_links(), null, 'key')['discord']['url'] === 'https://discord.gg/dJK6du9tsZ', 'sidebar: only https addresses are saved');
+side_links_save(['links' => ['skillsheet' => ['url' => 'https://gurista.co.uk/eve-skillsheet', 'show' => true], 'sovmap' => ['url' => '', 'show' => false],
+    'guides' => ['url' => 'https://example.com/guides', 'show' => true], 'discord' => ['url' => 'https://discord.gg/dJK6du9tsZ', 'show' => true]], 'activity' => false]);
+$sp = side_public();
+ok(array_column($sp['links'], 'key') === ['skillsheet', 'guides', 'discord'] && $sp['links'][1]['url'] === 'https://example.com/guides' && $sp['activity'] === false, 'sidebar: Site admin can set addresses, hide a link and turn the activity box off');
+kv_set('side_links', null); kv_set('side_activity', null);
+ok(str_contains($jsF, 'function sideLinksHTML') && str_contains($jsF, "['sidebar', 'Sidebar']") && str_contains(file_get_contents("$root/public/api.php"), "front(\$u) + ['side' => side_public()]"), 'the front page shows the sidebar, and Site admin has a Sidebar tab');
 $sv = since_visit($topT - 30);
 $sv2 = since_visit(1);
 ok($sv['n'] >= 1 && $sv['top'] && $sv['from'] <= $topT && $sv2['from'] >= time() - 3 * 86400 - 60 && is_array(kv_get('since:' . $sv['from'])), 'since your last visit: kills, ISK and the biggest, at most 3 days back, kept for a minute');
@@ -1519,7 +1532,7 @@ ok(!ww_on() && str_contains(file_get_contents("$root/src/ingest.php"), 'return r
 @unlink(ww_file()); @unlink("$fx/" . sha1($wwSeq) . '.json'); @unlink("$fx/" . sha1($wwOne) . '.json'); kill_delete([7300000002]);
 
 echo "Site admin tabs\n";
-ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['supporters', 'Supporters'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "setUrl('#/admin' + (k ? '/' + k : ''), true, history.state)"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
+ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['sidebar', 'Sidebar'], ['supporters', 'Supporters'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "setUrl('#/admin' + (k ? '/' + k : ''), true, history.state)"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 
 echo "Updating while jobs run (Windows locks a running script)\n";
 $stubsOk = true;
