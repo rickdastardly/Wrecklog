@@ -107,12 +107,28 @@ function intel(string $kind, int $id, bool $private): array {
     $att = att_rows($recent);
     $ships = []; $mates = []; $corpOf = []; $active = [];
     $byKill = [];
+    $groups = []; $gKind = []; $gPilots = []; $nMine = 0;
     foreach ($att as $a) $byKill[$a['kill_id']][] = $a;
     foreach ($byKill as $kid => $list) {
         $mine = array_filter($list, fn($a) => in_array((int)$a[$col], $c['ids'], true));
         foreach ($mine as $a) {
             if ($a['ship_type_id']) $ships[$a['ship_type_id']] = ($ships[$a['ship_type_id']] ?? 0) + 1;
             if ($a['char_id'] && $a['t'] >= time() - 30 * 86400) $active[$a['char_id']] = 1;
+        }
+        // corps and alliances: the other groups on their kills (an alliance, or a corp outside any), each counted once a mail
+        if ($c['code'] !== INV_CHAR && $mine) {
+            $own = [];
+            foreach ($mine as $a) { if ($a['corp_id']) $own[(int)$a['corp_id']] = 1; if ($a['ally_id']) $own[(int)$a['ally_id']] = 1; }
+            $here = [];
+            foreach ($list as $a) {
+                if (!$a['char_id'] || !$a['corp_id'] || (int)$a['corp_id'] < 98000000) continue;   // NPCs and NPC corps
+                $g = (int)($a['ally_id'] ?: $a['corp_id']);
+                if (isset($own[$g]) || isset($own[(int)$a['corp_id']])) continue;   // their own corp or alliance
+                $here[$g] ??= $a['ally_id'] ? 'alliance' : 'corporation';
+                $gPilots[$g][(int)$a['char_id']] = 1;
+            }
+            foreach ($here as $g => $gk) { $groups[$g] = ($groups[$g] ?? 0) + 1; $gKind[$g] = $gk; }
+            $nMine++;
         }
         if ($c['code'] === INV_CHAR) foreach ($list as $a) {
             if (!$a['char_id'] || in_array((int)$a['char_id'], $c['ids'], true)) continue;
@@ -140,6 +156,11 @@ function intel(string $kind, int $id, bool $private): array {
         $out['associates'] = array_map(fn($id, $n) => ['id' => (int)$id, 'name' => $nm[(int)$id] ?? '', 'n' => $n, 'corp' => ent_ref($nm, $corpOf[$id] ?? 0)], array_keys($mates), $mates);
     } else {
         $out['active'] = count($active);
+        arsort($groups);
+        $groups = array_slice($groups, 0, 15, true);
+        $nm = names_map(array_keys($groups));
+        $out['flies'] = ['kills' => $nMine, 'groups' => array_map(fn($g, $n) => ['id' => (int)$g, 'kind' => $gKind[$g], 'name' => $nm[(int)$g] ?? '', 'n' => $n,
+            'share' => $nMine ? round($n / $nMine * 100) : 0, 'pilots' => count($gPilots[$g] ?? [])], array_keys($groups), $groups)];
     }
     $out['threat'] = threat_profile($kind, $id, $private);
     // friends and enemies: groups they shoot most, and that shoot them most, came from tops(); the client already has those

@@ -954,12 +954,53 @@ function front_refresh_start(): void {
  */
 function warm_dir(): string { return WL_ROOT . '/data/run/warm'; }
 function bg_refresh(string $what): void {
-    if (!preg_match('/^[a-z]+:\d+$/', $what)) return;
+    if (!preg_match('/^[a-z]+(:[a-z]+)?(:\d{1,12}){1,3}$/', $what)) return;
     $dir = warm_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $f = "$dir/" . str_replace(':', '-', $what) . '.want';
     if (is_file($f) || count(glob("$dir/*.want") ?: []) >= 200) return;
     @touch($f);
+}
+/**
+ * kv_cached that never makes a page wait twice: a stored answer younger than $ttl is served as it is; an older one (up
+ * to $keep seconds) is served too, and the warm job works it out again in the background (bg_refresh($what), see
+ * warm_one). Only a first look, or one older than $keep, waits for $build. The busy pages of big alliances (Intel, Top)
+ * read a few thousand mails each, which took seconds on a home server every time their 5 minutes ran out.
+ */
+function kv_swr(string $key, int $ttl, string $what, callable $build, int $keep = 7 * 86400) {
+    $c = kv_get($key);
+    if (is_array($c) && isset($c['at'])) {
+        if ($c['at'] > time() - $ttl) return $c['d'];
+        if ($c['at'] > time() - $keep && PHP_SAPI !== 'cli') { bg_refresh($what); return $c['d']; }
+    }
+    $d = $build();
+    db_soft(fn() => kv_set($key, ['at' => time(), 'd' => $d]));
+    return $d;
+}
+/** Cache keys of the answers kv_swr keeps, by what bg_refresh notes for them. */
+// not "c:…": the sync job clears those every 15 minutes, and these are meant to outlive that (swr_prune clears them)
+function intel_key(string $kind, int $id, bool $pv): string { return "swr:intel:$kind:$id:" . (int)$pv; }
+function tops_key(string $kind, int $id, int $days, bool $pv): string { return "swr:tops:$kind:$id:$days:" . (int)$pv; }
+/** Forget kv_swr answers nobody has asked for in a week. Run by the sync job. */
+function swr_prune(int $keep = 7 * 86400): void {
+    $old = [];
+    foreach (db_all("SELECT k, SUBSTR(v, 1, 24) h FROM kv WHERE k LIKE 'swr:%'") as $r)
+        if (!preg_match('/^\{"at":(\d+)/', (string)$r['h'], $m) || (int)$m[1] < time() - $keep) $old[] = $r['k'];
+    foreach (array_chunk($old, 200) as $ch) db_q('DELETE FROM kv WHERE k IN (' . implode(',', array_fill(0, count($ch), '?')) . ')', $ch);
+}
+/** The warm job: work one noted answer out again (the name of a note, as warm_wanted gives it). */
+function warm_one(string $what): bool {
+    $kinds = 'character|corporation|alliance|account';
+    if (preg_match('/^fits-(\d{1,12})$/', $what, $m)) { hull_fits((int)$m[1], true); return true; }
+    if (preg_match("/^intel-($kinds)-(\d{1,12})-([01])$/", $what, $m)) {
+        kv_set(intel_key($m[1], (int)$m[2], (bool)$m[3]), ['at' => time(), 'd' => intel($m[1], (int)$m[2], (bool)$m[3])]);
+        return true;
+    }
+    if (preg_match("/^tops-($kinds)-(\d{1,12})-(\d{1,4})-([01])$/", $what, $m)) {
+        kv_set(tops_key($m[1], (int)$m[2], (int)$m[3], (bool)$m[4]), ['at' => time(), 'd' => tops($m[1], (int)$m[2], (int)$m[3], (bool)$m[4])]);
+        return true;
+    }
+    return false;
 }
 /** The noted answers, oldest note first. */
 function warm_wanted(): array {
@@ -1025,6 +1066,7 @@ function since_prune(): void {
     $cut = time() - 3 * 86400 - 3600;
     foreach (db_all("SELECT k FROM kv WHERE k LIKE 'since:%'") as $r) if ((int)substr($r['k'], 6) < $cut) db_q('DELETE FROM kv WHERE k = ?', [$r['k']]);
     db_q("DELETE FROM kv WHERE k LIKE 'battles:%' OR k LIKE 'c:%'");   // short-lived page caches (kv_cached): rebuilt on the next visit
+    swr_prune();
 }
 
 /** A pilot's last 7 days against the 7 before: kills, losses, ISK both ways, solo kills and their best kill. Public mails only. */
