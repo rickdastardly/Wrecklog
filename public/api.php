@@ -63,6 +63,12 @@ const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 $EDGE = edge_ttl($a, $u, $V, $BADMIN);   // Cloudflare's cache: see edge_ttl()
 db_page_live();
+// the reads that scan many kills (Intel, comparisons, battles, rankings, search): a person clicking around stays far
+// below this; a script pulling them in a loop is told to slow down instead of keeping the database busy for everyone
+const API_HEAVY = ['intel', 'compare', 'battle', 'battles', 'where', 'report', 'search', 'item', 'fits', 'summary', 'leaderboard', 'entity_tops',
+    'entity_kills', 'calendar', 'facts', 'ranks', 'trophies', 'war_kills', 'camp_kills', 'months', 'entity_day'];
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && in_array($a, API_HEAVY, true) && !rate_ok('read', $u ? 'u' . $u['character_id'] : 'ip' . client_ip(), $u ? 240 : 90))
+    fail('That is a lot of pages in a minute. Wait a moment and try again.', 429);
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') $GLOBALS['WL_SOFT'] = true;   // see db_soft(): reads never wait long on a busy database
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // a browser always says where a POST came from: refuse ones sent from another site
