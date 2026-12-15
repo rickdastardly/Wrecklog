@@ -346,7 +346,7 @@ function km_put(array $km, array $m): bool {
 }
 
 /** Count a recent kill into the front page roll-ups. */
-function roll_add(array $km, int $t, float $value = 0): void {
+function roll_add(array $km, int $t, float $value = 0, int $n = 1): void {   // $n 0: only the ISK moves (a revalued mail)
     $d = intdiv($t, 86400);
     $inc = [];
     $seen = [];
@@ -356,9 +356,9 @@ function roll_add(array $km, int $t, float $value = 0): void {
     }
     $inc[] = [ROLL_SYSTEM, (int)$km['solar_system_id']];
     $v = (int)round($value);
-    $sql = db_is_sqlite() ? 'INSERT INTO roll (d, c, eid, n, v) VALUES (?, ?, ?, 1, ?) ON CONFLICT(d, c, eid) DO UPDATE SET n = n + 1, v = v + excluded.v'
-        : 'INSERT INTO roll (d, c, eid, n, v) VALUES (?, ?, ?, 1, ?) ON DUPLICATE KEY UPDATE n = n + 1, v = v + VALUES(v)';
-    foreach ($inc as [$c, $eid]) db_q($sql, [$d, $c, $eid, $v]);
+    $sql = db_is_sqlite() ? 'INSERT INTO roll (d, c, eid, n, v) VALUES (?, ?, ?, ?, ?) ON CONFLICT(d, c, eid) DO UPDATE SET n = n + excluded.n, v = v + excluded.v'
+        : 'INSERT INTO roll (d, c, eid, n, v) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = n + VALUES(n), v = v + VALUES(v)';
+    foreach ($inc as [$c, $eid]) db_q($sql, [$d, $c, $eid, $n, $v]);
 }
 function roll_prune(): void { db_q('DELETE FROM roll WHERE d < ?', [intdiv(time(), 86400) - ROLL_DAYS]); }
 

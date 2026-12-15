@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.56.0';
+const WL_VERSION = '1.57.1';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -22,6 +22,7 @@ date_default_timezone_set('UTC');
 require __DIR__ . '/db.php';
 require __DIR__ . '/http.php';
 require __DIR__ . '/esi.php';
+require __DIR__ . '/prices.php';
 require __DIR__ . '/sso.php';
 require __DIR__ . '/store.php';
 require __DIR__ . '/ingest.php';

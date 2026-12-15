@@ -32,6 +32,10 @@ zkb_refresh_queued(microtime(true) + 60);   // zKillboard figures pages showed w
 $ws = dt_import() ? ['details' => 0, 'kills' => 0] : war_sync(microtime(true) + 90);   // not while the import runs flat out
 if ($ws['details'] || $ws['kills']) wl_log("sync: wars {$ws['details']} updated, {$ws['kills']} war kills queued");
 hull_classes();
+// values as zKillboard works them out: Jita's daily price history, then the mails valued here before it was in (prices.php)
+$ph = price_hist_refresh(microtime(true) + (int)cfg('price_seconds', 120));
+if ($ph) wl_log("sync: Jita price history for $ph item types" . (($left = price_hist_pending()) ? ", $left to go" : ''));
+if (!dt_import()) { $rv = price_revalue(microtime(true) + (int)cfg('revalue_seconds', 120)); if ($rv) wl_log("sync: $rv kills revalued at Jita prices"); }
 $tm = types_meta_backfill(microtime(true) + 60);
 if ($tm) wl_log("sync: meta groups for $tm item types");
 $packed = pack_compact(microtime(true) + 60);

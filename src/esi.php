@@ -206,7 +206,7 @@ function system_info(int $id): ?array {
     return $row;
 }
 
-/* ---------- prices for valuing mails that did not come from zKillboard ---------- */
+/* ---------- ESI's all-regions prices: the fallback for items with no Jita history (prices.php) ---------- */
 function prices_refresh(bool $force = false): void {
     if (!$force && (int)kv_get('prices_at', 0) > time() - 6 * 3600) return;
     $p = esi('GET', '/markets/prices');
@@ -214,7 +214,7 @@ function prices_refresh(bool $force = false): void {
     $pdo = db(); db_begin();
     foreach ($p as $r) {
         $v = $r['average_price'] ?? $r['adjusted_price'] ?? null;
-        if ($v !== null) db_upsert('prices', ['type_id' => $r['type_id'], 'price' => (float)$v, 'updated' => time()], ['type_id']);
+        if ($v !== null) db_upsert('prices', ['type_id' => $r['type_id'], 'price' => (float)$v, 'adj' => (float)($r['adjusted_price'] ?? 0), 'updated' => time()], ['type_id']);
     }
     db_commit();
     kv_set('prices_at', time());
