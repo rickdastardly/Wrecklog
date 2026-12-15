@@ -159,8 +159,18 @@ function db_soft(callable $f): void {
 function kv_cached(string $key, int $ttl, callable $build) {
     $c = kv_get($key);
     if (is_array($c) && isset($c['at']) && $c['at'] > time() - $ttl) return $c['d'];
+    // the database was too busy to keep it last time (db_soft gives up rather than make a page wait): a file has it
+    $f = WL_ROOT . '/data/cache/kv-' . md5($key) . '.json.gz';
+    if (PHP_SAPI !== 'cli' && is_file($f) && @filemtime($f) > time() - $ttl && ($raw = @file_get_contents($f)) !== false && ($txt = @gzdecode($raw)) !== false
+        && is_array($fc = json_decode($txt, true)) && ($fc['k'] ?? '') === $key) return $fc['d'];
     $d = $build();
+    $skips = $GLOBALS['WL_SOFT_SKIPS'] ?? 0;
     db_soft(fn() => kv_set($key, ['at' => time(), 'd' => $d]));
+    if (($GLOBALS['WL_SOFT_SKIPS'] ?? 0) > $skips) {
+        if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true);
+        $tmp = "$f." . getmypid() . '.tmp';
+        if (@file_put_contents($tmp, gzencode(json_encode(['k' => $key, 'd' => $d], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 3)) !== false) @rename($tmp, $f) || @unlink($tmp);
+    }
     return $d;
 }
 /**

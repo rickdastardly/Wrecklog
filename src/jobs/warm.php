@@ -9,7 +9,8 @@ job_start('warm');   // Site admin › Server shows it running, and can stop it
 @set_time_limit(300);
 $until = microtime(true) + 240;
 $n = 0;
-foreach (warm_wanted() as $what) {
+// pages add notes while this runs (a first look at a big alliance waits on it): read them again until none are left
+while (($todo = warm_wanted()) && microtime(true) < $until) foreach ($todo as $what) {
     if (microtime(true) > $until) break;
     @unlink(warm_dir() . "/$what.want");
     try {

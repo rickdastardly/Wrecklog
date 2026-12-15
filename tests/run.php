@@ -624,19 +624,26 @@ ok(warm_wanted() === ["fits-$hull"], 'an old answer leaves one note to work it o
 shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
 $wf = kv_get("fits:$hull");
 ok(warm_wanted() === [] && $wf['at'] >= time() - 60 && $wf['d']['n'] === $hf['n'], 'the background job works it out again and clears the note');
-// Intel and Top on corps and alliances: an old answer is served at once and worked out again in the background
-kv_set(intel_key('alliance', 99003214, false), ['at' => time() - 3600, 'd' => ['stale' => true]]);
-kv_set(tops_key('alliance', 99003214, 30, false), ['at' => time() - 3600, 'd' => ['stale' => true]]);
-bg_refresh('intel:alliance:99003214:0'); bg_refresh('tops:alliance:99003214:30:0'); bg_refresh('intel:alliance:x:0'); bg_refresh('intel:../../etc:1:0');
-ok(warm_wanted() === ['intel-alliance-99003214-0', 'tops-alliance-99003214-30-0'] || warm_wanted() === ['tops-alliance-99003214-30-0', 'intel-alliance-99003214-0'], 'intel and top lists leave notes too (and nothing odd gets in)');
+// the heavy panels (Intel, Top, calendar, leaderboard, battles, stats box): kept as files, an old one served at once
+// and worked out again in the background
+$wI = 'intel:alliance:99003214:0:0'; $wT = 'tops:alliance:99003214:30:0';
+swr_write($wI, ['stale' => true]); swr_write($wT, ['stale' => true]);
+touch(swr_path($wI), time() - 3600); touch(swr_path($wT), time() - 3600);
+bg_refresh($wI); bg_refresh($wT); bg_refresh('intel:alliance:x:0:0'); bg_refresh('intel:../../etc:1:0:0');
+$wn = warm_wanted(); sort($wn);
+ok($wn === ['intel-alliance-99003214-0-0', 'tops-alliance-99003214-30-0'], 'intel and top lists leave notes too (and nothing odd gets in)');
 shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
-$wi = kv_get(intel_key('alliance', 99003214, false)); $wt = kv_get(tops_key('alliance', 99003214, 30, false));
+$wi = swr_read($wI); $wt = swr_read($wT);
 ok(warm_wanted() === [] && empty($wi['d']['stale']) && isset($wi['d']['flies']) && $wi['at'] >= time() - 60 && empty($wt['d']['stale']) && isset($wt['d']['ships']), 'the background job works intel and top lists out again');
-$built = 0; $got = kv_swr('swr:test:fresh', 300, 'intel:alliance:1:0', function () use (&$built) { $built++; return 'new'; });
-ok($got === 'new' && $built === 1 && kv_swr('swr:test:fresh', 300, 'intel:alliance:1:0', function () use (&$built) { $built++; return 'newer'; }) === 'new' && $built === 1, 'a young answer is served without working it out again');
-kv_set('swr:test:old', ['at' => time() - 8 * 86400, 'd' => 1]);
-swr_prune();
-ok(kv_get('swr:test:old') === null && kv_get('swr:test:fresh') !== null && kv_get(intel_key('alliance', 99003214, false)) !== null, 'answers nobody asked for in a week are cleared, the rest kept');
+foreach (['cal' => 0, 'lb' => (int)gmdate('Ym'), 'battles' => 0, 'sb' => 0] as $p => $x) {
+    $what = "$p:corporation:98665672:$x:0"; @unlink(swr_path($what));
+    $d1 = swr($p, 'corporation', 98665672, $x, false); $d2 = swr_read($what);
+    ok(is_array($d1) && empty($d1['pending']) && $d2 && $d2['d'] == $d1, "the $p panel is worked out on a first look at a small corp and kept");
+}
+ok(!swr_big('corporation', 98665672), 'a small corp is not sent to the warm job');
+ok(php_cli() === PHP_BINARY, 'the warm job is started with the command-line PHP');
+kv_set('swr:test:old', ['at' => time(), 'd' => 1]); swr_prune();
+ok(kv_get('swr:test:old') === null, 'old database copies of these answers are cleared');
 $charge = false; foreach ($hf['slots'] as $sl) foreach ($sl['mods'] as $m) if ((types_map([$m['id']])[$m['id']]['c'] ?? 0) === 8) $charge = true;
 ok(!$charge, 'loaded ammo is not counted as a module');
 
@@ -1347,7 +1354,7 @@ ok(admin_counts()['killmails'] === -5 && admin_counts(true)['killmails'] > 0 && 
 file_put_contents(WL_ROOT . '/data/_tail.log', str_repeat("old line\n", 20000) . "last one\n");
 ok(log_tail(WL_ROOT . '/data/_tail.log', 2) === ['old line', 'last one'], 'the log is read from its end'); @unlink(WL_ROOT . '/data/_tail.log');
 $bc = 0; $f1 = kv_cached('battles:test', 60, function () use (&$bc) { $bc++; return [1]; }); $f2 = kv_cached('battles:test', 60, function () use (&$bc) { $bc++; return [2]; });
-ok($f1 === [1] && $f2 === [1] && $bc === 1 && str_contains(file_get_contents("$root/public/api.php"), "kv_cached('battles:'"), 'the fights list is kept for two minutes');
+ok($f1 === [1] && $f2 === [1] && $bc === 1 && str_contains(file_get_contents("$root/public/api.php"), "kv_cached('battles:all") && str_contains(file_get_contents("$root/public/api.php"), "swr('battles'"), 'the fights list is kept for two minutes (a pilot, corp or alliance one with the other heavy panels)');
 since_prune(); ok(kv_get('battles:test') === null, 'and cleared by the sync job');
 db_upsert('names', ['id' => 123454321, 'cat' => 'none', 'name' => '', 'updated' => time()], ['id']);
 ok(!isset(names_map([123454321])[123454321]) && str_contains(file_get_contents("$root/src/esi.php"), 'names_ask(array_slice($ids, 0, $half), $depth + 1);'), 'ids ESI cannot name are remembered for a week, and a refused batch is split to find them, instead of 404s on every page');
