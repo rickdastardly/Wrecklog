@@ -9,6 +9,14 @@ if (($_GET['as'] ?? '') === 'fits') {
     $had = !empty($_SESSION['cid']) ? array_filter(explode(' ', (string)db_val('SELECT scopes FROM users WHERE character_id = ?', [(int)$_SESSION['cid']]))) : [];
     $scopes = array_values(array_unique(array_merge(SCOPES_PILOT, $had, [SCOPE_FITS])));
 }
+// Site admin › Supporters: connect the character players give ISK to, so its wallet journal can be read
+unset($_SESSION['wallet_link']);
+if (($_GET['as'] ?? '') === 'wallet') {
+    $me = current_user();
+    if (!$me || empty($me['is_admin'])) { http_response_code(403); exit('Only the site admin can connect the donation wallet.'); }
+    $_SESSION['wallet_link'] = (int)$me['character_id'];
+    $scopes = [...SCOPES_PILOT, SCOPE_WALLET];
+}
 if (!empty($_GET['alt']) && !empty($_SESSION['cid'])) $_SESSION['link_alt'] = (int)$_SESSION['cid'];
 else unset($_SESSION['link_alt']);
 $_SESSION['after_login'] = preg_match('~^#/[\w/\-]*$~', (string)($_GET['next'] ?? '')) ? $_GET['next'] : '#/';
