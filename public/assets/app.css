@@ -1394,3 +1394,13 @@ html.rm #ldbar.on{animation:none;transform:scaleX(.6)}html.rm .skel{animation:no
 .dtbar .wrap{padding-block:9px}.dtbar a{color:var(--hi);text-decoration:underline}
 .dtbar.on{background:color-mix(in srgb,var(--loss) 16%,var(--bg));border-color:color-mix(in srgb,var(--loss) 50%,var(--bg))}
 #dtf .radio{margin-bottom:12px}#dtf .chk{display:flex;gap:8px;align-items:center;margin:4px 0 12px}
+/* killmail: the victim first, and the hull switch between base and fitted values (1.57) */
+.kpb{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:12px;align-items:center}
+.kpp img{display:block;width:128px;height:128px;border:1px solid var(--ln2)}
+.kpi{display:grid;gap:6px;min-width:0}.kpn{font:600 1.5rem/1.15 "Saira Semi Condensed",sans-serif;color:var(--hi);overflow-wrap:anywhere}
+.kpo,.kps{display:flex;align-items:center;gap:8px;min-width:0}.kpo img,.kps img{flex:none}.kps b{color:var(--hi);font-weight:600}
+.st h3.hullh{align-items:center;gap:10px;flex-wrap:wrap}.hmode{display:inline-flex;gap:0;text-transform:none;letter-spacing:0}
+.hmode .btn{min-height:28px;padding:0 10px;font-size:0.8438rem}.hmode .btn+.btn{margin-left:-1px}
+.hullnote{margin:0 0 8px;font-size:0.8438rem;color:var(--dim)}
+@media(max-width:900px){.kpilot{order:0}}
+@media(max-width:480px){.kpp img{width:88px;height:88px}.kpn{font-size:1.25rem}}

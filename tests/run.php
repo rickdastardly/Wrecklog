@@ -974,6 +974,13 @@ ok(sites_monthly(true) === 0, 'and not when the board switched it off');
 echo "Page speed\n";
 $ix = file_get_contents("$root/public/index.php"); $js = file_get_contents("$root/public/assets/app.js");
 ok(!str_contains($ix, 'type="module" src="<?= $A ?>assets/viewer.js') && str_contains($ix, 'data-viewer=') && str_contains($js, 'import(VIEWER)'), 'three.js and the 3D viewer load only on kill pages, after the page is drawn');
+$fsj = file_get_contents("$root/public/assets/fitstats.js");
+ok(str_contains($ix, 'data-fitstats=') && str_contains($js, 'import(FITSTATS)') && str_contains($js, "if (hullMode === 'fit') show('fit')") && str_contains($fsj, '@eveshipfit/dogma-engine@16.0.0') && str_contains($fsj, '@eveshipfit/sde@14/'),
+    'the dogma engine for fitted hull stats loads from jsDelivr only when With fit is picked');
+ok(str_contains($js, "<button class=\"btn\" type=\"button\" data-hm=\"\${m}\"") && str_contains($js, "tg('base', 'Base values')}\${tg('fit', 'With fit')}") && str_contains($fsj, 'out[i32(t + fi)] = 5'),
+    'a killmail\'s hull stats switch between base values and the fit flown with every skill at V');
+ok(preg_match('~<div class="kcol kl">\s*\$\{pilotHTML\(k\)\}\s*<div class="pn kfit">~', $js) === 1, 'a killmail shows the victim\'s portrait before the ship');
+ok(str_contains($ix, 'https://cdn.jsdelivr.net') && str_contains($ix, "'wasm-unsafe-eval'"), 'the page may run the dogma engine: jsDelivr scripts and WebAssembly are allowed');
 ok(str_contains($ix, 'rel="preload" as="style"') && str_contains($ix, '<noscript><link rel="stylesheet"'), 'web fonts no longer hold up the first paint');
 ok(str_contains($js, "history.scrollRestoration = 'manual'") && str_contains($js, 'function restoreScroll'), 'going back returns to the same place on the page');
 ok(str_contains($js, 'function killFetch') && str_contains($js, 'killPre.clear()'), 'killmails are fetched when a link is pointed at, and forgotten after any change');
