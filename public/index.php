@@ -59,6 +59,13 @@ if ($hp) $site = htmlspecialchars($hp['name']);
 $logo = $hp ? ($hp['logo'] ?: 'https://images.evetech.net/' . ($hp['kind'] === 'alliance' ? 'alliances' : 'corporations') . '/' . $hp['id'] . '/logo?size=64') : null;
 // theme and background: the board's own, or the main site's. Every value in it was checked when it was saved (looks.php)
 $look = $hp ? $hp['look'] : look_body(main_look());
+// the visitor's own theme from Display settings (a cookie), if it's a free one or they have unlocked the faction themes.
+// It replaces the site's colours for them; the background picture stays as the site's admins chose it.
+if ($pt = viewer_theme($hs ? board_viewer($hs) : current_user())) {
+    $raw = $hs ? site_settings($hs) : main_look();
+    $look = look_body(['theme' => $pt, 'accent' => ''] + $raw);
+}
+$tfont = THEME_FONTS[$look['theme']] ?? '';
 // the main site's icon: an uploaded one from Site admin, or Wrecklog's own (a wreck with loot in it)
 $icon = $hp ? null : main_icon_url();
 ?><!DOCTYPE html>
@@ -97,7 +104,8 @@ $origin = $hs && !empty($_SERVER['HTTP_HOST']) ? 'https://' . $_SERVER['HTTP_HOS
 <!-- fonts load without holding up the first paint; text shows in a system font for a moment if they are slow -->
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap" id="wlfont"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&amp;family=Saira+Semi+Condensed:wght@500;600;700&amp;display=swap"></noscript>
 <link rel="stylesheet" href="<?= $A ?>assets/app.css?v=<?= $v ?>">
-<script nonce="<?= $nonce ?>">/* the visitor's display settings, applied before the page draws so nothing jumps */try{var d=JSON.parse(localStorage.getItem('wl-display')||'{}')||{},h=document.documentElement;if(d.fz)h.classList.add('fz'+d.fz);['cb','hc','dense','rm'].forEach(function(k){if(d[k])h.classList.add(k)});if(d.tz==='local')h.dataset.tz='local';
+<?php if ($tfont): ?><link rel="stylesheet" href="https://fonts.googleapis.com/css2?<?= htmlspecialchars($tfont) ?>&amp;display=swap" id="wlthf">
+<?php endif ?><script nonce="<?= $nonce ?>">/* the visitor's display settings, applied before the page draws so nothing jumps */try{var d=JSON.parse(localStorage.getItem('wl-display')||'{}')||{},h=document.documentElement;if(d.fz)h.classList.add('fz'+d.fz);['cb','hc','dense','rm'].forEach(function(k){if(d[k])h.classList.add(k)});if(d.tz==='local')h.dataset.tz='local';
 /* and their language: the one they picked, else the browser's first one Wrecklog has, else English. The words start loading now */
 var L=d.lang||'',ns=navigator.languages||[navigator.language||''];for(var i=0;i<ns.length&&!L;i++){var c=String(ns[i]).slice(0,2).toLowerCase();if(/^(en|de|fr|ru|es|ja|zh|ko)$/.test(c))L=c}
 if(L&&L!=='en'&&/^(de|fr|ru|es|ja|zh|ko)$/.test(L)){h.lang=L;window.WL_L10N=fetch('<?= $A ?>assets/i18n/'+L+'.json?v=<?= $v ?>').then(function(r){return r.ok?r.json():null}).catch(function(){return null})}}catch(e){}

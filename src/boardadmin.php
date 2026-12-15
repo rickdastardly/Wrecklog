@@ -4,11 +4,13 @@
    Logging in on a board goes through the main site's EVE login and comes back with a one-time ticket (handoff),
    so each address has its own session and no cookie is ever shared between them. */
 
-/** Themes a board (or the main site) can pick. The CSS for each is in app.css under body[data-theme]. */
+/** Themes a board (or the main site) can pick. The CSS for each is in app.css under body[data-theme].
+    Wrecklog's own and the four empire themes are free; the rest unlock for supporters (supporters.php). */
 const THEMES = [
-    'wrecklog' => 'Wrecklog', 'amarr' => 'Amarr gold', 'caldari' => 'Caldari steel', 'gallente' => 'Gallente green',
-    'minmatar' => 'Minmatar rust', 'triglavian' => 'Triglavian red', 'jove' => 'Jove violet', 'sansha' => 'Sansha ice',
-    'guristas' => 'Guristas yellow', 'concord' => 'CONCORD silver',
+    'wrecklog' => 'Wrecklog', 'amarr' => 'Amarr', 'caldari' => 'Caldari', 'gallente' => 'Gallente', 'minmatar' => 'Minmatar',
+    'angel' => 'Angel Cartel', 'bloodraiders' => 'Blood Raiders', 'concord' => 'CONCORD', 'drifters' => 'Drifters', 'edencom' => 'EDENCOM',
+    'guristas' => 'Guristas', 'jove' => 'Jove', 'mordus' => "Mordu's Legion", 'ore' => 'ORE', 'sansha' => "Sansha's Nation",
+    'serpentis' => 'Serpentis', 'sisters' => 'Sisters of EVE', 'triglavian' => 'Triglavian',
 ];
 const BOARD_SECTIONS = ['biggest' => 'Biggest kills', 'now' => 'Right now', 'record' => 'Record', 'pilots' => 'Top pilots', 'ships' => 'Ships we fly',
     'targets' => 'Favourite targets', 'killers' => 'Who kills us', 'systems' => 'Where we fight', 'losses' => 'Worst losses'];
@@ -148,6 +150,8 @@ function site_save(array $s, ?array $v, array $in): array {
         if ($b !== $banner) { $banner = $b; $changed[] = $b === '' ? 'removed the banner text' : 'banner text'; }
     }
     // theme, accent, own colours and background: checked by the same rules as the main site's (looks.php)
+    if (isset($in['theme'], THEMES[(string)$in['theme']]) && (string)$in['theme'] !== $cur['theme'] && !theme_ok((string)$in['theme'], $v))
+        throw new RuntimeException(THEMES[(string)$in['theme']] . ' is a supporter theme. ' . support_how());
     [$look, $lch] = look_apply(['theme' => $cur['theme'], 'accent' => $cur['accent'], 'custom' => $cur['custom'], 'bg' => $cur['bg']], array_intersect_key($in, array_flip(['theme', 'accent', 'custom', 'bg'])));
     foreach ($look as $lk => $lv) $set[$lk] = $lv;
     array_push($changed, ...$lch);
@@ -302,7 +306,7 @@ function site_admin_page(array $s, ?array $v = null): array {
     return [
         'site' => site_public($s), 'settings' => $set, 'status' => $s['status'],
         'discord' => ['set' => (bool)$s['webhook'], 'min' => (float)$s['webhook_min']],
-        'themes' => THEMES, 'sections' => BOARD_SECTIONS, 'feeds' => BOARD_FEEDS, 'lookOpts' => look_options(),
+        'themes' => THEMES, 'sections' => BOARD_SECTIONS, 'feeds' => BOARD_FEEDS, 'lookOpts' => look_options($v),
         'admins' => site_admins($s), 'log' => site_log_list($s), 'role' => board_role($s, $v), 'me' => $v ? (int)$v['character_id'] : 0,
         'stats' => ['kills' => (int)db_val("SELECT COUNT(*) FROM killmails k WHERE k.public = 1 AND $any"), 'first' => (int)db_val("SELECT MIN(k.t) FROM killmails k WHERE $any"),
             'created' => (int)$s['created'], 'approved' => (int)$s['approved']],

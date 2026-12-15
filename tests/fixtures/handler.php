@@ -60,6 +60,7 @@ return function (string $method, string $url, ?string $body, array $headers = []
         if (preg_match('~^/characters/(\d+)/fittings/?$~', $path, $fm) && $method === 'POST') { if (!empty($GLOBALS['FIT_STATUS'])) return ['__status' => $GLOBALS['FIT_STATUS']]; $GLOBALS['FIT_FAKE'][] = ['char' => (int)$fm[1], 'fit' => json_decode($body, true), 'headers' => $headers]; return ['fitting_id' => 4242]; }
         if ($path === '/characters/affiliation') return array_map(fn($id) => isset($D['chars'][$id]['corporation_id']) ? array_filter(['character_id' => $id, 'corporation_id' => $D['chars'][$id]['corporation_id'], 'alliance_id' => $D['chars'][$id]['alliance_id'] ?? null]) : ['character_id' => $id, 'corporation_id' => 98665672, 'alliance_id' => 99003214], json_decode($body, true));
         if (preg_match('~^/characters/(\d+)/roles$~', $path)) return ['roles' => ['Director']];
+        if (preg_match('~^/characters/(\d+)/wallet/journal$~', $path)) return $GLOBALS['WALLET_FAKE'] ?? [];
         if (preg_match('~^/characters/(\d+)/killmails/recent$~', $path, $m)) return array_map(fn($k) => ['killmail_id' => $k['km']['killmail_id'], 'killmail_hash' => $k['zkb']['hash']], array_slice($D['kms'], 0, 5));
         if (preg_match('~^/corporations/(\d+)/killmails/recent$~', $path, $m)) return array_map(fn($k) => ['killmail_id' => $k['km']['killmail_id'], 'killmail_hash' => $k['zkb']['hash']], array_values(array_filter($D['kms'], fn($k) => $involves($k, 'corporation_id', $m[1]))));
         return null;

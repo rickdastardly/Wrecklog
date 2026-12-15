@@ -26,7 +26,7 @@ Unzip `wrecklog.zip` to `C:\` so that you have `C:\wrecklog\public\index.php`. (
 
 At <https://developers.eveonline.com/applications>, create an application, or edit the one you have:
 - **Callback URL:** `https://kb.gurista.co.uk/callback.php`
-- **Scopes:** `esi-killmails.read_killmails.v1`, `esi-killmails.read_corporation_killmails.v1`, `esi-characters.read_corporation_roles.v1`, `esi-fittings.write_fittings.v1`
+- **Scopes:** `esi-killmails.read_killmails.v1`, `esi-killmails.read_corporation_killmails.v1`, `esi-characters.read_corporation_roles.v1`, `esi-fittings.write_fittings.v1`, `esi-wallet.read_character_wallet.v1`
 
 Keep the page open: the next step asks for its **Client ID** and **Secret Key**.
 
