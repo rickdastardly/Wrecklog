@@ -6,6 +6,50 @@
 
 const BG_SCENES = ['deep-space' => 'Deep space', 'amarr-dawn' => 'Amarr dawn', 'crimson-rift' => 'Crimson rift',
     'jove-veil' => 'Jove veil', 'emerald-drift' => 'Emerald drift', 'grey-void' => 'Grey void', 'caldari-frost' => 'Caldari frost', 'minmatar-rust' => 'Minmatar rust'];
+/** The animated EVE-Skillsheet scenes (assets/scene.js): CCP's official screenshot for each faction theme, plus Photon's,
+    drifting, with a fight drawn over it. Named after their theme; locked like their theme. The picture doubles as the tile. */
+const ANIM_ART = [
+    'amarr' => 'https://images.ctfassets.net/1gqwxa4vbed9/4LmNwfsCoxiHDvb7W0grAr/b1d58bd4d581199e12cf66e6086337b5/Amarr_screenshot.png',
+    'caldari' => 'https://images.ctfassets.net/1gqwxa4vbed9/7aPmSbbrTTcEhzcO5vCjmV/ecf4f89669ed05f1a1744fb7a0ec515f/Caldari_screenshot.png',
+    'gallente' => 'https://images.ctfassets.net/1gqwxa4vbed9/6CuLAtqZujP9vXcYKfMB4W/f01ee84a0e912bd1d2216539cc192262/Gallente_screenshot.png',
+    'minmatar' => 'https://images.ctfassets.net/1gqwxa4vbed9/5ovcLxWOGvnOWrj5a03L2D/80f3e512ddafebafe04722461fcea849/Minmatar_screenshot.png',
+    'guristas' => 'https://images.ctfassets.net/7lhcm73ukv5p/3yN8YdusVXg0BHMmPWrmeb/d210073a58b63a9cd7e289f89edfd4ba/guristas_battlecruiser_01.png',
+    'angel' => 'https://images.ctfassets.net/7lhcm73ukv5p/2GruLHtu4hkrWRjpI0IuxD/68f3f98051f661bb18ad9761d39fb251/angel_battlecruiser_01.png',
+    'bloodraiders' => 'https://images.ctfassets.net/1gqwxa4vbed9/6TssSek17Gt0iCOzIbmxss/51cb51f845d0faf63156d8e5c350d0a0/Blood_Raiders_screenshot.png',
+    'sansha' => 'https://images.ctfassets.net/1gqwxa4vbed9/5PFZ3v5rb3HYA0RcZjLJAD/2729b49176eab8864583adab3bf8557c/sansha_screenshot.png',
+    'serpentis' => 'https://images.ctfassets.net/1gqwxa4vbed9/5XW1CGKwKWTZj6rhi5NjCO/040f39d49714fa6a282cddeaffab7d39/Serpentis_screenshot.png',
+    'jove' => 'https://images.ctfassets.net/1gqwxa4vbed9/6sMmnThOOVFPnaRGGoUymm/3d6ab06611558fc221171968e2dc45f7/Jove_Screenshot.png',
+    'drifters' => 'https://images.ctfassets.net/7lhcm73ukv5p/3fBJkHhbRML0Iw5C3gu9na/131fbe61d2ab2146a0b5cb63e91ffd21/Screenshot_NoCopy_1920x1080.jpg',
+    'mordus' => 'https://content.eveonline.com/www/newssystem/media/66191/1/battleship.jpg',
+    'triglavian' => 'https://images.ctfassets.net/7lhcm73ukv5p/7tihxujk7hbdvzXj9CksWl/b3297a2f554e1e5dbf20b629bb81fcc6/Screenshot_4K_-_3840_x_2160_2.jpg',
+    'edencom' => 'https://images.ctfassets.net/7lhcm73ukv5p/3xW5oTqArXa3QqyAZPgLyR/579fcba77e948088ae010d1d00ba0d56/Screenshot_4K_-_3840_x_2160__1_.jpg',
+    'ore' => 'https://images.ctfassets.net/7lhcm73ukv5p/5jEemzGwlrGV53LUeZHpiI/1bc0bf24de4410750d54885037426915/2025.11.13.11.49.png',
+    'sisters' => 'https://images.ctfassets.net/7lhcm73ukv5p/4P6wmKL4QcE1hxX1Bxxh5U/dcba133ed7baf05940d2f9ea4bb51e85/Pioneer__3_.png',
+    'concord' => 'https://images.ctfassets.net/7lhcm73ukv5p/lgcy-img-11f5667e042f4bca/c5ad445a453100c2c105321aab4721af/CONCORD_PACIFIER.jpg',
+    'photon' => 'https://images.ctfassets.net/1gqwxa4vbed9/HSFn7BtofAgfOSP9ADi2T/0aa603fce4c875dd04788168c58311c0/corporations.jpg',
+];
+/** A tile for a scene: CCP's image service makes a small copy; other hosts give the plain file. */
+function anim_thumb(string $k): string { $u = ANIM_ART[$k] ?? ANIM_ART['photon']; return str_contains($u, 'ctfassets.net') ? $u . '?fm=webp&q=70&w=320' : $u; }
+/** Which scene a look shows: its own pick, or its theme's ('theme'), with Photon's for themes that have none. '' = none. */
+function anim_resolve(string $pick, string $theme): string {
+    if ($pick === '') return '';
+    $k = $pick === 'theme' ? $theme : $pick;
+    return isset(ANIM_ART[$k]) ? $k : 'photon';
+}
+/** The scenes an editor offers, in theme order. */
+function anim_list(): array {
+    $o = [];
+    foreach (array_keys(ANIM_ART) as $k) $o[] = ['k' => $k, 'name' => THEMES[$k] ?? ucfirst($k), 'thumb' => anim_thumb($k)];
+    return $o;
+}
+/** A scene setting as sent: true/false from before 1.59, 'theme', a scene's key, or '' (off). Null when unknown. */
+function anim_pick($v): ?string {
+    if ($v === true || $v === null) return 'theme';
+    if ($v === false) return '';
+    $v = (string)$v;
+    return $v === '' || $v === 'theme' || isset(ANIM_ART[$v]) ? $v : null;
+}
+
 /** The colour of each scene's light, used to tint a ship so it looks lit by the nebula behind it. */
 const BG_TINT = ['deep-space' => '#5aa8ff', 'amarr-dawn' => '#ffb85a', 'crimson-rift' => '#ff6a4a', 'jove-veil' => '#a98cff',
     'emerald-drift' => '#5fe0b0', 'grey-void' => '#b8c4d4', 'caldari-frost' => '#7fdcff', 'minmatar-rust' => '#ff9a5a'];
@@ -43,8 +87,9 @@ function look_norm($raw): array {
     $theme = ($r['theme'] ?? '') === 'custom' || isset(THEMES[$r['theme'] ?? '']) ? $r['theme'] : 'wrecklog';
     return [
         'theme' => $theme,
-        // the animated EVE-Skillsheet backdrop (assets/scene.js): on unless the admin turned it off
-        'scene' => array_key_exists('scene', $r) ? (bool)$r['scene'] : true,
+        // the animated EVE-Skillsheet backdrop (assets/scene.js): 'theme' (the theme's own, the default), one picked
+        // by name, or '' when the admin turned it off
+        'scene' => anim_pick($r['scene'] ?? 'theme') ?? 'theme',
         'accent' => $hex($r['accent'] ?? '', ''),
         'custom' => ['bg' => $hex($c['bg'] ?? '', '#07090c'), 'pa' => $hex($c['pa'] ?? '', '#10161c'), 'ln' => $hex($c['ln'] ?? '', '#26303a'), 'ac' => $hex($c['ac'] ?? '', '#5fb4d6')],
         'bg' => $bg,
@@ -80,8 +125,11 @@ function look_apply(array $cur, array $in): array {
         if ($t !== $cur['theme']) { $new['theme'] = $t; $ch[] = 'theme to ' . ($t === 'custom' ? 'their own colours' : THEMES[$t]); }
     }
     if (array_key_exists('scene', $in)) {
-        $s = (bool)$in['scene'];
-        if ($s !== ($cur['scene'] ?? true)) { $new['scene'] = $s; $ch[] = $s ? 'turned the animated backdrop on' : 'turned the animated backdrop off'; }
+        $s = anim_pick($in['scene']);
+        if ($s === null) throw new RuntimeException('Unknown animated scene.');
+        $was = anim_pick($cur['scene'] ?? 'theme') ?? 'theme';
+        if ($s !== $was) { $new['scene'] = $s;
+            $ch[] = $s === '' ? 'turned the animated backdrop off' : ($s === 'theme' ? ($was === '' ? 'turned the animated backdrop on' : "animated backdrop to the theme's own") : 'animated backdrop to ' . (THEMES[$s] ?? $s)); }
     }
     if (array_key_exists('accent', $in)) {
         $a = trim((string)$in['accent']) === '' ? '' : $hex($in['accent'], 'accent');
@@ -174,8 +222,11 @@ function look_body(array $look): array {
     }
     // the theme's animated EVE-Skillsheet backdrop (assets/scene.js, loaded by app.js), unless the admin turned it off.
     // It covers any background picture; a visitor who turns it off in Display settings sees that picture instead.
-    if (($look['scene'] ?? true) && $look['theme'] !== '') $cls = trim('thscene ' . $cls);
-    return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls];
+    // 'scene' names a scene picked by name; with the theme's own it stays empty, so a visitor's own theme brings its own.
+    $pick = anim_pick($look['scene'] ?? 'theme') ?? 'theme';
+    if ($pick !== '') $cls = trim('thscene ' . $cls);
+    return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls,
+        'scene' => $pick !== '' && $pick !== 'theme' ? $pick : ''];
 }
 
 /* ---------- the main site's look, set in Site admin ---------- */
@@ -272,7 +323,7 @@ function main_icon_set(?string $data): ?string {
 
 /** The choices an editor offers. */
 function look_options(?array $u = null): array {
-    return ['themes' => THEMES, 'free' => THEMES_FREE, 'unlocked' => user_supporter($u), 'fonts' => THEME_FONTS, 'how' => support_how(), 'scenes' => BG_SCENES, 'tints' => BG_TINT,
+    return ['themes' => THEMES, 'free' => THEMES_FREE, 'unlocked' => user_supporter($u), 'fonts' => THEME_FONTS, 'how' => support_how(), 'anim' => anim_list(), 'scenes' => BG_SCENES, 'tints' => BG_TINT,
         'ships' => array_merge(...array_map(fn($g, $list) => array_map(fn($id, $n) => ['id' => $id, 'name' => $n, 'group' => $g, 'cut' => ($c = ship_cut($id)) ? $c['file'] . '&v=' . $c['v'] : null],
             array_keys($list), $list), array_keys(BG_SHIP_GROUPS), BG_SHIP_GROUPS))];
 }

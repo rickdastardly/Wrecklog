@@ -655,7 +655,9 @@
         }
       }
     };
-    var key = document.body.getAttribute('data-theme'); if (!ART[key]) key = 'photon';   // Wrecklog's own and your own colours: Photon's
+    // a scene picked by name (Site admin, a board's admin, or the visitor's own), else the theme's;
+    // Wrecklog's own colours and your own colours get Photon's
+    var key = document.body.getAttribute('data-scene') || document.body.getAttribute('data-theme'); if (!ART[key]) key = 'photon';
     var A = ART[key];
     var old = document.getElementById('scene'); if (old) old.remove();
     // the admin turned it off (no body.thscene), or this visitor did in Display settings (html.nosc)

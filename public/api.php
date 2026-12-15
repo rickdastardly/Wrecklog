@@ -101,7 +101,7 @@ try {
                 'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => $u && site_admin_ok($u) ? WL_VERSION : '', 'commit' => $u && site_admin_ok($u) ? substr((string)(upd_installed()['sha'] ?? ''), 0, 7) : '',
                 // (the exact version is the site admin's business)
                 'csrf' => $_SESSION['csrf'] ?? '', 'site' => site_name(), 'sso' => (bool)cfg('eve_client_id'),
-                'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(), 'themes' => theme_choices($u ?: $V),
+                'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(), 'themes' => theme_choices($u ?: $V), 'siteScene' => ($SITE ? site_settings($SITE) : main_look())['scene'],
                 'viewer' => $V ? ['id' => (int)$V['character_id'], 'name' => $V['name'], 'admin' => $BADMIN, 'member' => board_member($SITE, $V)] : null]);
 
         case 'downtime':
@@ -513,6 +513,10 @@ try {
             if (!board_fresh()) fail('For safety, the admin panel needs a fresh EVE login every 12 hours. Log in again to carry on.', 401);
             out(site_admin_page($SITE, $V));
 
+        case 'my_look': case 'b_my_look':   // a pilot's own theme and scene from Display settings, kept on their login
+            $who = $SITE ? $V : $u;
+            if (!$who) fail('Log in to keep your theme on your login.', 401);
+            out(['mine' => my_look_save($who, $body)]);
         case 'b_save': case 'b_logo': case 'b_bg': case 'b_admin_add': case 'b_admin_remove': case 'b_owner': case 'b_discord_test':
             if (!$SITE || !$BADMIN) fail("Only this board's owner and admins can change it.", 403);
             if (!board_fresh()) fail('For safety, the admin panel needs a fresh EVE login every 12 hours. Log in again to carry on.', 401);
