@@ -1,15 +1,50 @@
 # Wrecklog on a home server, published through a Cloudflare Tunnel. No ports are opened on your router.
 #   1. cp .env.example .env   and fill it in
 #   2. docker compose up -d --build
+
+# What the site and the jobs are given from .env. Each service gets only what it uses: the tunnel's token stays with
+# the tunnel, and the site's secrets never reach the tunnel. A new setting in .env must be added here too.
+x-wrecklog-env: &wrecklog-env
+  SITE_URL: ${SITE_URL:-}
+  SITE_NAME: ${SITE_NAME:-}
+  EVE_CLIENT_ID: ${EVE_CLIENT_ID:-}
+  EVE_CLIENT_SECRET: ${EVE_CLIENT_SECRET:-}
+  CONTACT: ${CONTACT:-}
+  DB_DSN: ${DB_DSN:-}
+  DB_USER: ${DB_USER:-}
+  DB_PASS: ${DB_PASS:-}
+  APP_KEY: ${APP_KEY:-}
+  REDISQ_QUEUE: ${REDISQ_QUEUE:-}
+  STORE_ALL: ${STORE_ALL:-}
+  KEEP_DAYS: ${KEEP_DAYS:-}
+  HISTORY_IMPORT: ${HISTORY_IMPORT:-}
+  HISTORY_FROM: ${HISTORY_FROM:-}
+  LOOKUP_PAGES: ${LOOKUP_PAGES:-}
+  BACKFILL_PAGES: ${BACKFILL_PAGES:-}
+  WARS: ${WARS:-}
+  OWNER_ID: ${OWNER_ID:-}
+  HOSTED_DOMAIN: ${HOSTED_DOMAIN:-}
+  HOSTED_AUTO_APPROVE: ${HOSTED_AUTO_APPROVE:-}
+  CF_API_TOKEN: ${CF_API_TOKEN:-}
+  PUBLIC_REPO: ${PUBLIC_REPO:-}
+  BACKUPS: ${BACKUPS:-}
+  BACKUP_DIR: ${BACKUP_DIR:-}
+  BACKUP_KEEP: ${BACKUP_KEEP:-}
+  BACKUP_HOUR: ${BACKUP_HOUR:-}
+  UPDATE_REPO: ${UPDATE_REPO:-}
+  UPDATE_BRANCH: ${UPDATE_BRANCH:-}
+  UPDATE_TOKEN: ${UPDATE_TOKEN:-}
+
 services:
   web:
     build: { context: ., dockerfile: docker/Dockerfile }
     image: wrecklog:latest
     restart: unless-stopped
-    env_file: .env
+    environment: *wrecklog-env
     volumes:
-      # the code comes from this folder, so updates from Site admin (and your edits) apply without a rebuild
-      - ./:/var/www/wrecklog
+      # the code comes from this folder, read-only: the web server can't change it, whatever a visitor tries.
+      # Updates from Site admin are installed by the jobs container below, so they still apply without a rebuild
+      - ./:/var/www/wrecklog:ro
       - wrecklog-data:/var/www/wrecklog/data
     # Only the tunnel talks to the site. To try it on your own network first, uncomment:
     # ports: ["8080:80"]
@@ -17,9 +52,10 @@ services:
   jobs:
     image: wrecklog:latest
     restart: unless-stopped
-    env_file: .env
+    environment: *wrecklog-env
     command: ["jobs"]
     volumes:
+      # writable here only: this is where updates from Site admin are installed
       - ./:/var/www/wrecklog
       - wrecklog-data:/var/www/wrecklog/data
     depends_on: [web]

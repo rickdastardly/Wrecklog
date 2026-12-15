@@ -108,7 +108,7 @@ function hist_totals(): array {
     return $j;
 }
 
-/** Store a batch of ESI killmails in one transaction. Values come from current market prices. */
+/** Store a batch of ESI killmails in one transaction. Values come from Jita prices at each kill's date (prices.php). */
 function hist_insert(array $kms): int {
     if (!$kms) return 0;
     prices_refresh();

@@ -283,7 +283,7 @@ function db_migrate(PDO $pdo): void {
     $sqlite = db_is_sqlite($pdo);
     $have = 0;
     try { $have = (int)$pdo->query("SELECT v FROM kv WHERE k = 'schema'")->fetchColumn(); } catch (Throwable $e) {}
-    if ($have >= 11) return;
+    if ($have >= 12) return;
     if ($have >= 1) {
         if ($have < 2) db_migrate_v2($pdo);
         if ($have < 3) db_migrate_v3($pdo);
@@ -294,7 +294,8 @@ function db_migrate(PDO $pdo): void {
         if ($have < 8) db_migrate_v8($pdo);
         if ($have < 9) db_migrate_v9($pdo);
         if ($have < 10) db_migrate_v10($pdo);
-        db_migrate_v11($pdo);
+        if ($have < 11) db_migrate_v11($pdo);
+        db_migrate_v12($pdo);
         return;
     }
 
@@ -315,7 +316,10 @@ function db_migrate(PDO $pdo): void {
         "CREATE TABLE IF NOT EXISTS types (id $big PRIMARY KEY, name {$str(190)} NOT NULL, group_id $big NOT NULL DEFAULT 0, attrs $txt, updated $big NOT NULL DEFAULT 0)$eng",
         "CREATE TABLE IF NOT EXISTS groups_ (id $big PRIMARY KEY, name {$str(190)} NOT NULL, category_id $big NOT NULL DEFAULT 0)$eng",
         "CREATE TABLE IF NOT EXISTS systems (id $big PRIMARY KEY, name {$str(64)} NOT NULL, sec REAL NOT NULL DEFAULT 0, region_id $big NOT NULL DEFAULT 0, region {$str(64)} NOT NULL DEFAULT '')$eng",
-        "CREATE TABLE IF NOT EXISTS prices (type_id $big PRIMARY KEY, price REAL NOT NULL, updated $big NOT NULL)$eng",
+        "CREATE TABLE IF NOT EXISTS prices (type_id $big PRIMARY KEY, price REAL NOT NULL, adj REAL NOT NULL DEFAULT 0, updated $big NOT NULL)$eng",
+        // The Forge's daily average per item (d: days since 1970), and when each item's history was last fetched (prices.php)
+        "CREATE TABLE IF NOT EXISTS price_days (type_id $big NOT NULL, d INTEGER NOT NULL, avg REAL NOT NULL, PRIMARY KEY (type_id, d))$wr$eng",
+        "CREATE TABLE IF NOT EXISTS price_hist (type_id $big PRIMARY KEY, fetched $big NOT NULL, n INTEGER NOT NULL DEFAULT 0)$eng",
         "CREATE TABLE IF NOT EXISTS killmails (
             id $big PRIMARY KEY, hash $hash NOT NULL, t $big NOT NULL, system_id $big NOT NULL,
             ship_type_id $big NOT NULL, v_char $big, v_corp $big, v_ally $big, damage $big NOT NULL DEFAULT 0,
@@ -369,7 +373,7 @@ function db_migrate(PDO $pdo): void {
         if (!$sqlite) $s = str_replace('CREATE INDEX IF NOT EXISTS', 'CREATE INDEX', str_replace('CREATE UNIQUE INDEX IF NOT EXISTS', 'CREATE UNIQUE INDEX', $s));
         try { $pdo->exec($s); } catch (PDOException $e) { if ($sqlite || !str_contains($e->getMessage(), 'Duplicate key name')) throw $e; }
     }
-    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '11')" : "REPLACE INTO kv (k, v) VALUES ('schema', '11')")->execute();
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '12')" : "REPLACE INTO kv (k, v) VALUES ('schema', '12')")->execute();
 }
 
 /**
@@ -398,6 +402,18 @@ function db_late_indexes(bool $now = false): int {
         wl_log(sprintf('database: built index %s in %.1f s', $name, microtime(true) - $t));
     }
     return $n;
+}
+
+/** 11 → 12: values as zKillboard works them out: The Forge's daily price history, and CCP's adjusted prices. */
+function db_migrate_v12(PDO $pdo): void {
+    $sqlite = db_is_sqlite($pdo);
+    $big = $sqlite ? 'INTEGER' : 'BIGINT';
+    $eng = $sqlite ? '' : ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+    $wr = $sqlite ? ' WITHOUT ROWID' : '';
+    try { $pdo->exec('ALTER TABLE prices ADD COLUMN adj REAL NOT NULL DEFAULT 0'); } catch (Throwable $e) {}
+    $pdo->exec("CREATE TABLE IF NOT EXISTS price_days (type_id $big NOT NULL, d INTEGER NOT NULL, avg REAL NOT NULL, PRIMARY KEY (type_id, d))$wr$eng");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS price_hist (type_id $big PRIMARY KEY, fetched $big NOT NULL, n INTEGER NOT NULL DEFAULT 0)$eng");
+    $pdo->prepare($sqlite ? "INSERT OR REPLACE INTO kv (k, v) VALUES ('schema', '12')" : "REPLACE INTO kv (k, v) VALUES ('schema', '12')")->execute();
 }
 
 /** 10 → 11: board owners and admins are pinned to their EVE account, like the site owner. */
