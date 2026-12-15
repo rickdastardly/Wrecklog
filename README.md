@@ -1,8 +1,21 @@
 # Wrecklog
 
-A killboard for EVE Online that you host on your own website. Pilots log in with EVE Online and get their own board; corporations get a shared board. It borrows the best parts of zKillboard and EVE-KILL (live feed, top lists, battle reports, the zKill Summary table) and adds an interactive fitting wheel with a rotatable 3D hull, private notes on kills, members-only boards and Discord posts.
+A killboard for EVE Online that you host yourself. Pilots log in with EVE Online and get their own board; corporations and alliances get shared boards, or a killboard of their own at their own address. It keeps every killmail since 2007, borrows the best parts of zKillboard and EVE-KILL (live feed, top lists, battle reports, the zKill Summary table) and adds a fitting wheel with a rotatable 3D hull, fitted stats, intel on every pilot, corp and alliance, members-only boards and Discord posts.
 
-Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if you prefer.
+**See it running:** [kb.gurista.co.uk](https://kb.gurista.co.uk)
+
+Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if you prefer. Runs on ordinary web hosting, at home on Linux with Docker and a Cloudflare Tunnel ([HOME-SERVER.md](HOME-SERVER.md)), or on Windows Server with IIS ([WINDOWS-SERVER.md](WINDOWS-SERVER.md)).
+
+### Highlights
+
+- **Every kill, kept for good:** the live zKillboard feed plus the full history from EVE Ref's daily archives, with ISK values worked out the way zKillboard does (Jita prices on the day of the kill).
+- **Kill pages** with the victim first, a fitting wheel laid out like the game's, a 3D hull you can rotate with each turret marked where CCP's own hull data mounts it, and hull stats that switch between **Base values** and **With fit** (EHP, DPS, align time and capacitor, every skill at V).
+- **Intel** on every pilot, corp and alliance: who they fly with, when they're active, how they fight, and a threat profile (capitals, hot drops, cynos, cloaks, ganks).
+- **Battle reports, campaigns, rankings, trophies, monthly reports and a kill explorer.**
+- **19 themes**, each with an animated EVE backdrop. Five are free; the rest unlock for pilots who donate 50m ISK in game to the site's donation character. Visitors can pick and save their own.
+- **Front page sidebar** with links to EVE-Skillsheet, the sov map, guides and the Discord, and a box of current activity.
+- **Hosted boards:** alliances and corps get their own killboard on a subdomain, served from one install, each with its own admin panel.
+- **Updates from the website:** Site admin › Updates › **Update now** installs the newest version from GitHub. See [Updating](#updating).
 
 ## What it does
 
@@ -227,7 +240,7 @@ At `stemp.gurista.co.uk/#/admin`, separate from your Site admin. It's locked the
 
 From the panel they can:
 
-- **Look:** board name, banner text, their own logo (PNG, JPEG or WebP, up to 1 MB, checked and served from the main address), one of eight themes (Wrecklog, Amarr gold, Caldari steel, Gallente green, Minmatar rust, Triglavian red, Jove violet, Sansha ice), and their own accent colour. Themes preview live before saving.
+- **Look:** board name, banner text, their own logo (PNG, JPEG or WebP, up to 1 MB, checked and served from the main address), a theme (any of the 19; supporter themes need the admin to have unlocked them), and their own accent colour. Themes preview live before saving.
 - **Front page:** which sections show (biggest kills, Right now, record, top pilots, ships, targets, who kills us, systems, worst losses), what the kill feed shows by default, and an announcement bar with an optional link and end date.
 - **Links:** up to 6 buttons under the name (Discord invite, recruitment, website). https links only.
 - **Access:** public, or members only (pilots in the corp or alliance log in with EVE to see it).
@@ -348,9 +361,9 @@ Checks of SQLite-only machinery (the write-ahead log, `VACUUM INTO` backups, the
 
 ## Themes and backgrounds
 
-You set the main site's look under Site admin › Look of the main site. Each hosted board's owner and admins set their own under their admin panel › Look. Visitors don't get a picker; a site looks the way its admins chose.
+You set the main site's look under Site admin › Look of the main site. Each hosted board's owner and admins set their own under their admin panel › Look. Visitors can also pick a theme and backdrop for themselves in Display settings (see [Themes and supporters](#themes-and-supporters)).
 
-- **10 built-in themes:** Wrecklog, Amarr gold, Caldari steel, Gallente green, Minmatar rust, Triglavian red, Jove violet, Sansha ice, Guristas yellow and CONCORD silver. Each can have its own accent colour.
+- **19 themes:** Wrecklog's own, the four empires, 13 more factions and Photon (listed under [Themes and supporters](#themes-and-supporters)). Each can have its own accent colour.
 - **Your own colours:** pick the background, panel, border and accent colours. Wrecklog checks the colours keep text readable (WCAG contrast ratios), warns while you pick, and refuses to save colours that would make the site hard to read.
 - **Backgrounds:**
   - eight space scenes, original art made for Wrecklog at 2560 × 1440 (in `public/assets/bg/`, drawn by a script): Deep space, Amarr dawn, Crimson rift, Jove veil, Emerald drift, Grey void, Caldari frost and Minmatar rust
