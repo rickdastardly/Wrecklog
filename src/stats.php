@@ -22,7 +22,7 @@ function stat_month(int $t): int {
 }
 
 /** Count one mail into the buffer. $sign -1 takes it back out (when a mail is deleted). */
-function stat_add(array $km, array $m, int $sign = 1): void {
+function stat_add(array $km, array $m, int $sign = 1, bool $items = true): void {
     global $STAT_BUF;
     if (!empty($m['npc']) || empty($m['public'])) return;
     $p = stat_month(strtotime($km['killmail_time']));
@@ -52,8 +52,25 @@ function stat_add(array $km, array $m, int $sign = 1): void {
     }
     if (($sys = (int)$km['solar_system_id']) > 0) $add[STAT_SYS . ":$sys"] = [$sign, $isk, 0, 0, 0, 0, 0];
     stat_buf($p, $add);
-    if ($sign > 0 || item_counted($m)) stat_items($km, $sign, $p);
+    if ($items && ($sign > 0 || item_counted($m))) stat_items($km, $sign, $p);
     if (count($STAT_BUF) > 20000 && !db_in_tx() && empty($GLOBALS['WL_STAT_HOLD'])) stat_flush();   // a history worker hands its counts to the writer instead
+}
+/** Move a counted mail's ISK from its old value to a new one (a revalued mail): kills, losses and points stay. */
+function stat_isk_shift(array $km, array $m, float $old, float $new): void {
+    if (!empty($m['npc']) || empty($m['public'])) return;
+    $d = (int)round($new) - (int)round($old);
+    if (!$d) return;
+    $add = [];
+    foreach ($km['attackers'] ?? [] as $a) {
+        if (empty($a['character_id'])) continue;
+        foreach ([STAT_CHAR => 'character_id', STAT_CORP => 'corporation_id', STAT_ALLY => 'alliance_id', STAT_SHIP => 'ship_type_id'] as $kind => $col)
+            if (($eid = (int)($a[$col] ?? 0)) > 0) $add["$kind:$eid"] ??= [0, $d, 0, 0, 0, 0, 0];
+    }
+    $v = $km['victim'];
+    foreach ([STAT_CHAR => 'character_id', STAT_CORP => 'corporation_id', STAT_ALLY => 'alliance_id', STAT_SHIP => 'ship_type_id'] as $kind => $col)
+        if (($eid = (int)($v[$col] ?? 0)) > 0) { $add["$kind:$eid"] ??= [0, 0, 0, 0, 0, 0, 0]; $add["$kind:$eid"][6] += $d; }
+    if (($sys = (int)$km['solar_system_id']) > 0) $add[STAT_SYS . ":$sys"] = [0, $d, 0, 0, 0, 0, 0];
+    stat_buf(stat_month(strtotime($km['killmail_time'])), $add);
 }
 /** Add a mail's counts ("kind:eid" => the 7 STAT_COLS) to the buffer, for month $p and for all time. */
 function stat_buf(int $p, array $add): void {
@@ -71,15 +88,16 @@ function stat_buf(int $p, array $add): void {
 
 /** Count a mail's items into the buffer: each type once per mail, with how many were destroyed and dropped. */
 function stat_items(array $km, int $sign, ?int $p = null): void {
-    $p ??= stat_month(strtotime($km['killmail_time']));
+    $t = (int)strtotime($km['killmail_time']);
+    $p ??= stat_month($t);
     $q = [];
     stat_items_walk($km['victim']['items'] ?? [], $q);
     if (!$q) return;
     item_bf();   // make sure the backfill knows where live counting began
     $add = [];
-    foreach ($q as $t => [$qd, $qx]) {
-        $pr = price_of($t);
-        $add[STAT_ITEM . ":$t"] = [$sign, (int)round($pr * $qd) * $sign, $qd * $sign, $qx * $sign, 0, 0, (int)round($pr * $qx) * $sign];
+    foreach ($q as $tid => [$qd, $qx]) {
+        $pr = price_at($tid, $t);
+        $add[STAT_ITEM . ":$tid"] = [$sign, (int)round($pr * $qd) * $sign, $qd * $sign, $qx * $sign, 0, 0, (int)round($pr * $qx) * $sign];
     }
     stat_buf($p, $add);
 }
@@ -167,7 +185,7 @@ function item_page(int $tid): ?array {
     }
     arsort($hulls); $hulls = array_slice($hulls, 0, 8, true);
     $hm = types_map(array_keys($hulls));
-    $d = ['id' => $tid, 'name' => $t['n'], 'group' => $t['g'], 'cat' => $t['c'], 'price' => price_of($tid), 'all' => $row($all ?? []), 'months' => $months,
+    $d = ['id' => $tid, 'name' => $t['n'], 'group' => $t['g'], 'cat' => $t['c'], 'price' => price_at($tid), 'all' => $row($all ?? []), 'months' => $months,
         'hulls' => array_map(fn($id, $n) => ['id' => $id, 'name' => $hm[$id]['n'] ?? '', 'n' => $n], array_keys($hulls), $hulls),
         'kills' => kill_rows($kids), 'sample' => 2500, 'ready' => item_ready()];
     kv_set('itempage:' . $tid, ['at' => time(), 'd' => $d]);

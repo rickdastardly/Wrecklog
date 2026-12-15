@@ -46,29 +46,23 @@ function prune(): int {
     return $n;
 }
 
-/** Sum ISK of the items on a mail from ESI market prices. Returns [hull, fitted, dropped, destroyed]. */
-function km_value(array $km): array {
-    $hull = price_of((int)$km['victim']['ship_type_id']);
-    $drop = 0.0; $dest = 0.0; $fit = 0.0;
-    $walk = function (array $items) use (&$walk, &$drop, &$dest, &$fit) {
-        foreach ($items as $it) {
-            $p = ($it['singleton'] ?? 0) == 2 ? 0.01 : price_of((int)$it['item_type_id']);
-            $a = $p * (int)($it['quantity_dropped'] ?? 0);
-            $b = $p * (int)($it['quantity_destroyed'] ?? 0);
-            $drop += $a; $dest += $b;
-            $f = (int)$it['flag'];
-            if (($f >= 11 && $f <= 34) || ($f >= 92 && $f <= 99) || ($f >= 125 && $f <= 132)) $fit += $a + $b;
-            if (!empty($it['items'])) $walk($it['items']);
-        }
-    };
-    $walk($km['victim']['items'] ?? []);
-    return [$hull, $fit + $hull, $drop, $dest + $hull];
-}
-
 /** Store one ESI killmail. $zkb is zKillboard's block if we have it. Returns true if it was new. */
 function km_store(array $km, ?array $zkb, string $src): bool {
     $id = (int)$km['killmail_id'];
     $exists = db_one('SELECT id, public, src FROM killmails WHERE id = ?', [$id]);
+    if ($exists && $exists['public'] && $exists['src'] !== 'zkb' && $src !== 'esi' && $zkb && isset($zkb['totalValue'])) {
+        // a mail valued here (history import, link, war) that zKillboard has valued too: take zKillboard's values
+        $row = db_one('SELECT * FROM killmails WHERE id = ?', [$id]);
+        $own = !db_in_tx(); if ($own) db_begin();
+        try {
+            km_set_values($row, km_unpack($row), ['value' => (float)$zkb['totalValue'], 'fitted' => (float)($zkb['fittedValue'] ?? 0), 'dropped' => (float)($zkb['droppedValue'] ?? 0),
+                'destroyed' => (float)($zkb['destroyedValue'] ?? 0), 'points' => (int)($zkb['points'] ?? 0), 'solo' => !empty($zkb['solo']) ? 1 : 0, 'npc' => !empty($zkb['npc']) ? 1 : 0]);
+            db_q("UPDATE killmails SET src = 'zkb' WHERE id = ?", [$id]);
+            stat_flush();
+            if ($own) db_commit();
+        } catch (Throwable $e) { if ($own) db_rollback(); throw $e; }
+        return false;
+    }
     if ($exists) {
         // a privately synced mail that later shows up on zKillboard becomes public, and takes zKill's values
         if ($src !== 'esi' && !$exists['public']) {
