@@ -228,7 +228,12 @@ function entity_page(string $kind, int $id, ?array $u): ?array {
         'watching' => watching($u, $kind, $id),
     ];
     if ($kind === 'corporation') $out['members'] = corp_members($id);
-    if ($kind === 'alliance' && ($am = ally_members($id))) $out += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']];
+    if ($kind === 'alliance') {
+        $am = ally_members($id);
+        if ($am) $out += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']];
+        // not counted yet (the warm job is on it): zKillboard's figure until then
+        elseif (isset($out['zkb']['memberCount'])) $out += ['members' => (int)$out['zkb']['memberCount'], 'membersPartial' => false, 'membersApprox' => true, 'corps' => $out['zkb']['corpCount'] ?? null];
+    }
     // anyone looked up gets their recent zKillboard history pulled in (boards backfill on their own), unless the full
     // history is stored here already (pulls_wanted)
     if (pulls_wanted() && (!$board || $board['backfill_done'])) $out['pull'] = pull_request($kind, $id);
@@ -986,7 +991,8 @@ function bg_refresh(string $what): bool {
     $dir = warm_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $f = "$dir/" . str_replace(':', '-', $what) . '.want';
-    if (is_file($f) || count(glob("$dir/*.want") ?: []) >= 200) return false;
+    // member counts are quick (a few ESI calls), and a page header waits on them: they get room past the panels' 200
+    if (is_file($f) || count(glob("$dir/*.want") ?: []) >= (preg_match('/^(ally|corp)mem:/', $what) ? 400 : 200)) return false;
     return @touch($f);
 }
 /**
@@ -1112,7 +1118,9 @@ function warm_one(string $what): bool {
 /** The noted answers, oldest note first. */
 function warm_wanted(): array {
     $fs = glob(warm_dir() . '/*.want') ?: [];
-    usort($fs, fn($a, $b) => (int)@filemtime($a) <=> (int)@filemtime($b));
+    // member counts first: they take seconds, where a big alliance's panels can take minutes
+    $mem = fn($f) => preg_match('/^(ally|corp)mem-/', basename($f)) ? 0 : 1;
+    usort($fs, fn($a, $b) => $mem($a) <=> $mem($b) ?: (int)@filemtime($a) <=> (int)@filemtime($b));
     return array_map(fn($f) => basename($f, '.want'), $fs);
 }
 /** From the feed job: start the warm job when there are notes. */

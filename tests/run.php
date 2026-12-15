@@ -213,6 +213,11 @@ kv_set('corpinfo:98100003', ['members' => 40, 'ceo' => 825291091, 'at' => time()
 ok(corp_members(98100003) === 42 && kv_get('corpinfo:98100003')['at'] > time() - 60, "a corp's member count over an hour old is asked of ESI again");
 kv_set('allymem:99003214', ['at' => time() - 4 * 3600, 'members' => 1, 'corps' => 1, 'missing' => 0]);
 ok(ally_members(99003214)['members'] === 126, "and an alliance's count over three hours old is counted again");
+db_q("DELETE FROM kv WHERE k = 'allymem:99003214'");
+ok(warm_one('allymem-99003214') && (kv_get('allymem:99003214')['members'] ?? 0) === 126, 'the warm job counts an alliance a page asked about');
+@touch(warm_dir() . '/intel-alliance-1-0-0.want'); touch(warm_dir() . '/intel-alliance-1-0-0.want', time() - 600); @touch(warm_dir() . '/allymem-99003214.want');
+ok((warm_wanted()[0] ?? '') === 'allymem-99003214', 'and does member counts before the heavy panels');
+@unlink(warm_dir() . '/intel-alliance-1-0-0.want'); @unlink(warm_dir() . '/allymem-99003214.want');
 $esb = esi_many(['a' => '/corporations/98665672', 'b' => '/corporations/1']);
 ok(($esb['a']['member_count'] ?? 0) === 42 && $esb['b'] === null, 'esi_many asks ESI for several at once, null for ones it has no answer for');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };

@@ -443,7 +443,8 @@ function zkb_stats(string $kind, int $id, bool $allowFetch = true): ?array {
         'iskDestroyed' => (float)($j['iskDestroyed'] ?? 0), 'iskLost' => (float)($j['iskLost'] ?? 0), 'soloKills' => (int)($j['soloKills'] ?? 0),
         'pointsDestroyed' => isset($j['pointsDestroyed']) ? (int)$j['pointsDestroyed'] : null,
         'activity' => is_array($j['activity'] ?? null) ? array_filter($j['activity'], fn($k) => is_numeric($k), ARRAY_FILTER_USE_KEY) : null,
-        'dangerRatio' => $j['dangerRatio'] ?? null, 'gangRatio' => $j['gangRatio'] ?? null, 'secStatus' => $j['info']['secStatus'] ?? null];
+        'dangerRatio' => $j['dangerRatio'] ?? null, 'gangRatio' => $j['gangRatio'] ?? null, 'secStatus' => $j['info']['secStatus'] ?? null,
+        'memberCount' => isset($j['info']['memberCount']) ? (int)$j['info']['memberCount'] : null, 'corpCount' => isset($j['info']['corpCount']) ? (int)$j['info']['corpCount'] : null];
     kv_set($key, ['at' => time(), 'd' => $d]);
     return $d;
 }
