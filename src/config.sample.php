@@ -60,6 +60,10 @@ return [
 
     // pull declared wars and their kills from ESI
     'wars' => true,
+    // the background jobs start each other when one is late (its scheduled task or cron line stopped starting it)
+    'keep_alive' => true,
+    // Windows: after an update that changes windows\setup.ps1, run it again by itself (as SYSTEM, no questions)
+    'auto_setup' => true,
     // hosted boards: alliances and corps get NAME.hosted_domain (e.g. stemp.gurista.co.uk); '' switches them off
     // the one EVE character that can open Site admin: its character ID, from its zKillboard address
     'owner_id' => 0,

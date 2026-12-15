@@ -13,6 +13,7 @@ if (dt_import()) {
     @touch(WL_ROOT . '/data/stats/feed_at');
     $GLOBALS['WL_PRIO'] = true; db_prio_mark(true); upd_run_pending(); db_prio_mark(false);   // an "Update now" gets its turn at the database
     $GLOBALS['WL_PRIO'] = false;
+    keep_alive('feed');   // the sync and history jobs started if they're late, Run now from Site admin (src/keepalive.php)
     $n = live_spool((int)($argv[1] ?? 55) - 8);
     if ($n) wl_log("feed: $n live kills handed to the history writer");
     front_refresh_start();   // for the owner (reads only, in its own process)
@@ -31,6 +32,8 @@ $budget = (int)($argv[1] ?? 55);
 
 // an admin pressed "Update now": install it first, then carry on (the new code runs from the next request)
 upd_run_pending();
+// a job that's late (its scheduled task or cron line stopped starting it) or asked for in Site admin is started here
+keep_alive('feed');
 
 // indexes added in later versions, built here rather than holding up a page
 db_late_indexes();

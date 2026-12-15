@@ -2139,8 +2139,11 @@ function updPanel(u, done = null) {
   else state = 'Up to date';
   const notes = [];
   if (last && last.ok && last.rebuild && u.docker) notes.push('The last update changed the Docker setup. On the server, in the wrecklog folder, run <code>docker compose up -d --build</code> to finish it.');
-  if (last && last.ok && last.setup) notes.push('The last update changed <code>windows\\setup.ps1</code>. Run it again on the server to finish it.');
-  if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. Press Update now again in a minute, or run <code>php cron/update.php --apply</code> on the server.`);
+  if (last && last.ok && last.setup) notes.push(u.setupAuto && u.setupAuto.sha === last.sha && u.setupAuto.ok
+    ? `The last update changed <code>windows\\setup.ps1</code>, so the server ran it again by itself ${ago(u.setupAuto.at)}. Its output is in <code>data\\logs\\setup.log</code>.`
+    : u.setupAuto && u.setupAuto.sha === last.sha ? `The last update changed <code>windows\\setup.ps1</code>, and the server couldn't run it by itself (${esc(u.setupAuto.error || 'unknown error')}). Run it again on the server to finish it.`
+    : 'The last update changed <code>windows\\setup.ps1</code>. The background jobs run it again by themselves within a minute.');
+  if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. They are installed again by themselves in a couple of minutes, or press Update now.`);
   return `<div class="ph">Updates<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="st">
     <div class="grid2 g4"><div><b class="num">${inst.sha ? short(inst.sha) : 'zip'}</b><span>Installed${inst.at ? ' · ' + ago(inst.at) : ''}</span></div><div><b class="num">${u.head ? short(u.head.sha) : '—'}</b><span>Newest on GitHub${u.head ? ' · ' + tEVE(u.head.date).slice(0, 10) : ''}</span></div><div><b class="num">${esc(u.branch || '')}</b><span>${esc(u.repo || '')}</span></div><div><b class="num">${u.checked ? ago(u.checked) : 'never'}</b><span>Last checked</span></div></div>
     ${done && done.last && done.last.ok ? `<div class="updok" role="status"><span aria-hidden="true">✓</span><div><b>Wrecklog${done.to ? ' ' + esc(done.to) : ''} is installed</b><span class="sub">${n0(done.last.changed)} file${done.last.changed === 1 ? '' : 's'} changed${done.last.removed ? ', ' + n0(done.last.removed) + ' removed' : ''}. This page is still the old version until you reload.</span></div><button class="btn pri" type="button" data-reload2>Reload now</button></div>` : ''}
@@ -2332,6 +2335,7 @@ function srvHTML(d) {
 /* The panel's live part: the feed job reads the machine every 10 seconds while this is open, and the page asks for
    the readings every 5. The whole panel (24-hour charts, slow requests) is refreshed every minute */
 let srvTimer = 0, srvLiveT = 0, srvFull = 0;
+const srvRunAsked = {};   // Run now pressed (job: when), so the row says starting… until the job shows up
 async function srvLoad() {
   clearTimeout(srvTimer);
   const el = $('#srvp'); if (!el) return;
@@ -2369,12 +2373,19 @@ async function srvLive() {
       + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed' + (d.jobs.wire ? ` (${esc(d.jobs.wire)})` : ''), d.jobs.feed, 300, 'feed'], ['Sync', d.jobs.sync, 1800, 'sync'], ...(d.history.on ? [['History import', d.jobs.history, 300, 'history']] : []), ...((d.jobs.run || {}).front ? [['Front page builder', (d.jobs.run.front || {}).start, 600, 'front']] : []), ...((d.jobs.run || {}).warm ? [['Cache refresher', (d.jobs.run.warm || {}).start, 600, 'warm']] : []), ...((d.jobs.run || {}).backup ? [['Backup', (d.jobs.run.backup || {}).start, 6 * 3600, 'backup']] : [])].map(([n, t, every, key]) => {
           // running longer than it should (Site admin can stop it: the next job to start carries that out)
           const run = (d.jobs.run || {})[key], long = run && d.now - run.start > ((d.jobs.limit || {})[key] || 600);
-          return `<div class="prow"><span class="chk ${t && d.now - t < every && !long ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every && !long ? '✓' : '!'}</span><span style="flex:1">${n}${long ? ` <span class="sub">· running for ${ago(run.start).replace(/ ago$/, '')}</span>` : ''}</span>${long ? (run.stopping ? '<span class="sub">stopping…</span>' : `<button class="btn sm" data-jobstop="${key}">Stop</button>`) : `<span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span>`}</div>`; }).join('')}
+          return `<div class="prow"><span class="chk ${t && d.now - t < every && !long ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every && !long ? '✓' : '!'}</span><span style="flex:1">${n}${long ? ` <span class="sub">· running for ${ago(run.start).replace(/ ago$/, '')}</span>` : ''}</span>${long ? (run.stopping ? '<span class="sub">stopping…</span>' : `<button class="btn sm" data-jobstop="${key}">Stop</button>`) : `<span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span>`}${!run && !(t && d.now - t < every) && ['feed', 'sync', 'history'].includes(key) ? (srvRunAsked[key] && Date.now() - srvRunAsked[key] < 90000 ? '<span class="sub">starting…</span>' : `<button class="btn sm" data-jobrun="${key}" title="Start it now, instead of waiting for its schedule">Run now</button>`) : ''}</div>`; }).join('')}
         <p class="sub" style="margin:8px 0 0">${n0(d.queue)} mails waiting to load${d.history.on && d.history.day ? ` · history import on ${esc(d.history.day)}, ${n0(d.history.kills)} imported` : ''}</p></figure>`;
     if (ki && el.srvShow) { const f = box.children[ki[1]]; if (f && SRVC[f.id]) el.srvShow(f, +ki[0]); }
   }
   srvLiveT = setTimeout(srvLive, 5000);
 }
+// Run now on a late job: the next job to start (within a minute) starts it, or the server straight away if none is running
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-jobrun]');
+  if (!b) return;
+  b.disabled = true; b.textContent = 'Starting…';
+  try { await post('admin_job', {do: 'run', job: b.dataset.jobrun}); srvRunAsked[b.dataset.jobrun] = Date.now(); } catch (x) { b.textContent = x.message; }
+});
 document.addEventListener('click', async e => {
   const b = e.target.closest && e.target.closest('[data-jobstop]');
   if (!b) return;
