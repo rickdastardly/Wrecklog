@@ -1342,6 +1342,26 @@ function fliesWithHTML(f, kind) {
   const rows = f.groups.map((x, i) => `<a class="trow" href="#/${x.kind}/${x.id}" title="${x.kind === 'alliance' ? 'Alliance' : 'Corporation'}: on ${n0(x.n)} of their ${n0(f.kills)} kills (${x.share}%), ${n0(x.pilots)} pilots"><span class="r">${i + 1}</span>${im(pic[x.kind](x.id, 64), 32)}<span class="nm">${esc(x.name || String(x.id))} <span class="grp-ship">${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'} · ${x.share}%</span></span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('');
   return `<div class="pn" style="margin-bottom:14px"><div class="ph">Flies with · 180 days<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">outside their own ${kind === 'alliance' ? 'alliance' : 'corp and alliance'}</span></div>${rows ? `<div class="fwg">${rows}</div>` : `<p class="empty">${f.kills ? `No one outside their own ${kind === 'alliance' ? 'alliance' : 'corp'} on their stored kills.` : 'No kills stored.'}</p>`}</div>`;
 }
+// a pilot's Intel: lists of pilots, groups and hulls, each a numbered row like the rest of the tab
+const iPil = (xs, empty) => xs && xs.length ? xs.map((x, i) => `<a class="trow" href="#/character/${x.id}"><span class="r">${i + 1}</span>${im(pic.character(x.id, 64), 32)}<span class="nm">${esc(x.name || String(x.id))}${x.corp ? ` <span class="grp-ship">${esc(x.corp.name)}</span>` : ''}</span><span class="c num" title="Killmails">${n0(x.n)}</span></a>`).join('') : `<p class="empty">${empty}</p>`;
+const iGrp = (xs, empty) => xs && xs.length ? xs.map((x, i) => `<a class="trow" href="#/${x.kind}/${x.id}"><span class="r">${i + 1}</span>${im(pic[x.kind](x.id, 64), 32)}<span class="nm">${esc(x.name || String(x.id))}${x.isk != null ? ` <span class="grp-ship">${isk(x.isk)} ISK</span>` : x.pilots != null ? ` <span class="grp-ship">${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'} · ${x.share}%</span>` : ''}</span><span class="c num" title="Killmails">${n0(x.n)}</span></a>`).join('') : `<p class="empty">${empty}</p>`;
+const iShp = (xs, empty) => xs && xs.length ? xs.map((x, i) => `<a class="trow" href="#/ship/${x.id}"><span class="r">${i + 1}</span>${im(pic.icon(x.id, 64), 32)}<span class="nm">${esc(x.name)} <span class="grp-ship">${esc(x.group)}</span></span><span class="c num">${n0(x.n)}</span></a>`).join('') : `<p class="empty">${empty}</p>`;
+const iPn = (title, body, note = '') => `<div class="pn"><div class="ph">${title}${note ? `<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${note}</span>` : ''}</div>${body}</div>`;
+function pilotIntelHTML(d) {
+  const S = d.shoots, K = d.killedBy, B = d.blows, T = d.totals;
+  if (!S) return d.associates ? `<div style="margin-bottom:14px">${iPn('Flies with · 180 days', iPil(d.associates, 'No shared killmails stored.'))}</div>` : '';   // saved before 1.60.0: the full one follows within minutes
+  const g = (b, s, st = '') => `<div><b class="num"${st}>${b}</b><span>${s}</span></div>`;
+  const tot = T ? `<div class="pn" style="margin-bottom:14px"><div class="ph">Record · last 6 months</div><div class="st"><div class="grid2 g4">${g(n0(T.kills), 'Kills') + g(n0(T.losses), 'Losses')
+    + g(isk(T.iskKilled), 'ISK destroyed', ' style="color:var(--gold)"') + g(isk(T.iskLost), 'ISK lost') + g(T.eff != null ? T.eff + '%' : '—', 'Efficiency (ISK)')
+    + g(n0(T.solo), 'Solo kills') + g(B && B.kills ? Math.round(B.final / B.kills * 100) + '%' : '—', 'Final blows') + g(B && B.dmg != null ? B.dmg + '%' : '—', 'Their share of the damage')}</div></div></div>` : '';
+  return `<div class="igrid" style="margin-bottom:14px">${iPn('Flies with · pilots · 180 days', iPil(d.associates, 'No shared killmails stored.'))}
+    ${iPn('Flies with · other corps and alliances', iGrp(d.flies && d.flies.groups, 'No one outside their own corp and alliance on their kills.'))}</div>
+   ${tot}
+   <div class="igrid" style="margin-bottom:14px">${iPn('Shoots most · corps and alliances', iGrp(S.groups, 'No kills stored.'), `from ${n0(S.kills)} kills`)}${iPn('Shoots most · pilots', iPil(S.pilots, 'No kills stored.'))}</div>
+   <div class="igrid" style="margin-bottom:14px">${iPn('Ships they kill', iShp(S.ships, 'No kills stored.'))}${iPn('Weapons they use', iShp(d.weapons, 'Nothing stored.'))}</div>
+   <div class="igrid" style="margin-bottom:14px">${iPn('Killed most by · corps and alliances', iGrp(K.groups, 'No losses stored.'), `from ${n0(K.losses)} losses`)}${iPn('Killed most by · pilots', iPil(K.pilots, 'No losses stored.'))}</div>
+   <div class="igrid" style="margin-bottom:14px">${iPn('Ships that kill them', iShp(K.ships, 'No losses stored.'))}${iPn('Ships they lose', iShp(K.lost, 'No losses stored.'))}</div>`;
+}
 async function intelTab(host, kind, id, e) {
   host.innerHTML = '<p class="empty">Reading the record…</p>';
   let d;
@@ -1362,11 +1382,12 @@ async function intelTab(host, kind, id, e) {
   const heat = `<div class="heat" role="img" aria-label="Activity by weekday and hour, EVE time">${d.heat.grid.map((row, di) => `<span class="dl">${DAYS[di]}</span>${row.map((n, h) => `<i title="${DAYS[di]} ${hh(h)} · ${n}" style="opacity:${n ? .15 + n / mx * .85 : .06}"></i>`).join('')}`).join('')}<span></span>${[0, 6, 12, 18].map(h => `<span class="hl" style="grid-column:${h + 2} / span 6">${hh(h)}</span>`).join('')}</div>`;
   const hk = kind === 'character' ? 'corporation' : 'alliance';
   const hist = d.history ? `<div class="pn" style="margin-top:14px"><div class="ph">${kind === 'character' ? 'Corporation history' : 'Alliance history'}${d.historyCount > d.history.length ? ` · latest ${d.history.length} of ${d.historyCount}` : ''}</div>${d.history.map(h => `<div class="hrow">${h.id ? im(pic[hk](h.id, 64), 28) : '<span></span>'}<div>${h.id ? ent(h, hk) : esc(h.name)}${h.npc ? ' <span class="sub">NPC corp</span>' : ''}<div class="sub">${tEVE(h.from).slice(0, 10)} – ${h.to ? tEVE(h.to).slice(0, 10) : 'now'}</div></div><span class="sub num">${span(h.from, h.to)}</span></div>`).join('')}</div>` : '';
-  const side = d.associates
-    ? `<div class="pn"><div class="ph">Flies with · 180 days</div>${d.associates.length ? d.associates.map((x, i) => `<a class="trow" href="#/character/${x.id}"><span class="r">${i + 1}</span>${im(pic.character(x.id, 64), 32)}<span class="nm">${esc(x.name)}${x.corp ? ` <span class="grp-ship">${esc(x.corp.name)}</span>` : ''}</span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('') : '<p class="empty">No shared killmails stored.</p>'}</div>`
+  const sysList = d.systems && d.systems.length ? d.systems.map((x, i) => `<a class="trow" href="#/system/${x.id}"><span class="r">${i + 1}</span><span class="nm"><span style="color:${secC(x.sec)}">${secT(x.sec)}</span> ${esc(x.name)} <span class="grp-ship">${esc(x.region)}</span></span><span class="c num">${n0(x.n)}</span></a>`).join('') : '<p class="empty">Nothing stored.</p>';
+  const side = kind === 'character' || kind === 'account'
+    ? iPn('Where they fight · 180 days', sysList)
     : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
   // corps and alliances: who they fly with leads the tab
-  const flies = d.flies ? fliesWithHTML(d.flies, kind) : '';
+  const flies = kind === 'character' || kind === 'account' ? pilotIntelHTML(d) : d.flies ? fliesWithHTML(d.flies, kind) : '';
   host.innerHTML = `${flies}${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
    <div class="igrid">
     <div class="pn"><div class="ph">Last seen</div><div class="st">${L ? `<a class="lrow" href="#/kill/${L.kill}" style="border:0;padding:0">${L.ship ? shipImg(L.ship.id, 44) : '<span></span>'}<div><div class="n">${ago(L.t)}${L.ship ? ' · ' + esc(L.ship.name) : ''}</div><div class="s">${L.sys ? `<span style="color:${secC(L.sys.sec)}">${secT(L.sys.sec)}</span> ${esc(L.sys.name)}, ${esc(L.sys.region)} · ` : ''}${tEVE(L.t)}</div></div></a>` : '<p class="sub" style="margin:0">No killmails stored yet.</p>'}
