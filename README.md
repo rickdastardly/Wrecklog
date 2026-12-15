@@ -23,9 +23,10 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
 - **Public or members-only.** A members-only board hides its notes, battle write-ups and privately synced mails from outsiders. Kills that are already public on zKillboard stay visible, as they are everywhere else.
 - **Private ESI sync.** A pilot can allow killmail access, and a director can allow corporation killmail access. Mails that never reach zKillboard are then read from ESI every 15 minutes and valued from CCP's market prices.
 - **Kill pages** show:
+  - the victim first: their portrait, corporation and alliance, and the ship they were flying (the owning corp's logo on a structure)
   - the fitting wheel laid out like the in-game fitting window; on a pod it holds the implants instead: attribute enhancers (slots 1–5) along the top, hardwirings (slots 6–10) along the bottom
   - a 3D hull you can rotate and zoom, with weapon slots that fly the camera to the hardpoints
-  - hull base stats and resists
+  - hull stats and resists, switching between **Base values** (the bare hull) and **With fit**: what the ship did with its modules, rigs, subsystems, charges and drones, flown with every skill at V, plus effective HP, DPS, align time and capacitor stability. The choice is remembered.
   - items with values, and attackers with damage
   - same-fight kills, an EFT export, and notes
   - a **Previously** panel: the victim's last 5 losses and the final blow pilot's last 5 kills
@@ -312,6 +313,7 @@ Checks of SQLite-only machinery (the write-ahead log, `VACUUM INTO` backups, the
 | `public/index.php` | Page shell |
 | `public/assets/app.js` | Front end (hash routes like `#/kill/123`, `#/character/456/top`) |
 | `public/assets/viewer.js` | 3D viewer (three.js) |
+| `public/assets/fitstats.js` | Fitted hull stats (EVEShip.fit's dogma engine, every skill at V) |
 | `public/assets/i18n/*.json` | Translations, one file per language |
 | `cron/check.php` | Setup check: what works and what's left to do |
 | `public/api.php` | JSON API |
@@ -540,19 +542,20 @@ Without `OWNER_ID`, the older rule applies: the first pilot to log in is admin a
 - If a character changes hands (a new owner hash at login), the old owner's token and personal board are dropped.
 - All changes go through POST requests with a CSRF token. Sessions use HttpOnly, SameSite=Lax cookies, marked Secure when `site_url` is https.
 - Anything that changes something refuses GET, checks the browser's Origin header and the page's token, and is rate limited (40 changes a minute per pilot or address; 30 new history pulls an hour per address). Cloudflare's visitor address is only trusted from the tunnel or the local network.
-- Every database query takes visitors' values as parameters; ids are read as numbers only. Text from visitors, ESI and board admins is escaped before it reaches the page, and the page sends a Content Security Policy (scripts only from Wrecklog itself, three.js from jsDelivr, and inline scripts with a per-page nonce), so a slip in escaping still couldn't run a script.
+- Every database query takes visitors' values as parameters; ids are read as numbers only. Text from visitors, ESI and board admins is escaped before it reaches the page, and the page sends a Content Security Policy (scripts only from Wrecklog itself, three.js and the dogma engine from jsDelivr, and inline scripts with a per-page nonce), so a slip in escaping still couldn't run a script.
 - Errors never show file paths, SQL or server versions: visitors get a plain sentence, the details go to `data/wrecklog.log`. On IIS, web.config hides the server's own error pages and refuses `.md`, `.sqlite`, `.log`, `.env` and `.git` files.
 - On Cloudflare it's worth turning on "Always Use HTTPS" and leaving Rocket Loader off (it rewrites scripts, which the page's security policy blocks).
 
 ## Limits, honestly
 
-- **Fitted stats.** Fitted EHP, DPS and capacitor stability need a full dogma engine (what Pyfa does), so kill pages show the hull's base values and the resist profile instead. Use **Copy fit (EFT)** to paste a fit into Pyfa.
+- **Fitted stats.** **With fit** assumes every skill at V (the killmail doesn't say what the pilot had trained), leaves propulsion modules off like the fitting window does, and puts other modules in the state EVE gives a fit when it imports one. Boosts, links and implants beyond those on the mail aren't counted. The numbers are worked out in the visitor's browser by EVEShip.fit's dogma engine (WebAssembly, about 0.6 MB) with its copy of CCP's static data (about 10 MB), both loaded from jsDelivr the first time someone opens **With fit** and cached by the browser after that; the data follows EVE patches by itself.
 - **Which kills are stored.** Only kills touching a board on your site are stored, plus anything added by hand. Battle reports therefore show the fights your boards were part of.
 - **Hardpoint markers.** These are approximate because turrets are not part of the hull models.
 
 ## Credits
 
 - **Killmail data:** CCP's ESI and zKillboard (R2Z2, RedisQ and API). Full history comes from EVE Ref's killmail archives (data.everef.net, by Autonomous Logic). Pages link out to zKillboard and EVE-KILL.
+- **Fitted stats:** EVEShip.fit's [dogma engine](https://github.com/EVEShipFit/dogma-engine) and [patched SDE](https://github.com/EVEShipFit/sde-patched) (MIT), from jsDelivr.
 - **3D hulls:** EVE Online game assets converted to glTF by EstamelGG's [EVE Model Gallery](https://github.com/EstamelGG/EVE_Model_Gallery). © CCP, for non-commercial use, so keep the site non-commercial.
 - **Images:** ship renders, icons, portraits and logos come from CCP's image server.
 - **Libraries:** [three.js](https://threejs.org) (MIT), with the Draco decoder (Apache 2.0) bundled in `public/assets/draco`.

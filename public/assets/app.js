@@ -895,7 +895,7 @@ async function drawAdminSites() {
     return `<div class="hsrow st-${s.status}" data-row="${s.id}">
      <img src="${esc(s.logo || pic[s.kind](s.eid, 64))}" width="40" height="40" alt="">
      <div class="hsm"><div><b>${esc(s.name || s.ent)}</b> <span class="pill ${s.status}">${st[s.status] || s.status}</span></div>
-      <div class="sub">${facts.join(' · ')}</div>${s.note ? `<div class="hnote">${s.status === 'off' ? 'Suspended' : 'Declined'}: ${esc(s.note)}</div>` : ''}</div>
+      <div class="sub">${facts.join(' · ')}</div>${s.note ? `<div class="hullnote">${s.status === 'off' ? 'Suspended' : 'Declined'}: ${esc(s.note)}</div>` : ''}</div>
      <div class="hsa">${acts}</div>
      <form class="hinl" data-for="${s.id}" hidden></form></div>`;
   };
@@ -1615,21 +1615,73 @@ function dna(k) {
   const charges = k.fit.filter(m => m.c).map(m => m.c);
   return [k.ship.id, ...cnt(by('sub')), ...cnt(by('hi')), ...cnt(by('mid')), ...cnt(by('lo')), ...cnt(by('rig')), ...cnt(k.drones), ...cnt(charges)].join(':') + '::';
 }
+/** Hull stats: CCP's base values from the server, or (once picked) the fitted values worked out in the browser. */
+let hullMode = (() => { try { return localStorage.getItem('wl.hull') === 'fit' ? 'fit' : 'base'; } catch (e) { return 'base'; } })();
+const FITSTATS = new URL(document.currentScript?.dataset.fitstats || 'assets/fitstats.js', document.baseURI).href;
+let fitP = null;
 function hullHTML(k) {
-  const h = k.hull, r = k.resists; if (!h || !Object.keys(h).length) return '';
+  const h = k.hull; if (!h || !Object.keys(h).length) return '';
+  const tg = (m, l) => `<button class="btn" type="button" data-hm="${m}" aria-pressed="${hullMode === m}">${l}</button>`;
+  return `<h3 class="hullh">Hull<span class="hmode" role="group" aria-label="Hull values">${tg('base', 'Base values')}${tg('fit', 'With fit')}</span></h3><div id="hullv">${hullBody(k, null)}</div>`;
+}
+function hullBody(k, f) {
+  const h = f || k.hull, r = (f ? f.resists : k.resists) || {};
   const g = (b, s) => `<div><b class="num">${b}</b><span>${s}</span></div>`;
   const RC = ['#4f97d6', '#d4534d', '#b4bec6', '#e09a3e'];
-  const res = Object.keys(r).length ? `<div class="resg"><span></span><span class="hd">EM</span><span class="hd">Thermal</span><span class="hd">Kinetic</span><span class="hd">Explosive</span></div>` + ['shield', 'armor', 'structure'].filter(l => r[l]).map(l => `<div class="resg"><span>${l[0].toUpperCase() + l.slice(1)} ${h[l] != null ? `<span class="sub num">${n0(h[l])}</span>` : ''}</span>${r[l].map((v, i) => `<div class="c"><i style="width:${v}%;background:${RC[i]}"></i><span>${v.toFixed(0)}%</span></div>`).join('')}</div>`).join('') : '';
+  const note = f ? `<span>With everything fitted, flown with every skill at V.</span>${f.propOff ? ' <span>Propulsion modules off.</span>' : ''}` : 'Base values, before modules and skills.';
+  const res = Object.keys(r).length ? `<div class="resg"><span></span><span class="hd">EM</span><span class="hd">Thermal</span><span class="hd">Kinetic</span><span class="hd">Explosive</span></div>` + ['shield', 'armor', 'structure'].filter(l => r[l]).map(l => `<div class="resg"><span>${l[0].toUpperCase() + l.slice(1)} ${h[l] != null ? `<span class="sub num">${n0(Math.round(h[l]))}</span>` : ''}</span>${r[l].map((v, i) => `<div class="c"><i style="width:${Math.max(0, Math.min(100, v))}%;background:${RC[i]}"></i><span>${v.toFixed(0)}%</span></div>`).join('')}</div>`).join('') : '';
   const sp = [];
-  if (h.cap != null) sp.push(g(n0(Math.round(h.cap)) + ' GJ', 'Capacitor'));
-  if (h.speed != null) sp.push(g(n0(Math.round(h.speed)) + ' m/s', 'Max velocity'));
+  if (f) {
+    if (f.ehp != null) sp.push(g(n0(Math.round(f.ehp)), 'Effective HP · even damage'));
+    if (f.dps) sp.push(g(n0(Math.round(f.dps)), `DPS${f.alpha ? ' · volley ' + n0(Math.round(f.alpha)) : ''}`));
+  }
+  const capS = !f ? 'Capacitor' : f.capStable > 0 ? `Capacitor · stable at ${f.capStable.toFixed(0)}%` : f.capLasts >= 0 ? `Capacitor · lasts ${f.capLasts >= 60 ? Math.floor(f.capLasts / 60) + 'm ' : ''}${Math.round(f.capLasts % 60)}s` : 'Capacitor';
+  if (h.cap != null) sp.push(g(n0(Math.round(h.cap)) + ' GJ', capS));
+  if (h.speed != null) sp.push(g(n0(Math.round(h.speed)) + ' m/s', `Max velocity${f && f.align != null ? ' · aligns in ' + f.align.toFixed(1) + 's' : ''}`));
   if (h.sig != null) sp.push(g(n0(Math.round(h.sig)) + ' m', 'Signature radius'));
-  if (h.range != null) sp.push(g((h.range / 1000).toFixed(1) + ' km', `Targeting range${h.targets ? ' · ' + h.targets + ' targets' : ''}`));
-  if (h.cpu != null) sp.push(g(n0(Math.round(h.cpu)) + ' tf', 'CPU'));
-  if (h.pg != null) sp.push(g(n0(Math.round(h.pg)) + ' MW', 'Powergrid'));
-  if (h.dronebay) sp.push(g(n0(h.dronebay) + ' m³', `Drone bay${h.bandwidth ? ' · ' + n0(h.bandwidth) + ' Mbit/s' : ''}`));
+  if (h.range != null) sp.push(g((h.range / 1000).toFixed(1) + ' km', `Targeting range${h.targets ? ' · ' + Math.round(h.targets) + ' targets' : ''}`));
+  const used = (u, out, unit, l, lu) => g((u != null ? n0(Math.round(u)) + ' / ' : '') + n0(Math.round(out)) + ' ' + unit, u != null ? lu : l);
+  if (h.cpu != null) sp.push(used(f?.cpuUsed, h.cpu, 'tf', 'CPU', 'CPU used / output'));
+  if (h.pg != null) sp.push(used(f?.pgUsed, h.pg, 'MW', 'Powergrid', 'Powergrid used / output'));
+  if (h.dronebay) sp.push(g(n0(Math.round(h.dronebay)) + ' m³', `Drone bay${h.bandwidth ? ' · ' + n0(Math.round(h.bandwidth)) + ' Mbit/s' : ''}`));
   if (h.cargo) sp.push(g(n0(Math.round(h.cargo)) + ' m³', 'Cargo hold'));
-  return `<h3>Hull <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--dim)">base values, before modules and skills</span></h3>${res}<div class="grid2" style="margin-top:8px">${sp.join('')}</div>`;
+  return `<p class="sub hullnote">${note}</p>${res}<div class="grid2" style="margin-top:8px">${sp.join('')}</div>`;
+}
+/** The Base values / With fit switch. The engine and its data (about 11 MB from jsDelivr, cached by the browser) load only when With fit is picked. */
+function wireHull(k) {
+  const box = $('#hullv'); if (!box) return;
+  const show = async m => {
+    hullMode = m; try { localStorage.setItem('wl.hull', m); } catch (e) {}
+    $$('.hmode [data-hm]').forEach(b => b.setAttribute('aria-pressed', b.dataset.hm === m));
+    if (m === 'base') { box.innerHTML = hullBody(k, null); return; }
+    if (k.fitted) { box.innerHTML = hullBody(k, k.fitted); return; }
+    box.innerHTML = '<p class="sub hullnote" role="status">Working out the fitted stats…</p>';
+    try {
+      if (!fitP) fitP = import(FITSTATS).catch(e => { fitP = null; throw e; });
+      const f = await (await fitP).fitted(k);
+      k.fitted = f;
+      if (cur === k && hullMode === 'fit') box.innerHTML = hullBody(k, f);
+    } catch (e) {
+      if (cur !== k || hullMode !== 'fit') return;
+      box.innerHTML = `<p class="sub hullnote" role="status">Couldn't work out the fitted stats: ${esc(e.message || 'the fitting engine did not load')}. <button class="btn" type="button" id="hretry">Try again</button></p>` + hullBody(k, null);
+      $('#hretry').onclick = () => show('fit');
+    }
+  };
+  $$('.hmode [data-hm]').forEach(b => b.onclick = () => { if (b.dataset.hm !== hullMode || (b.dataset.hm === 'fit' && !k.fitted)) show(b.dataset.hm); });
+  if (hullMode === 'fit') show('fit');
+}
+/** The victim first: their portrait, who they fly for, and what they were flying. */
+function pilotHTML(k) {
+  const v = k.victim, who = v.char || v.corp; if (!who) return '';
+  const kind = v.char ? 'character' : 'corporation';
+  const orgs = [v.char && v.corp ? ['corporation', v.corp] : null, v.ally ? ['alliance', v.ally] : null].filter(Boolean);
+  return `<div class="pn kpilot"><div class="ph">${v.char ? 'Pilot' : 'Owner'}</div><div class="kpb">
+   <a class="kpp" href="#/${kind}/${who.id}" aria-label="${esc(who.name)}">${im(pic[kind](who.id, 256), 128, who.name)}</a>
+   <div class="kpi"><a class="kpn" href="#/${kind}/${who.id}">${esc(who.name)}</a>
+    ${orgs.map(([t, o]) => `<a class="kpo" href="#/${t}/${o.id}">${im(pic[t](o.id, 64), 28)}<span>${esc(o.name)}</span></a>`).join('')}
+    ${!v.corp && v.faction ? `<span class="sub">${esc(v.faction.name)}</span>` : ''}
+    <div class="kps">${im(pic.icon(k.ship.id, 64), 28)}<span>Flying a <b>${esc(k.ship.name)}</b> · ${esc(k.ship.group)}</span></div>
+   </div></div></div>`;
 }
 function itemsHTML(k) {
   const by = g => k.items.filter(m => m.slot === g).sort((a, b) => a.flag - b.flag || a.charge - b.charge);
@@ -1726,6 +1778,7 @@ async function viewKill(id) {
    <div class="val"><div class="sub">Total value</div><b class="num t${tierOf(k.value.total)}">${isk(k.value.total)} ISK</b><div class="sub num">${isk(k.value.dropped)} dropped</div></div></div>
   <div class="kgrid">
    <div class="kcol kl">
+   ${pilotHTML(k)}
    <div class="pn kfit"><div class="ph">Fitting<span class="sp"></span><span class="xp" id="xp"><button class="btn" id="b-eft" type="button">Copy fit (EFT)</button>${HOSTED ? '' : '<button class="btn" id="b-fit" type="button" title="Put this fit into your saved fittings in EVE">Save to EVE</button>'}<button class="btn" id="b-xp" type="button" aria-expanded="false" aria-label="More export formats">More…</button><span class="xpm" id="xpm" hidden><button type="button" data-xp="dna">Copy DNA</button><button type="button" data-xp="chat">Copy in-game fitting link</button><button type="button" data-xp="esi"${k.hash ? '' : ' disabled'}>Copy ESI killmail link</button><button type="button" data-xp="game"${k.hash ? '' : ' disabled'}>Copy in-game killmail link</button></span></span></div>
     <div class="wheel m3d" id="wheel"><div class="stage" id="stage"><div class="layer" id="layer"><img id="shipimg" alt="${esc(k.ship.name)}" draggable="false" src="${pic.render(k.ship.id, 512)}"></div></div><div class="vig"></div><svg class="ring" id="ring" viewBox="0 0 100 100" aria-hidden="true"></svg><div class="hp" id="hp"></div><div id="socks"></div><div class="glmsg" id="glmsg">Loading 3D view…</div></div>
     <div class="wctl" role="group" aria-label="View mode"><button class="btn" id="m-3" type="button" aria-pressed="true">3D model</button><button class="btn" id="m-r" type="button" aria-pressed="false">Render</button></div>
@@ -1743,7 +1796,8 @@ async function viewKill(id) {
     ${notesHTML(k)}
     <div class="pn" style="margin-top:14px" id="cmts"></div>
    </div></div>
-  <p class="sub" style="margin:14px 0 0">3D hulls are EVE Online game assets converted to glTF by EstamelGG's EVE Model Gallery. Turrets aren't part of the hull models, so hardpoint markers are approximate. Hull values come from CCP's static data; fitted EHP and DPS would need a full dogma engine and are not shown.</p>
+  </div>
+  <p class="sub" style="margin:14px 0 0">3D hulls are EVE Online game assets converted to glTF by EstamelGG's EVE Model Gallery. Turrets aren't part of the hull models, so hardpoint markers are approximate. Base hull values come from CCP's static data. Fitted values are worked out in your browser by EVEShip.fit's dogma engine, with every skill at V.</p>
   </section>`;
   slots = layout(k);
   $('#ring').innerHTML = ringSVG(k); $('#hp').innerHTML = hpPips(k);
@@ -1777,6 +1831,7 @@ async function viewKill(id) {
   wireViewer();
   setMode(forcedR ? 'r' : '3', forcedR);
   drawFitCompare(k);
+  wireHull(k);
   // the page is up: now fetch the 3D viewer; if it can't load, the picture view stays
   setTimeout(loadViewer, 30); setTimeout(() => { if (!sv() && mode === '3' && $('#wheel')) setMode('r', true); }, 12000);
 }

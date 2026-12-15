@@ -6,11 +6,11 @@ register_shutdown_function(fn() => req_log('page'));
 $site = htmlspecialchars(site_name());
 // asset version: the release plus the files' own timestamps, so an update from GitHub that changes app.js
 // without a new release number still gets a fresh URL past browsers, the service worker and Cloudflare
-$v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
+$v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js', 'fitstats.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
 // the page shell is tiny and says whose board this is: never keep a copy anywhere
 header('Cache-Control: no-cache, private');
 header('Vary: Host');
-// Content Security Policy: only Wrecklog's own scripts (and three.js from jsDelivr for the 3D viewer) can run, so even
+// Content Security Policy: only Wrecklog's own scripts (and, from jsDelivr, three.js for the 3D viewer and the dogma engine for fitted stats) can run, so even
 // if some text slipped past escaping, a script hidden in it would not. Inline scripts carry this page's one-time nonce.
 $nonce = base64_encode(random_bytes(16));
 $mainO = rtrim((string)cfg('site_url', ''), '/');
@@ -160,7 +160,7 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
  <p>EVE Online and all related logos and assets are trademarks or registered trademarks of CCP hf. This site is not affiliated with or endorsed by CCP.</p>
 </footer>
 <!-- the 3D viewer and three.js load only when a kill page needs them -->
-<script src="<?= $A ?>assets/app.js?v=<?= $v ?>" data-viewer="<?= $A ?>assets/viewer.js?v=<?= $v ?>"></script>
+<script src="<?= $A ?>assets/app.js?v=<?= $v ?>" data-viewer="<?= $A ?>assets/viewer.js?v=<?= $v ?>" data-fitstats="<?= $A ?>assets/fitstats.js?v=<?= $v ?>"></script>
 <script nonce="<?= $nonce ?>">if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=<?= $v ?><?= $A ? '&shared=1' : '' ?>').catch(() => {}));</script>
 </body>
 </html>
