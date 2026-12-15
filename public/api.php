@@ -59,7 +59,7 @@ if ($SITE) {
 const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
-    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look'];
+    'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 $EDGE = edge_ttl($a, $u, $V, $BADMIN);   // Cloudflare's cache: see edge_ttl()
 db_page_live();
@@ -95,7 +95,7 @@ try {
                 'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => $u && site_admin_ok($u) ? WL_VERSION : '', 'commit' => $u && site_admin_ok($u) ? substr((string)(upd_installed()['sha'] ?? ''), 0, 7) : '',
                 // (the exact version is the site admin's business)
                 'csrf' => $_SESSION['csrf'] ?? '', 'site' => site_name(), 'sso' => (bool)cfg('eve_client_id'),
-                'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(),
+                'hosted' => $SITE ? site_public($SITE) : null, 'hostedOn' => site_domain() !== '', 'theme' => main_theme(), 'themes' => theme_choices($u ?: $V),
                 'viewer' => $V ? ['id' => (int)$V['character_id'], 'name' => $V['name'], 'admin' => $BADMIN, 'member' => board_member($SITE, $V)] : null]);
 
         case 'downtime':
@@ -537,7 +537,19 @@ try {
                 if (array_key_exists('icon', $body)) { main_icon_set($body['icon'] === null ? null : (string)$body['icon']); out(['icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null]); }
                 out(main_look_save($body));
             }
-            out(['look' => main_look(), 'icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null] + look_options());
+            out(['look' => main_look(), 'icon' => main_icon_url(), 'iconSmall' => main_icon_small(), 'iconFrom' => main_icon_info()['from'] ?? null] + look_options($u));
+
+        /* ---------- supporters: who has unlocked the faction themes ---------- */
+        case 'admin_supporters':
+            need_admin($u);
+            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+                $do = (string)($body['do'] ?? '');
+                if ($do === 'grant' || $do === 'ungrant') supporter_grant((string)($body['who'] ?? ''), $do === 'grant');
+                elseif ($do === 'check') { if (!kv_get('donate_char')) fail('Connect the donation wallet first.'); donations_sync(true); }
+                elseif ($do === 'disconnect') { kv_set('donate_char', 0); kv_set('donate_err', ''); }
+                else fail('Unknown request.');
+            }
+            out(supporters_page());
 
         case 'admin_user':
             need_admin($u);
