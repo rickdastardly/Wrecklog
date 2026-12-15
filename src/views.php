@@ -508,7 +508,7 @@ function kill_page(int $id, ?array $u): ?array {
         if ($slot === 'implant' && ($is = (int)($t['a'][331] ?? 0)) >= 1 && $is <= 10) $ix = $is - 1;   // implant slot 1-10, as 0-9
         $items[] = ['id' => $tid, 'name' => $t['n'], 'group' => $t['g'], 'cat' => $t['c'], 'flag' => $flag, 'slot' => $slot, 'ix' => $ix,
             'qx' => (int)($it['quantity_destroyed'] ?? 0), 'qd' => (int)($it['quantity_dropped'] ?? 0), 'bpc' => ($it['singleton'] ?? 0) == 2,
-            'price' => ($it['singleton'] ?? 0) == 2 ? 0.01 : price_of($tid), 'charge' => $t['c'] === 8, 'in' => $parent ? ($tm[$parent]['n'] ?? '') : null,
+            'price' => ($it['singleton'] ?? 0) == 2 ? 0.01 : price_at($tid, (int)$k['t']), 'charge' => $t['c'] === 8, 'in' => $parent ? ($tm[$parent]['n'] ?? '') : null,
             'meta' => (int)($t['a']['mg'] ?? 0)];
     }
     // slot layout from the hull's dogma, plus subsystem modifiers for strategic cruisers
@@ -540,7 +540,7 @@ function kill_page(int $id, ?array $u): ?array {
     $fbI = array_search(true, array_column($atts, 'fb'), true);
     if ($fbI !== false && $fbI !== 0) array_unshift($atts, array_splice($atts, $fbI, 1)[0]);
 
-    $hullPrice = price_of((int)$v['ship_type_id']);
+    $hullPrice = price_at((int)$v['ship_type_id'], (int)$k['t']);   // what zKillboard values it at on the kill's date
     $loc = $k['location_id'] ? names_map([$k['location_id']])[(int)$k['location_id']] ?? null : null;
     return [
         'id' => $id, 'hash' => hash_hex($k['hash']), 't' => (int)$k['t'], 'public' => (bool)$k['public'], 'src' => $k['src'],
