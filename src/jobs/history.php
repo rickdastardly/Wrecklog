@@ -17,6 +17,8 @@ job_start('history');   // Site admin › Server shows it running, and can stop 
 kv_set('cron_history_at', time());
 @set_time_limit(0);
 $budget = max(10, (int)($argv[1] ?? 50));
+// php cron/history.php 50 --recheck: check the whole history for holes again, from the newest day
+if (in_array('--recheck', $argv, true)) { hist_audit_restart(); echo "The history check starts again from the newest day.\n"; }
 $before = hist_state();
 if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['complete']) {
     // flat out: almost an hour at a time (the runs started meanwhile see the lock and leave), longer transactions, no
@@ -41,6 +43,8 @@ if (dt_import() && !$before['paused'] && $before['enabled'] && !hist_status()['c
     item_backfill(microtime(true) + 3);
 } else {
     $s = hist_run(microtime(true) + $budget * 0.7);
+    // once the import is complete: look for days with kills missing, a few seconds a minute, and queue them to import again
+    if (!dt_import()) { try { hist_audit(microtime(true) + max(3, $budget * 0.1)); } catch (Throwable $e) { wl_log('history check: ' . $e->getMessage()); } }
     // count mails stored before 1.7.0 into the rankings, a little every minute
     stat_backfill(microtime(true) + max(5, $budget * 0.3));
     // and the items of mails stored before item pages, for those pages
