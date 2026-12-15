@@ -1116,32 +1116,41 @@ h1[tabindex="-1"]:focus,main[tabindex="-1"]:focus{outline:none}
 .brand{flex:none;margin-right:6px}
 /* phones: two rows, not three. Name, search, display settings and you on top; the menu underneath */
 @media(max-width:600px){.top .clock{display:none}.top .srch{order:1;flex:1 1 120px;max-width:none}.dspbtn{order:2}#acct{order:2}.nav{order:3}}
-/* ---------- the pilots on a kill (1.33) ---------- */
-.atk{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 12px;align-items:start;padding:10px 12px 0;border-bottom:1px solid var(--row);position:relative}
+/* ---------- the pilots on a kill (1.33, easier to read in 1.58.1) ---------- */
+.atk{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(84px,auto);gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--row);position:relative}
+.atk:nth-child(even of .atk){background:rgba(255,255,255,.035)}
 .atk:hover{background:var(--hv)}
-.atk-av img{display:block;width:40px;height:40px;border:1px solid var(--ln2);background:var(--in)}
-.atk.fb .atk-av img{border-color:var(--lossb)}
-.atk-m{display:grid;gap:3px;min-width:0}
+.atk.fb{box-shadow:inset 3px 0 0 var(--loss)}.atk.top:not(.fb){box-shadow:inset 3px 0 0 var(--gold)}
+.atk-av{display:flex;gap:4px}
+.atk-av img{display:block;width:48px;height:48px;border:1px solid var(--ln2);background:var(--in)}
+.atk.nod .atk-av img{width:36px;height:36px}
+.atk-sh{display:block}
+.atk-m{display:grid;gap:4px;min-width:0}
 .atk-n{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.atk-nm{font:600 1rem/1.25 "Saira Semi Condensed",sans-serif;color:var(--hi);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.atk-nm{font:600 1.0625rem/1.25 "Saira Semi Condensed",sans-serif;color:var(--hi);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .atk-nm a{color:inherit;display:inline-block;padding:4px 0;margin:-4px 0}.atk-nm a:hover{color:var(--ac2)}
 .atk-b{font:600 0.75rem/1 "Saira Semi Condensed",sans-serif;letter-spacing:.03em;padding:3px 6px;border:1px solid var(--acd);color:var(--ac2);white-space:nowrap}
 .atk-b.l{border-color:var(--lossb);color:var(--losst);background:var(--lossk)}
-.atk-o{font-size:0.875rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.atk-o a{color:inherit}.atk-o a:hover{color:var(--ac2)}
-.atk-x{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
-.atk-t{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:100%;color:var(--ink);font-size:0.9062rem;line-height:24px}
-.atk-t img{flex:none;width:22px;height:22px;border:1px solid var(--ln);background:var(--in)}
+.atk-x{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
+.atk-t{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;color:var(--ink);font-size:0.9375rem;line-height:22px}
+.atk-t:not(.atk-g){font-weight:600}
+.atk-t img{flex:none;width:20px;height:20px;border:1px solid var(--ln);background:var(--in)}
 .atk-t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .atk-t:hover{color:var(--ac2);text-decoration:none}
 .atk-g{color:var(--dim)}
-.atk-d{display:grid;justify-items:end;gap:1px;padding-top:1px}
-.atk-d b{font:600 1.0625rem/1.2 "Saira Semi Condensed",sans-serif;color:var(--hi)}
+.atk-o{display:flex;flex-wrap:wrap;gap:2px 12px;min-width:0;font-size:0.8438rem;color:var(--dim)}
+.atk-org{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;color:inherit;line-height:22px}
+.atk-org img{flex:none;width:20px;height:20px}.atk-org span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atk-org:hover{color:var(--ac2);text-decoration:none}
+.atk-d{display:grid;justify-items:end;gap:2px;align-self:center}
+.atk-d b{font:600 1.1875rem/1.1 "Saira Semi Condensed",sans-serif;color:var(--hi)}
 .atk-d span{font-size:0.8438rem;color:var(--dim)}
-.atk-bar{grid-column:1/-1;height:3px;margin:8px -12px 0;background:var(--deep)}
+.atk-bar{width:84px;height:5px;margin-top:3px;background:var(--deep);border:1px solid var(--row)}
 .atk-bar i{display:block;height:100%;background:var(--th)}
 .atk.top .atk-bar i{background:var(--gold)}
-@media(max-width:420px){.atk{grid-template-columns:34px minmax(0,1fr) auto;gap:2px 10px}.atk-av img{width:34px;height:34px}}
+.atk.nod{padding-top:6px;padding-bottom:6px}.atk.nod .atk-d b{color:var(--dim);font-size:1rem}.atk.nod .atk-bar{display:none}
+.atk-h{padding:10px 12px 6px;font:600 0.8125rem/1.2 "Saira Semi Condensed",sans-serif;text-transform:uppercase;letter-spacing:.07em;color:var(--dim);border-bottom:1px solid var(--row)}
+@media(max-width:480px){.atk{grid-template-columns:auto minmax(0,1fr) auto;gap:10px}.atk-av img{width:38px;height:38px}.atk-av{flex-direction:column;gap:2px}.atk-bar{width:60px}}
 /* a backdrop ship drawn from its 3D model on a clear background: no square of render backdrop, lit by the scene's own
    colour from the upper right and shaded underneath, its far ends fading into space */
 body.bg-cut::after{background:linear-gradient(color-mix(in srgb,var(--bgtint,#8fb8d8) 7%,#000),color-mix(in srgb,var(--bgtint,#8fb8d8) 7%,#000)),

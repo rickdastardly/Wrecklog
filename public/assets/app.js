@@ -1750,23 +1750,28 @@ function itemsHTML(k) {
     `<div class="tot"><div><span class="sub">Destroyed</span><b class="num" style="color:var(--losst)">${isk(k.value.destroyed)}</b></div><div><span class="sub">Dropped</span><b class="num" style="color:var(--killt)">${isk(k.value.dropped)}</b></div><div><span class="sub">Total</span><b class="num" style="color:var(--gold)">${isk(k.value.total)}</b></div></div>`;
 }
 function attHTML(k) {
-  // one row per pilot: who they are, what they flew, what they shot with, and how much of the damage was theirs
+  // one row per pilot, laid out to scan down: portrait and ship side by side, then name, what they flew and shot with, who they fly
+  // for (logos and names), and on the right their damage with a bar of their share. Pilots who did no damage come last, under a heading.
   const tot = k.attackers.reduce((a, x) => a + x.dmg, 0) || 1, top = Math.max(1, ...k.attackers.map(x => x.dmg));
   const pill = (t, cls = '') => `<span class="atk-b${cls}">${t}</span>`;
-  return k.attackers.map(a => {
+  const logo = (o, kind) => o ? `<a class="atk-org" href="#/${kind}/${o.id}" title="${esc(o.name)}">${im(pic[kind](o.id, 64), 20)}<span>${esc(o.name)}</span></a>` : '';
+  const row = a => {
     const nm = a.char ? ent(a.char, 'character') : esc(a.ship?.name || a.faction?.name || 'NPC');
-    const who = org(a.corp, a.ally) || esc(a.faction?.name || '');
+    const orgs = a.corp || a.ally ? logo(a.corp, 'corporation') + logo(a.ally, 'alliance') : a.faction ? `<span class="atk-org">${esc(a.faction.name)}</span>` : '';
     const pct = a.dmg / tot * 100;
-    const ship = a.ship ? `<a class="atk-t" href="#/ship/${a.ship.id}" title="${esc(a.ship.name)}">${im(pic.icon(a.ship.id, 32), 22)}<span>${esc(a.ship.name)}</span></a>` : '';
-    const gun = a.weapon && a.weapon.id !== a.ship?.id ? `<a class="atk-t atk-g" href="#/item/${a.weapon.id}" title="${esc(a.weapon.name)}">${im(pic.icon(a.weapon.id, 32), 22)}<span>${esc(a.weapon.name)}</span></a>` : '';
-    return `<div class="atk${a.fb ? ' fb' : ''}${a.dmg === top && a.dmg > 0 ? ' top' : ''}">
-    <div class="atk-av">${a.char ? im(pic.character(a.char.id, 64), 40, a.char.name) : a.ship ? im(pic.icon(a.ship.id, 64), 40, a.ship.name) : ''}</div>
-    <div class="atk-m"><div class="atk-n"><span class="atk-nm">${nm}</span>${a.fb ? pill('Final blow', ' l') : ''}${a.dmg === top && a.dmg > 0 ? pill('Top damage') : ''}</div>
-     ${who ? `<div class="atk-o">${who}</div>` : ''}
-     ${ship || gun ? `<div class="atk-x">${ship}${gun}</div>` : ''}</div>
-    <div class="atk-d"><b class="num">${n0(a.dmg)}</b><span class="num">${pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%</span></div>
-    <div class="atk-bar" aria-hidden="true"><i style="width:${(a.dmg / top * 100).toFixed(1)}%"></i></div></div>`;
-  }).join('');
+    // an NPC or a structure is its own ship: its name already says it, so the ship line would only repeat it
+    const ship = a.ship && a.char ? `<a class="atk-t" href="#/ship/${a.ship.id}" title="${esc(a.ship.name)}"><span>${esc(a.ship.name)}</span></a>` : '';
+    const gun = a.weapon && a.weapon.id !== a.ship?.id ? `<a class="atk-t atk-g" href="#/item/${a.weapon.id}" title="${esc(a.weapon.name)}">${im(pic.icon(a.weapon.id, 32), 20)}<span>${esc(a.weapon.name)}</span></a>` : '';
+    const isTop = a.dmg === top && a.dmg > 0;
+    return `<div class="atk${a.fb ? ' fb' : ''}${isTop ? ' top' : ''}${a.dmg ? '' : ' nod'}">
+    <div class="atk-av">${a.char ? im(pic.character(a.char.id, 128), 48, a.char.name) : ''}${a.ship ? `<a href="#/ship/${a.ship.id}" class="atk-sh" title="${esc(a.ship.name)}">${im(pic.icon(a.ship.id, 64), 48, a.ship.name)}</a>` : ''}</div>
+    <div class="atk-m"><div class="atk-n"><span class="atk-nm">${nm}</span>${a.fb ? pill('Final blow', ' l') : ''}${isTop ? pill('Top damage') : ''}</div>
+     ${ship || gun ? `<div class="atk-x">${ship}${gun}</div>` : ''}
+     ${orgs ? `<div class="atk-o">${orgs}</div>` : ''}</div>
+    <div class="atk-d"><b class="num">${n0(a.dmg)}</b><span class="num">${pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%</span><div class="atk-bar" aria-hidden="true"><i style="width:${(a.dmg / top * 100).toFixed(1)}%"></i></div></div></div>`;
+  };
+  const hit = k.attackers.filter(a => a.dmg > 0 || a.fb), none = k.attackers.filter(a => !a.dmg && !a.fb);
+  return hit.map(row).join('') + (none.length ? `<div class="atk-h">No damage · ${none.length}</div>` + none.map(row).join('') : '');
 }
 function eft(k) {
   const by = g => k.fit.filter(m => m.slot === g).sort((a, b) => a.ix - b.ix);
