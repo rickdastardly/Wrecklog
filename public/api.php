@@ -13,6 +13,8 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression')) ob_start('o
 function out($data, int $code = 200): never {
     http_response_code($code);
     // a public answer for a logged-out visitor: Cloudflare may keep it for a short while (see EDGE_TTL); browsers never do
+    // "still being worked out" (swr): asked again in 2 seconds, so never kept anywhere
+    if (is_array($data) && !empty($data['pending'])) { $GLOBALS['EDGE'] = 0; header('Cache-Control: no-store'); }
     if ($code === 200 && !empty($GLOBALS['EDGE'])) {
         foreach (['Set-Cookie', 'Pragma', 'Expires'] as $h) header_remove($h);   // never a session cookie in a shared answer
         header('Cloudflare-CDN-Cache-Control: public, max-age=' . (int)$GLOBALS['EDGE']);
@@ -147,7 +149,7 @@ try {
         case 'intel':
             $k = kind_arg(); $id = int_arg('id');
             $pv = private_ok($k, $id, $u);
-            out(kv_swr(intel_key($k, $id, $pv), 300, "intel:$k:$id:" . (int)$pv, fn() => intel($k, $id, $pv)));
+            out(swr('intel', $k, $id, 0, $pv));
 
         case 'pull':
             // the viewer's browser drives the first load of someone's history, a few seconds at a time
@@ -180,12 +182,13 @@ try {
             $k = kind_arg(); $id = int_arg('id');
             if (!in_array($k, ['corporation', 'alliance'], true)) fail('Leaderboards are for corporations and alliances.');
             if ($k === 'corporation' && ($b = board_get('corp', $id)) && !board_can_view($b, $u)) fail('This corp board is for members only.', 403);
-            out(leaderboard($k, $id, (string)($_GET['month'] ?? ''), private_ok($k, $id, $u)));
+            $mo = (string)($_GET['month'] ?? ''); if (!preg_match('/^(\d{4})-(\d{2})$/', $mo)) $mo = gmdate('Y-m');
+            out(swr('lb', $k, $id, (int)str_replace('-', '', $mo), private_ok($k, $id, $u)));
 
         case 'entity_tops':
             $k = kind_arg(); $id = int_arg('id');
             $pv = private_ok($k, $id, $u); $dy = min(int_arg('days'), 3650);
-            out(kv_swr(tops_key($k, $id, $dy, $pv), 300, "tops:$k:$id:$dy:" . (int)$pv, fn() => tops($k, $id, $dy, $pv)));
+            out(swr('tops', $k, $id, $dy, $pv));
 
         case 'summary':
             $k = kind_arg(); $id = int_arg('id');
@@ -198,14 +201,15 @@ try {
         case 'calendar':
             $k = kind_arg(); $id = int_arg('id');
             $pv = private_ok($k, $id, $u);
-            out(['days' => kv_cached("c:cal:$k:$id:" . (int)$pv, 600, fn() => activity_days($k, $id, $pv)), 'today' => intdiv(time(), 86400)]);
+            $cal = swr('cal', $k, $id, 0, $pv);
+            out(isset($cal['pending']) ? $cal : ['days' => $cal, 'today' => intdiv(time(), 86400)]);
         case 'entity_day':
             $k = kind_arg(); $id = int_arg('id');
             out(entity_day($k, $id, int_arg('d'), private_ok($k, $id, $u)));
         case 'statbox':
             $k = kind_arg(); $id = int_arg('id');
             if ($k === 'account') fail('Not for the combined view.');
-            out(kv_cached("c:sb:$k:$id", 300, fn() => stat_box($k, $id)));   // shared for 5 minutes
+            out(swr('sb', $k, $id, 0, false));   // shared by everyone
         case 'comment':
             if (!$u) fail('Log in to comment.', 401);
             try { out(['comments' => comment_add($u, (int)($body['kill'] ?? 0), (string)($body['body'] ?? ''))]); } catch (RuntimeException $e) { fail(user_msg($e)); }
@@ -271,7 +275,8 @@ try {
             if (!$k && $SITE) { $k = $SITE['kind']; $id = (int)$SITE['eid']; }
             $priv = $k ? private_ok($k, $id, $u) : false;
             // the fights list takes a few seconds on a big database and changes slowly: kept for two minutes
-            out(['battles' => kv_cached('battles:' . ($k ?: 'all') . ':' . ($k ? $id : 0) . ':' . (int)$priv, 120, fn() => battles($k ?: null, $k ? $id : null, $priv, $k ? 90 : 14))]);
+            if ($k) { $bt = swr('battles', $k, $id, 0, $priv); out(isset($bt['pending']) ? $bt : ['battles' => $bt]); }
+            out(['battles' => kv_cached('battles:all:0:0', 120, fn() => battles(null, null, false, 14))]);
 
         case 'battle':
             $pk = $_GET['pov'] ?? null; $pid = int_arg('povid');

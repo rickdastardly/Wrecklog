@@ -84,11 +84,16 @@ async function api(a, p = {}) {
   if (a === 'pull') apiCache.clear();
   if (ttl) { const c = apiCache.get(key); if (c && performance.now() - c.t < ttl * 1000) return JSON.parse(await c.p); }
   const go = (async () => {
-    const r = await fetch('api.php?' + q, {credentials: 'same-origin'});
-    const txt = await r.text(); let j;
-    try { j = JSON.parse(txt); } catch (e) { j = {error: 'The server sent something unexpected.'}; }
-    if (!r.ok || j.error) throw Object.assign(new Error(j.error || 'Request failed'), {status: r.status});
-    return txt;
+    // {pending: true}: a big corp or alliance seen for the first time, worked out in the background; ask again shortly
+    for (let tries = 0; ; tries++) {
+      const r = await fetch('api.php?' + q, {credentials: 'same-origin'});
+      const txt = await r.text(); let j;
+      try { j = JSON.parse(txt); } catch (e) { j = {error: 'The server sent something unexpected.'}; }
+      if (!r.ok || j.error) throw Object.assign(new Error(j.error || 'Request failed'), {status: r.status});
+      if (!j || !j.pending) return txt;
+      if (tries >= 90) throw new Error('This is taking longer than usual. Try again in a minute.');
+      await new Promise(res => setTimeout(res, 2000));
+    }
   })();
   if (ttl) { apiCache.set(key, {t: performance.now(), p: go}); go.catch(() => apiCache.delete(key)); if (apiCache.size > 120) apiCache.delete(apiCache.keys().next().value); }
   return JSON.parse(await go);
