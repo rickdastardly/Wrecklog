@@ -5,12 +5,13 @@
    so each address has its own session and no cookie is ever shared between them. */
 
 /** Themes a board (or the main site) can pick. The CSS for each is in app.css under body[data-theme].
-    Wrecklog's own and the four empire themes are free; the rest unlock for supporters (supporters.php). */
+    Wrecklog's own and the four empire themes are free; the rest unlock for supporters (supporters.php).
+    Every theme but Wrecklog's own comes with an animated backdrop (assets/scene.js) when the site has no background picture. */
 const THEMES = [
     'wrecklog' => 'Wrecklog', 'amarr' => 'Amarr', 'caldari' => 'Caldari', 'gallente' => 'Gallente', 'minmatar' => 'Minmatar',
     'angel' => 'Angel Cartel', 'bloodraiders' => 'Blood Raiders', 'concord' => 'CONCORD', 'drifters' => 'Drifters', 'edencom' => 'EDENCOM',
     'guristas' => 'Guristas', 'jove' => 'Jove', 'mordus' => "Mordu's Legion", 'ore' => 'ORE', 'sansha' => "Sansha's Nation",
-    'serpentis' => 'Serpentis', 'sisters' => 'Sisters of EVE', 'triglavian' => 'Triglavian',
+    'serpentis' => 'Serpentis', 'sisters' => 'Sisters of EVE', 'triglavian' => 'Triglavian', 'photon' => 'Photon',
 ];
 const BOARD_SECTIONS = ['biggest' => 'Biggest kills', 'now' => 'Right now', 'record' => 'Record', 'pilots' => 'Top pilots', 'ships' => 'Ships we fly',
     'targets' => 'Favourite targets', 'killers' => 'Who kills us', 'systems' => 'Where we fight', 'losses' => 'Worst losses'];

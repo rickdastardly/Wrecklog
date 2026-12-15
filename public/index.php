@@ -6,7 +6,7 @@ register_shutdown_function(fn() => req_log('page'));
 $site = htmlspecialchars(site_name());
 // asset version: the release plus the files' own timestamps, so an update from GitHub that changes app.js
 // without a new release number still gets a fresh URL past browsers, the service worker and Cloudflare
-$v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
+$v = substr(md5(WL_VERSION . implode(',', array_map(fn($f) => (string)@filemtime(__DIR__ . "/assets/$f"), array_merge(['app.js', 'app.css', 'viewer.js', 'scene.js'], array_map(fn($p) => 'i18n/' . basename($p), glob(__DIR__ . '/assets/i18n/*.json') ?: []))))), 0, 8);
 // the page shell is tiny and says whose board this is: never keep a copy anywhere
 header('Cache-Control: no-cache, private');
 header('Vary: Host');
@@ -17,7 +17,7 @@ $mainO = rtrim((string)cfg('site_url', ''), '/');
 $mainO = preg_match('~^https?://[^/\s]+$~', $mainO) ? ' ' . $mainO : '';
 header("Content-Security-Policy: default-src 'self'; script-src 'self'$mainO 'nonce-$nonce' https://cdn.jsdelivr.net https://static.cloudflareinsights.com 'wasm-unsafe-eval'; "
     . "style-src 'self'$mainO 'unsafe-inline' https://fonts.googleapis.com; font-src 'self'$mainO https://fonts.gstatic.com data:; "
-    . "img-src 'self'$mainO data: blob: https://images.evetech.net https://web.ccpgamescdn.com; "
+    . "img-src 'self'$mainO data: blob: https://images.evetech.net https://web.ccpgamescdn.com https://images.ctfassets.net https://content.eveonline.com; "
     . "connect-src 'self'$mainO blob: data: https://cdn.jsdelivr.net https://cloudflareinsights.com; worker-src 'self' blob:; manifest-src 'self'; "
     . "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
 header('X-Content-Type-Options: nosniff');
@@ -160,7 +160,7 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
  <p>EVE Online and all related logos and assets are trademarks or registered trademarks of CCP hf. This site is not affiliated with or endorsed by CCP.</p>
 </footer>
 <!-- the 3D viewer and three.js load only when a kill page needs them -->
-<script src="<?= $A ?>assets/app.js?v=<?= $v ?>" data-viewer="<?= $A ?>assets/viewer.js?v=<?= $v ?>"></script>
+<script src="<?= $A ?>assets/app.js?v=<?= $v ?>" data-viewer="<?= $A ?>assets/viewer.js?v=<?= $v ?>" data-scene="<?= $A ?>assets/scene.js?v=<?= $v ?>"></script>
 <script nonce="<?= $nonce ?>">if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js?v=<?= $v ?><?= $A ? '&shared=1' : '' ?>').catch(() => {}));</script>
 </body>
 </html>

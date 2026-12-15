@@ -845,7 +845,15 @@ $GLOBALS['WL_CFG']['owner_id'] = 0;
 db_q("DELETE FROM kv WHERE k = 'owner_hash'");
 
 echo "Faction themes and supporters\n";
-ok(count(THEMES) === 18 && THEMES_FREE === ['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar'] && !theme_locked('amarr') && !theme_locked('wrecklog') && theme_locked('serpentis') && !theme_locked('neon'), '18 themes: Wrecklog and the four empires free, the other factions locked');
+ok(count(THEMES) === 19 && THEMES_FREE === ['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar'] && !theme_locked('amarr') && !theme_locked('wrecklog') && theme_locked('serpentis') && theme_locked('photon') && !theme_locked('neon'), '19 themes: Wrecklog and the four empires free; the other factions and Photon locked');
+$lbA = look_body(look_norm(['theme' => 'amarr'])); $lbW = look_body(look_norm(['theme' => 'wrecklog'])); $lbS = look_body(look_norm(['theme' => 'amarr', 'bg' => ['kind' => 'scene', 'id' => 'deep-space', 'dim' => 60]]));
+$scene = file_get_contents("$root/public/assets/scene.js");
+ok($lbA['class'] === 'thscene' && $lbW['class'] === '' && !str_contains($lbS['class'], 'thscene') && !str_contains(look_body(look_norm(['theme' => 'custom']))['class'], 'thscene'),
+    "a faction theme brings its animated backdrop, unless the site has a background picture of its own");
+ok(!array_filter(array_keys(THEMES), fn($t) => $t !== 'wrecklog' && !preg_match('/^      ' . $t . ': \{$/m', $scene)) && str_contains($scene, "classList.contains('thscene')")
+    && is_file("$root/public/assets/fx/jump-drive.webp") && is_file("$root/public/assets/fx/CREDITS.txt") && str_contains(file_get_contents("$root/public/index.php"), 'https://images.ctfassets.net'),
+    "every theme but Wrecklog's own has its backdrop, the effects keep their credit, and the page may load CCP's pictures");
+ok(is_file("$root/public/assets/fonts/Exo2-Regular.ttf") && is_file("$root/public/assets/fonts/OFL.txt") && str_contains(file_get_contents("$root/public/assets/app.css"), 'url(fonts/Exo2-SemiBold.ttf)'), 'Exo 2 comes with Wrecklog, with its licence');
 $css = file_get_contents("$root/public/assets/app.css"); $js = file_get_contents("$root/public/assets/app.js");
 ok(!array_filter(array_keys(THEMES), fn($t) => $t !== 'wrecklog' && (!str_contains($css, "body[data-theme=$t]{") || !isset(THEME_FONTS[$t]) || !preg_match("/\b$t: \['#/", $js)))
     && !array_diff(array_keys(THEME_FONTS), array_keys(THEMES)), 'every faction theme has its colours, fonts and swatch');
@@ -894,7 +902,7 @@ db_q('UPDATE users SET scopes = ? WHERE character_id = 825291091', [$scopesWas])
 echo "Themes and backgrounds\n";
 db_q("DELETE FROM kv WHERE k IN ('main_look', 'main_theme')");
 ok(main_look()['theme'] === 'wrecklog' && main_look()['bg']['kind'] === 'none', 'main site starts on the Wrecklog theme with no background');
-ok(count(THEMES) === 18 && isset(THEMES['guristas'], THEMES['concord']), '18 built-in themes');
+ok(count(THEMES) === 19 && isset(THEMES['guristas'], THEMES['photon']), '19 built-in themes');
 $r = main_look_save(['theme' => 'guristas', 'bg' => ['kind' => 'scene', 'id' => 'amarr-dawn', 'dim' => 70]]);
 ok(main_theme() === 'guristas' && main_look()['bg']['id'] === 'amarr-dawn' && count($r['changed']) === 2, 'Site admin picks a theme and a space scene');
 $lb = look_body(main_look());

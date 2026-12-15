@@ -1,0 +1,10 @@
+Effect sprites for the animated theme backdrops (assets/scene.js), from EVE-Skillsheet:
+
+  cyno-covert.webp   the covert cynosural field
+  jump-drive.webp    a jump drive departure
+  jump-portal.webp   the covert jump portal
+
+Frames of EVE University's in-game captures (https://wiki.eveuniversity.org/Visual_effects),
+licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), keyed onto black and
+laid out as sprite sheets. The game's visuals are CCP hf.'s. EVE Online and the EVE logo are
+trademarks of CCP hf.

@@ -14,7 +14,7 @@ const SCOPE_WALLET = 'esi-wallet.read_character_wallet.v1';
 const THEME_FONTS = [
     'amarr' => 'family=Spectral:wght@400;600&family=Cinzel:wght@400;700',
     'caldari' => 'family=Titillium+Web:wght@400;600&family=Rajdhani:wght@500;700',
-    'gallente' => 'family=Exo+2:wght@400;600',
+    'gallente' => '',   // Exo 2 comes with Wrecklog (assets/fonts, @font-face in app.css)
     'minmatar' => 'family=Barlow:wght@400;600&family=Barlow+Condensed:wght@500;700',
     'angel' => 'family=Hind:wght@400;600&family=Teko:wght@400;600',
     'bloodraiders' => 'family=Alegreya+Sans:wght@400;700&family=Grenze:wght@400;700',
@@ -29,9 +29,12 @@ const THEME_FONTS = [
     'serpentis' => 'family=Mulish:wght@400;600&family=Audiowide',
     'sisters' => 'family=Nunito+Sans:wght@400;600&family=Philosopher:wght@400;700',
     'triglavian' => 'family=Jura:wght@400;600&family=Tektur:wght@400;600',
+    'photon' => 'family=Barlow+Semi+Condensed:wght@500;600;700',
 ];
 const THEME_COOKIE = 'wl_theme';
 
+/** Does this theme come with an animated backdrop? All but Wrecklog's own and your own colours do. */
+function theme_has_scene(string $t): bool { return isset(THEMES[$t]) && $t !== 'wrecklog'; }
 function theme_locked(string $t): bool { return isset(THEMES[$t]) && !in_array($t, THEMES_FREE, true); }
 function theme_ok(string $t, ?array $u): bool { return isset(THEMES[$t]) && (!theme_locked($t) || user_supporter($u)); }
 
