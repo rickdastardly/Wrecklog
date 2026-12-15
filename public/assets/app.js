@@ -1065,7 +1065,7 @@ async function viewFront() {
    ${d.now && secOn('now') ? nowHTML(d.now) : ''}
    ${HOSTED && secOn('record') ? '<div class="pn hrec"><div class="ph">Record</div><div id="statbox"></div></div>' : ''}
    <div class="fgrid"><div id="feed"></div>
-    <div class="side">${HOSTED ? hostedSide(d, topBox) : `${ME ? '<div id="myweek"></div>' : ''}${frontTops(d, per)}${otdHTML(d.otd)}
+    <div class="side">${HOSTED ? hostedSide(d, topBox) : `${sideLinksHTML(d.side)}${ME ? '<div id="myweek"></div>' : ''}${frontTops(d, per)}${sideActiveHTML(d.side, d.active)}${otdHTML(d.otd)}
      ${d.comments && d.comments.length ? `<div class="pn"><div class="ph">Latest comments</div>${d.comments.map(c => `<a class="lcm" href="#/kill/${c.kill}">${im(pic.icon(c.ship.id, 64), 32)}<div><div class="s"><b>${esc(c.by.name)}</b> on ${esc(c.ship.name)} · ${ago(c.t)}</div><div class="b">${esc(c.body)}</div></div></a>`).join('')}</div>` : ''}
      ${d.drops.length ? `<div class="pn"><div class="ph">Biggest drops<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div><p class="sub" style="margin:2px 12px 6px">Most ISK left in the wreck for the killers to loot, not the most expensive kills.</p>${d.drops.map((k, i) => `<a class="trow" href="#/kill/${k.id}" title="${isk(k.dropped)} dropped, out of ${isk(k.value)} destroyed and dropped in all"><span class="r">${i + 1}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || k.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--killt);text-align:right">${isk(k.dropped)} dropped<span class="sub" style="display:block;font-size:.85em">of ${isk(k.value)}</span></span></a>`).join('')}</div>` : ''}
      ${d.boards.length ? `<div class="pn"><div class="ph">Boards on ${esc(SITE)}</div>${d.boards.map(b => `<a class="trow" href="#/${b.kind}/${b.id}"><span></span>${im(pic[b.kind](b.id, 64), 32)}<span class="nm">${esc(b.name)}</span><span class="r">${b.kind === 'character' ? 'Pilot' : 'Corp'}</span></a>`).join('')}</div>` : ''}`}
@@ -1100,6 +1100,28 @@ async function viewFront() {
   const tick = async () => { if (!$('#ftick')) return; try { const f = await api('front'); if ($('#ftick') && f.day) $('#ftick').innerHTML = frontTick(f); } catch (e) {} };
   livePoll = setInterval(() => { polls++; if (!document.hidden || polls % 2 === 0) poll(); if (!document.hidden && polls % 2 === 0) tick(); }, 30000);
   document.addEventListener('visibilitychange', function seen() { if (!$('#feed')) { document.removeEventListener('visibilitychange', seen); unseen = 0; title(); return; } if (!document.hidden) { unseen = 0; title(); } });
+}
+
+/* the front page's sidebar: the owner's other projects and the Discord (Site admin › Sidebar), and the week's activity */
+const SIDE_ICONS = {
+  skillsheet: '<path d="M6 4h14l6 6v18H6z M20 4v6h6 M10 15h12 M10 19h12 M10 23h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  sovmap: '<path d="M16 3l11 6.5v13L16 29 5 22.5v-13z M16 3v26 M5 9.5l22 13 M27 9.5l-22 13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+  guides: '<path d="M4 7c4-2 8-2 12 1 4-3 8-3 12-1v19c-4-2-8-2-12 1-4-3-8-3-12-1z M16 8v19" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  discord: '<path d="M25.7 7.3A22 22 0 0 0 20.3 5.6l-.7 1.4a20 20 0 0 0-7.2 0l-.7-1.4a22 22 0 0 0-5.4 1.7C2.9 12.4 2 17.4 2.4 22.3a22 22 0 0 0 6.6 3.4l1.4-2.3a14 14 0 0 1-2.3-1.1l.6-.4a15.6 15.6 0 0 0 13.6 0l.6.4c-.7.4-1.5.8-2.3 1.1l1.4 2.3a22 22 0 0 0 6.6-3.4c.5-5.7-.9-10.6-3.9-15zM11.5 19.3c-1.3 0-2.4-1.2-2.4-2.7s1-2.7 2.4-2.7 2.4 1.2 2.4 2.7-1 2.7-2.4 2.7zm9 0c-1.3 0-2.4-1.2-2.4-2.7s1-2.7 2.4-2.7 2.4 1.2 2.4 2.7-1 2.7-2.4 2.7z" fill="currentColor"/>',
+};
+function sideLinksHTML(sd) {
+  if (!sd || !sd.links || !sd.links.length) return '';
+  return `<nav class="pn sidel" aria-label="More from us"><div class="ph">More from us</div>${sd.links.map(l => {
+    const ic = `<svg class="sli" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">${SIDE_ICONS[l.key] || ''}</svg>`;
+    const txt = `<span class="sln"><b>${esc(l.label)}</b><span class="sub">${l.url ? esc(l.blurb) : 'Coming soon'}</span></span>`;
+    return l.url ? `<a class="slr sl-${esc(l.key)}" href="${esc(l.url)}" target="_blank" rel="noopener">${ic}${txt}<span class="slx" aria-hidden="true">↗</span></a>`
+      : `<div class="slr sl-${esc(l.key)} soon" aria-disabled="true">${ic}${txt}</div>`; }).join('')}</nav>`;
+}
+function sideActiveHTML(sd, a) {
+  if (!a || (sd && sd.activity === false) || !a.kills) return '';
+  const rows = [['Characters', a.characters], ['Corporations', a.corporations], ['Alliances', a.alliances], ['Ships', a.ships], ['Systems', a.systems], ['Regions', a.regions], ['Total kills', a.kills]];
+  return `<div class="pn sidea"><div class="ph">Current activity<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${a.days} days</span></div><p class="sub" style="margin:6px 12px 2px">On at least one kill in the last ${a.days} days.</p>
+    <dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${n0(v)}</dd></div>`).join('')}</dl></div>`;
 }
 
 /* the front page's opening: the day in numbers with how it compares to the day before, and the kill of the day */
@@ -2320,7 +2342,7 @@ document.addEventListener('click', async e => {
   b.disabled = true; b.textContent = 'Stopping…';
   try { await post('admin_job', {do: 'stop', job: b.dataset.jobstop}); } catch (x) { b.textContent = x.message; }
 });
-const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['supporters', 'Supporters'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];
+const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['sidebar', 'Sidebar'], ['supporters', 'Supporters'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];
 /* Site admin › Downtime: take the site offline for the history import (or anything else), now or later */
 function dtPanel(d) {
   if (!d) return '';
@@ -2389,6 +2411,9 @@ async function viewAdmin(tab = (HASH().match(/^#\/admin\/(\w+)/) || [])[1] || ''
     <section class="admt" data-at="look" ${tab === 'look' ? '' : 'hidden'}>
    <div id="admlook" class="admlook"></div>
     </section>
+    <section class="admt" data-at="sidebar" ${tab === 'sidebar' ? '' : 'hidden'}>
+   <div id="admside"><div class="pn"><div class="ph">Sidebar</div><p class="sub bpad">Loading…</p></div></div>
+    </section>
     <section class="admt" data-at="supporters" ${tab === 'supporters' ? '' : 'hidden'}>
    <div id="supp"><div class="pn"><div class="ph">Supporters</div><p class="sub bpad">Loading…</p></div></div>
     </section>
@@ -2439,9 +2464,27 @@ async function viewAdmin(tab = (HASH().match(/^#\/admin\/(\w+)/) || [])[1] || ''
   $$('[data-ua]').forEach(b => b.onclick = async () => { try { await post('admin_user', {user: +b.dataset.ua, do: b.dataset.do}); viewAdmin(); } catch (x) { alert(x.message); } });
   drawAdminSites().catch(() => {});
   api('admin_supporters').then(drawSupporters).catch(() => {});
+  api('admin_side').then(drawSideAdmin).catch(() => {});
   api('admin_look').then(ld => { const h = $('#admlook'); if (!h) return; h.innerHTML = '<div class="khead2"><h2>Look of the main site</h2><span class="sub">Hosted boards choose their own in their admin panels.</span></div><div id="admicon"></div><div id="admlookx"></div>';
     iconEditor($('#admicon'), ld.icon, ld.iconSmall, ld.iconFrom);
     lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look, (id, png) => post('admin_look', {cut: {id, data: png}})); }).catch(() => {});
+}
+
+/* Site admin › Sidebar: the links in the front page's sidebar. An empty address shows the link as "Coming soon". */
+function drawSideAdmin(d) {
+  const h = $('#admside'); if (!h) return;
+  h.innerHTML = `<div class="pn"><div class="ph">Front page sidebar</div><form class="form bpad" id="sidef" style="max-width:none">
+    <p class="hint">Links shown in the "More from us" box beside the kill feed. Leave an address empty and the link shows as <i>Coming soon</i>; untick it to hide it.</p>
+    ${d.links.map(l => `<fieldset class="sidef"><legend><label class="ck"><input type="checkbox" name="show_${l.key}" ${l.show ? 'checked' : ''}> <b>${esc(l.label)}</b></label></legend>
+      <label>Address<input name="url_${l.key}" type="url" inputmode="url" placeholder="https://…" value="${esc(l.url)}" autocomplete="off" spellcheck="false"></label></fieldset>`).join('')}
+    <label class="ck"><input type="checkbox" name="activity" ${d.activity ? 'checked' : ''}> Show the "Current activity" box (pilots, corporations and kills in the last 7 days)</label>
+    <div class="extl"><button class="btn pri" type="submit">Save</button><span class="sub" id="sidem" role="status"></span></div></form></div>`;
+  $('#sidef').onsubmit = async ev => {
+    ev.preventDefault(); const f = ev.target, links = {};
+    d.links.forEach(l => { links[l.key] = {url: f['url_' + l.key].value.trim(), show: f['show_' + l.key].checked}; });
+    $('#sidem').textContent = 'Saving…';
+    try { const r = await post('admin_side', {links, activity: f.activity.checked}); drawSideAdmin(r); $('#sidem').textContent = 'Saved. Visitors see it within a minute.'; } catch (x) { $('#sidem').textContent = x.message; }
+  };
 }
 
 /* Site admin › Supporters: who has unlocked the faction themes, the wallet donations are read from, and hand-made supporters */

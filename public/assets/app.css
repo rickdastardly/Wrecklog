@@ -236,6 +236,18 @@ button.it:hover{background:var(--hv)}
 .bk .s{padding:0 8px 7px;font-size:0.8438rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fgrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
 .side{display:grid;gap:14px}
+.sidel .slr{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--row);color:var(--ink)}
+.sidel .slr:last-child{border-bottom:0}
+.sidel a.slr:hover{background:var(--hv);text-decoration:none}
+.sidel .sli{color:var(--ac);display:block}
+.sidel .sln{display:grid;min-width:0}.sidel .sln b{color:var(--hi);font:600 0.9688rem/1.25 "Saira Semi Condensed",sans-serif}.sidel .sln .sub{font-size:0.8438rem}
+.sidel .slx{color:var(--dim)}
+.sidel .soon{opacity:.6}.sidel .soon .sub{font-style:italic}
+.sidel .sl-discord .sli{color:#8c9eff}
+.sidel a.sl-discord{background:color-mix(in srgb,#5865f2 16%,transparent)}.sidel a.sl-discord:hover{background:color-mix(in srgb,#5865f2 28%,transparent)}
+.sidea dl{margin:0;padding:4px 0 6px}.sidea dl>div{display:flex;justify-content:space-between;gap:10px;padding:4px 12px;border-bottom:1px solid var(--row)}.sidea dl>div:last-child{border-bottom:0;font-weight:600}
+.sidef{border:1px solid var(--ln2);padding:8px 12px 10px;margin:0 0 10px}.sidef legend{padding:0 6px}.sidef legend .ck{min-height:0}
+.sidea dt{color:var(--ink)}.sidea dd{margin:0;color:var(--hi);font:600 0.9375rem "Saira Semi Condensed",sans-serif}
 .trow{display:grid;grid-template-columns:22px 32px minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 12px;border-bottom:1px solid var(--row);color:var(--ink);font-size:0.9062rem}
 .trow:hover{background:var(--hv);text-decoration:none}
 .trow img{width:32px;height:32px;display:block;border:1px solid var(--ln2)}

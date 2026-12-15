@@ -958,6 +958,7 @@ function front_pieces(int $total, array $prev): array {
                 'boards' => array_map(fn($b) => ['kind' => $b['kind'] === 'char' ? 'character' : 'corporation', 'id' => (int)$b['entity_id'], 'name' => $nm[(int)$b['entity_id']] ?? ''], $boards)];
         },
         'tops' => fn($d) => ['tops' => tops(null, null, (int)($d['days'] ?? 7), false)],
+        'active' => fn() => ['active' => side_activity()],
         // on this day in earlier years: once a day
         'otd' => fn($d) => ($d['otdDay'] ?? '') === gmdate('Y-m-d') && isset($d['otd']) ? [] : ['otd' => on_this_day(), 'otdDay' => gmdate('Y-m-d')],
     ];
