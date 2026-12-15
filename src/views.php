@@ -972,10 +972,7 @@ function front_refresh_start(): void {
     if ($c && dt_import()) return;
     if ($c && $c['at'] > time() - 50) return;
     if (!function_exists('proc_open')) { front_refresh(); return; }
-    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
-    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/front.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
-    if (!is_resource($p)) front_refresh();   // left to run otherwise; it ends by itself
+    if (!job_spawn([PHP_BINARY, WL_ROOT . '/src/jobs/front.php'], WL_ROOT . '/data/logs/front-errors.log')) front_refresh();   // left to run otherwise; it ends by itself
 }
 /**
  * Refresh a cached answer in the background: the page that found it old serves the old one at once and leaves a note
@@ -1065,9 +1062,16 @@ function php_cli(): ?string {
 }
 /** Start the warm job now, unless it is running (it holds data/warm.lock, and goes on until no notes are left). */
 function warm_now(): void {
-    if (job_lock_held('warm') && !job_wants_stop('warm')) return;   // running: it reads the notes again before it stops
-    // (stuck past its time, or asked to stop: the copy started now ends it first. With Docker, a warm job a page
-    // started runs in the site's container, where no other job starts to do that)
+    $lock = @fopen(WL_ROOT . '/data/warm.lock', 'c');
+    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) {
+        // running: it reads the notes again before it stops. Unless it's stuck past twice its limit in this container
+        // (with Docker, one a page started runs beside the site, where no job starts to end it): the copy started now does
+        $j = json_decode((string)@file_get_contents(job_dir() . '/warm.json'), true);
+        fclose($lock);
+        if (!$j || !job_here($j) || time() - (int)$j['start'] < 2 * JOB_LIMIT['warm']) return;
+        warm_start(); return;
+    }
+    if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
     warm_start();
 }
 /**
@@ -1118,12 +1122,9 @@ function warm_wanted(): array {
 /** From the feed job: start the warm job when there are notes. */
 function warm_start(): void {
     if (!warm_wanted() || !function_exists('proc_open')) return;
-    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
     $php = php_cli();
     if ($php === null) return;   // the feed job starts it within a minute instead
-    $p = @proc_open([$php, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
-    unset($p);   // left to run; it ends by itself
+    job_spawn([$php, WL_ROOT . '/src/jobs/warm.php'], WL_ROOT . '/data/logs/front-errors.log');   // left to run; it ends by itself
 }
 function front_build(?int $total = null, ?array $prev = null): array {
     $d = $prev ?? [];

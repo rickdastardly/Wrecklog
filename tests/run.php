@@ -1509,40 +1509,50 @@ ok($e1 === 120 && $e2 === 0 && $e3 === 0 && $e4 === 0 && $e5 === 0 && $e6 === 0 
     && str_contains(file_get_contents("$root/public/assets/app.js"), "...(ME || BME ? {u: 1} : {})"),
     'Cloudflare may keep public answers for logged-out visitors only: never for anyone logged in (who ask at another address), never "me", never with a cookie');
 // Site admin can stop a stuck job: the request is carried out by the next job to start
-// (a stand-in job: a process that holds the job's lock, as a real one does, and waits)
-$fakeJob = fn(string $name) => proc_open([PHP_BINARY, '-r', '$f = fopen(' . var_export(job_lock_file($name), true) . ', "c"); flock($f, LOCK_EX); sleep(60);'], [], $jpipes);
-$jp = $fakeJob('sync'); $jpid = proc_get_status($jp)['pid']; usleep(300000);
-file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 1000, 'host' => job_host()]));
+// (a stand-in for a sync that hangs: it holds sync.lock, as the real one does)
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('sync')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 4000, 'host' => gethostname()]));
 $jr = job_running(); job_stop_request('sync'); $jstopping = job_running()['sync']['stopping'] ?? false;
 job_stops(); usleep(300000); $jgone = !proc_get_status($jp)['running'];
 ok(($jr['sync']['pid'] ?? 0) === $jpid && $jstopping && $jgone && !isset(job_running()['sync']) && str_contains(file_get_contents("$root/src/jobs/sync.php"), "job_start('sync')")
     && str_contains(file_get_contents("$root/public/api.php"), "case 'admin_job'"), 'Site admin shows a stuck job running and can stop it (the next job to start ends it)');
 @proc_close($jp);
-// a process a job starts never keeps the job's lock: the backup the sync started kept the sync from running for hours
-$jl = job_lock('sync'); $jc = proc_open([PHP_BINARY, '-r', 'sleep(5);'], [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r']], $jpipes);
-$heldMine = job_lock_held('sync'); flock($jl, LOCK_UN); fclose($jl); $heldChild = job_lock_held('sync');
-proc_terminate($jc); @proc_close($jc);
-$jsrc = implode('', array_map(fn($f) => file_get_contents($f), glob("$root/src/jobs/*.php")));
-ok($heldMine === true && $heldChild === false && !preg_match("/fopen\\(WL_ROOT \\. '\\/data\\/[a-z]+\\.lock', 'c'\\)/", $jsrc), 'a job\'s lock is let go when the job ends, even while a process it started runs on');
-// a run file whose process number now belongs to something else (the job's lock is free) is a job that ended
+// a record left by a job that was killed (or by a restart) never shows as running, even when its process id now
+// belongs to another process, or the record came from the other Docker container
 $jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
-file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => $jpid, 'start' => time() - 100, 'host' => job_host()]));
-$reused = isset(job_running()['warm']); job_stops(); $alive = proc_get_status($jp)['running'];
-ok(!$reused && $alive && !is_file(job_dir() . '/warm.json'), 'a job that ended is not shown running because its process number went to another process (and that process is left alone)');
-// with Docker the site and the jobs are two containers: a job from the other one is judged by its lock, and never ended by number from here
-file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 13 * 3600, 'host' => 'another-container']));
-$other = isset(job_running()['backup']);   // its lock is free: ended
-file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 13 * 3600, 'host' => 'another-container']));
-$jb = $fakeJob('backup'); usleep(300000);
-$otherRun = isset(job_running()['backup']); job_stops(); usleep(200000);
-ok(!$other && $otherRun && proc_get_status($jp)['running'] && is_file(job_dir() . '/backup.json'), 'a job in another container is shown by its lock, and its process number is never used here');
-proc_terminate($jb); @proc_close($jb); proc_terminate($jp); @proc_close($jp); @unlink(job_dir() . '/backup.json');
-// past its time a job is ended without anyone asking: on Linux PHP's time limit doesn't count waiting on the disk or the database
-$jp = $fakeJob('warm'); $jpid = proc_get_status($jp)['pid']; usleep(300000);
-file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => $jpid, 'start' => time() - JOB_HARD['warm'] - 60, 'host' => job_host()]));
-$wants = job_wants_stop('warm'); $n = job_stops(); usleep(300000);
-ok($wants && $n === 1 && !proc_get_status($jp)['running'] && !isset(job_running()['warm']) && str_contains(file_get_contents("$root/src/views.php"), "job_wants_stop('warm')"), 'a job stuck past its limit is stopped by the next job to start (a warm job ran for 2 hours)');
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 11 * 3600, 'host' => gethostname()]));
+file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => 1, 'start' => time() - 2 * 3600, 'host' => 'another-container']));
+$jr = job_running();
+ok(!isset($jr['backup']) && !isset($jr['warm']) && !is_file(job_dir() . '/backup.json') && !is_file(job_dir() . '/warm.json'),
+    'a stale job record is cleared even when its process id is in use by another process or another container');
+proc_terminate($jp, 9); @proc_close($jp);
+// a stuck sync (twice its limit) is ended by the next job to start, without anyone pressing Stop
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('sync')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 2 * JOB_LIMIT['sync'] - 60, 'host' => gethostname()]));
+job_stops(); usleep(300000);
+ok(!proc_get_status($jp)['running'] && !isset(job_running()['sync']), 'a sync stuck for twice its limit is ended by the next job to start');
 @proc_close($jp);
+// the same for a backup past 12 hours (one ran for 11), and a warm job a page started is ended by the next one a page starts
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('backup')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('backup'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 2 * JOB_LIMIT['backup'] - 60, 'host' => gethostname()]));
+job_stops(); usleep(300000);
+ok(!proc_get_status($jp)['running'] && !isset(job_running()['backup']) && str_contains(file_get_contents("$root/src/jobs/warm.php"), "try { job_stops(); }")
+    && !preg_match("/lock', 'c'\\)/", implode('', array_map('file_get_contents', glob("$root/src/jobs/*.php")))), 'a backup stuck past 12 hours is ended too, and job locks are never handed to processes a job starts');
+@proc_close($jp);
+// a job started by another job doesn't keep that job's lock (the backup used to keep sync.lock for hours: no syncs meanwhile)
+if (PHP_OS_FAMILY !== 'Windows') {
+    $lk = fopen(job_lock_file('sync'), 'c'); flock($lk, LOCK_EX);
+    $probe = "$tmp/spawn-probe.php";
+    file_put_contents($probe, '<?php $h = fopen($argv[1], "c"); file_put_contents($argv[2], "started"); sleep(5);');
+    @unlink("$tmp/spawn-probe.out");
+    job_spawn([PHP_BINARY, $probe, job_lock_file('sync'), "$tmp/spawn-probe.out"], "$tmp/spawn-probe.err");
+    for ($i = 0; $i < 50 && !is_file("$tmp/spawn-probe.out"); $i++) usleep(100000);
+    flock($lk, LOCK_UN); fclose($lk);
+    ok(is_file("$tmp/spawn-probe.out") && !job_locked('sync'), 'a job started in its own process does not hold the lock of the job that started it');
+}
 echo "History import in parallel\n";
 // the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same
 $tpl = array_map(fn($r) => km_unpack($r), db_all('SELECT * FROM killmails WHERE id < 900000000 ORDER BY id LIMIT 40'));

@@ -4,8 +4,8 @@
 // running and can stop it. One at a time.
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = job_lock('backup');   // one at a time (src/serverstats.php)
-if (!$lock) exit(0);
+$lock = fopen(WL_ROOT . '/data/backup.lock', 'ce');
+if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('backup');
 @set_time_limit(0);
 backup_run();

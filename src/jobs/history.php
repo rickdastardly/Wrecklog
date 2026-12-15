@@ -11,8 +11,8 @@ if (dt_import() && !getenv('WL_JIT') && function_exists('proc_open') && !(functi
     $p = @proc_open($cmd, [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null, getenv() + ['WL_JIT' => '1']);
     if (is_resource($p)) exit(proc_close($p));
 }
-$lock = job_lock('history');   // one at a time (src/serverstats.php)
-if (!$lock) exit(0);
+$lock = fopen(WL_ROOT . '/data/history.lock', 'ce');
+if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('history');   // Site admin › Server shows it running, and can stop it
 kv_set('cron_history_at', time());
 @set_time_limit(0);

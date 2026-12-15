@@ -15,7 +15,7 @@ echo "Installed: $inst\nOn GitHub ({$s['repo']}, {$s['branch']}): " . substr($s[
 if (!$s['available']) exit("Up to date.\n");
 if ($s['ahead']) foreach ($s['commits'] as $c) echo "  {$c['sha']}  {$c['msg']}\n";
 if (!in_array('--apply', $argv, true)) exit("Run with --apply to install.\n");
-$lock = fopen(WL_ROOT . '/data/feed.lock', 'ce');   // close-on-exec: nothing this starts keeps the feed's lock
+$lock = fopen(WL_ROOT . '/data/feed.lock', 'ce');
 flock($lock, LOCK_EX);
 $GLOBALS['WL_UPD_ECHO'] = true;   // show the progress bar in the console
 $r = upd_apply();
