@@ -1,0 +1,120 @@
+<?php
+/*
+ * Keeping the data coming in without anyone at the server.
+ *
+ * The background jobs are started by the Task Scheduler (Windows), cron (Linux) or docker/jobs.sh (Docker). When one
+ * of them stops being started (a task that's disabled, hung or lost its trigger, a crontab line that's gone), the
+ * others notice and start it themselves: the feed job (every minute) looks after the sync and the history import, and
+ * the history job (every minute) looks after the feed. Each job still takes its own lock, so nothing runs twice.
+ *
+ * Site admin › Server › Jobs has a Run now button for a job that's late. The request is a file (data/run/run-<name>),
+ * carried out by the next job to start, like Stop, so the job runs as the same account as the scheduled ones.
+ *
+ * On Windows, an update that changes windows\setup.ps1 runs it again by itself (as SYSTEM, through a one-off scheduled
+ * task, with no questions asked), and an update that left files in use installs them again a couple of minutes later.
+ */
+
+/** The jobs that can be started from here: the script and its arguments, and how late a run may be before it's started. */
+const KEEP_JOBS = [
+    'feed' => ['script' => 'src/jobs/feed.php', 'args' => ['55'], 'kv' => 'cron_feed_at', 'late' => 180],
+    'sync' => ['script' => 'src/jobs/sync.php', 'args' => [], 'kv' => 'cron_sync_at', 'late' => 20 * 60],
+    'history' => ['script' => 'src/jobs/history.php', 'args' => ['55'], 'kv' => 'cron_history_at', 'late' => 180],
+];
+
+/** Start a job in its own process now. false if it's running already, or PHP can't start a process here. */
+function keep_start(string $name, string $why): bool {
+    $j = KEEP_JOBS[$name] ?? null;
+    if (!$j || job_locked($name) || !function_exists('proc_open')) return false;
+    $php = php_cli();
+    if ($php === null) return false;
+    $ok = job_spawn(array_merge([$php, WL_ROOT . '/' . $j['script']], $j['args']), WL_ROOT . '/data/logs/jobs-errors.log');
+    srv_note(ucfirst($name) . " job $why: " . ($ok ? 'started it' : 'could not start it'));
+    return $ok;
+}
+
+/** Is this job due, and not running? (The history import only while it's turned on.) */
+function keep_late(string $name, ?int $now = null): bool {
+    $j = KEEP_JOBS[$name];
+    $now ??= time();
+    if ($name === 'history' && !hist_state()['enabled']) return false;
+    return (int)kv_get($j['kv'], 0) < $now - $j['late'] && !job_locked($name);
+}
+
+/** Run now (Site admin): leave the request for the next job, or start it straight away when no job is running to see it. */
+function keep_request(string $name): string {
+    if (!isset(KEEP_JOBS[$name])) throw new RuntimeException('Unknown job.');
+    if (job_locked($name)) return 'running';
+    @file_put_contents(job_dir() . "/run-$name", (string)time());
+    // nothing has run for a few minutes: nobody would see the request, so start it from here
+    $last = max((int)kv_get('cron_feed_at', 0), (int)kv_get('cron_history_at', 0));
+    if ($last < time() - 180 && keep_start($name, 'asked for in Site admin')) { @unlink(job_dir() . "/run-$name"); return 'started'; }
+    return 'queued';
+}
+
+/**
+ * From the feed and history jobs, every minute: carry out Run now requests, start any job that's late, and finish
+ * updates on Windows. $self is the calling job (never started from here: it's running).
+ */
+function keep_alive(string $self): void {
+    if (PHP_SAPI !== 'cli') return;
+    foreach (glob(job_dir() . '/run-*') ?: [] as $f) {
+        $name = substr(basename($f), 4);
+        @unlink($f);
+        if ($name !== $self && isset(KEEP_JOBS[$name])) keep_start($name, 'asked for in Site admin');
+    }
+    if (!cfg('keep_alive', true)) return;
+    // the feed looks after the sync and the history import; the history job looks after the feed
+    foreach ($self === 'history' ? ['feed'] : ['sync', 'history'] as $name) {
+        if (!keep_late($name)) continue;
+        // at most once every 10 minutes each, so a job that fails as it starts isn't started over and over
+        $k = "keep_at:$name";
+        if ((int)kv_get($k, 0) > time() - 600) continue;
+        kv_set($k, time());
+        $ago = (int)kv_get(KEEP_JOBS[$name]['kv'], 0);
+        keep_start($name, $ago ? 'had not run for ' . max(1, intdiv(time() - $ago, 60)) . ' min' : 'had never run');
+    }
+    try { keep_updates(); } catch (Throwable $e) { wl_log('finishing the update: ' . $e->getMessage()); }
+}
+
+/** The command that runs windows\setup.ps1 with no questions, as a one-off scheduled task. */
+function keep_setup_cmd(): array {
+    $ps = (getenv('SystemRoot') ?: 'C:\\Windows') . '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+    $root = str_replace('/', '\\', WL_ROOT);
+    $tr = "\"$ps\" -NoProfile -ExecutionPolicy Bypass -File \"$root\\windows\\setup.ps1\" -Unattended -Php \"" . dirname(PHP_BINARY) . '"';
+    return ['schtasks', '/Create', '/F', '/TN', 'Wrecklog setup', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/SC', 'ONCE', '/ST', '00:00', '/TR', $tr];
+}
+
+/**
+ * After an update: on Windows, run windows\setup.ps1 again if the update changed it (once per update), then install
+ * again any files that were in use (once per update, two minutes later).
+ */
+function keep_updates(): void {
+    $s = kv_get('update', []);
+    $last = $s['last'] ?? null;
+    if (!$last || empty($last['ok']) || !empty($s['requested']) || !empty($s['running'])) return;
+    $sha = (string)($last['sha'] ?? '');
+    if (!empty($last['setup']) && PHP_OS_FAMILY === 'Windows' && cfg('auto_setup', true) && (kv_get('setup_auto')['sha'] ?? null) !== $sha) {
+        [$rc, $o] = keep_cmd(keep_setup_cmd());
+        if ($rc === 0) { [$rc, $o2] = keep_cmd(['schtasks', '/Run', '/TN', 'Wrecklog setup']); $o = array_merge($o, $o2); }
+        kv_set('setup_auto', ['sha' => $sha, 'at' => time(), 'ok' => $rc === 0, 'error' => $rc === 0 ? null : trim(implode(' ', $o))]);
+        srv_note($rc === 0 ? 'Update: windows\\setup.ps1 changed, running it again (its output goes to data\\logs\\setup.log)'
+            : 'Update: windows\\setup.ps1 changed, but it could not be started: ' . trim(implode(' ', $o)));
+        return;   // the files in use, if any, on the next run
+    }
+    if (!empty($last['stuck']) && (int)$last['at'] < time() - 120 && (kv_get('upd_retry') ?? null) !== $sha && !empty($s['head']['sha'])) {
+        kv_set('upd_retry', $sha);
+        upd_request();
+        srv_note('Update: ' . count($last['stuck']) . ' file(s) were in use, installing them again');
+    }
+}
+
+/** Run a command (no shell: PHP quotes each argument for Windows itself) and wait for it: [exit code, output lines]. */
+function keep_cmd(array $cmd): array {
+    if (!function_exists('proc_open')) return [1, ['PHP cannot start programs here (proc_open is turned off)']];
+    $p = @proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($p)) return [1, ['could not start ' . $cmd[0]]];
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    return [proc_close($p), array_values(array_filter(array_map('trim', preg_split('/\R/', (string)$out))))];
+}

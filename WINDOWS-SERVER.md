@@ -86,11 +86,22 @@ Wrecklog can set up Cloudflare for board subdomains itself:
 
 ## 8. Updates from GitHub
 
-Once the code is in a GitHub repository, set `'update_repo' => 'owner/name'` in `config.php` (plus `'update_token'` if the repo is private). Site admin › Updates then shows what's new, and **Update now** installs it. Updates never touch `config.php` or `data\`. If an update changes `windows\setup.ps1`, Site admin tells you to run it again.
+Once the code is in a GitHub repository, set `'update_repo' => 'owner/name'` in `config.php` (plus `'update_token'` if the repo is private). Site admin › Updates then shows what's new, and **Update now** installs it. Updates never touch `config.php` or `data\`.
+
+If an update changes `windows\setup.ps1`, the feed task runs it again by itself within a minute, with no questions and keeping the site's port, through a one-off **Wrecklog setup** task that runs as SYSTEM. Its output goes to `C:\wrecklog\data\logs\setup.log`, and Site admin › Updates says when it ran. Files that were in use during an update are installed again a couple of minutes later. Set `'auto_setup' => false` in `config.php` to run the setup yourself instead.
+
+## No commands to run day to day
+
+Once the setup has run, nothing needs starting from PowerShell:
+
+- The three tasks start the jobs every minute (the sync every 15), end a run that hangs (feed after 15 minutes, sync after an hour, history after two) and try again when a start fails.
+- If a task stops starting its job anyway, the other jobs notice and start it themselves within a few minutes. The server log in Site admin › Log says when.
+- Site admin › Server › Jobs has **Run now** on a job that's late, and **Stop** on one that's stuck.
+- Site admin › History import › **Import faster** speeds up the history import, instead of `php.exe cron\history.php 3600`.
 
 ## Everyday things
 
-- **Speed up the first history import:** in an Administrator PowerShell, `cd C:\wrecklog` then `C:\php\php.exe cron\history.php 3600` runs it flat out for an hour. Run it again whenever you like; the scheduled task skips its turn while this runs.
+- **Speed up the first history import:** Site admin › History import › **Import faster**, or Site admin › Downtime to run it flat out. (By hand, `C:\php\php.exe cron\history.php 3600` in `C:\wrecklog` still works; the scheduled task skips its turn while it runs.)
 - **See what it's doing:** Site admin, or `Get-Content C:\wrecklog\data\wrecklog.log -Tail 30 -Wait`.
 - **Back up:**
   ```powershell

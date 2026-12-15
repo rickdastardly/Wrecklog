@@ -15,6 +15,7 @@ $lock = fopen(WL_ROOT . '/data/history.lock', 'c');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('history');   // Site admin › Server shows it running, and can stop it
 kv_set('cron_history_at', time());
+keep_alive('history');   // and the feed started again if it's late (src/keepalive.php)
 @set_time_limit(0);
 $budget = max(10, (int)($argv[1] ?? 50));
 // php cron/history.php 50 --recheck: check the whole history for holes again, from the newest day

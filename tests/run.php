@@ -1550,6 +1550,39 @@ if (PHP_OS_FAMILY !== 'Windows') {
     flock($lk, LOCK_UN); fclose($lk);
     ok(is_file("$tmp/spawn-probe.out") && !job_locked('sync'), 'a job started in its own process does not hold the lock of the job that started it');
 }
+echo "Jobs start each other (no one at the server)\n";
+$kc = $GLOBALS['WL_CFG']; $GLOBALS['WL_CFG']['keep_alive'] = false;   // nothing really started from the tests
+$kat = [kv_get('cron_sync_at', 0), kv_get('cron_feed_at', 0)];
+kv_set('cron_sync_at', time() - 3600); kv_set('cron_feed_at', time());
+ok(keep_late('sync') && !keep_late('feed'), 'a sync that has not started for an hour is late; a feed that just ran is not');
+$lk = fopen(job_lock_file('sync'), 'c'); flock($lk, LOCK_EX);
+ok(!keep_late('sync') && !keep_start('sync', 'test') && keep_request('sync') === 'running', 'a running sync is never started again, from a job or from Run now');
+flock($lk, LOCK_UN);
+@unlink(job_dir() . '/run-sync');
+$st = keep_request('sync');
+ok($st === 'queued' && is_file(job_dir() . '/run-sync'), 'Run now leaves the request for the next job while the jobs are running');
+flock($lk, LOCK_EX);   // the sync starts meanwhile by itself: the request is used up, nothing starts twice
+keep_alive('feed');
+ok(!is_file(job_dir() . '/run-sync'), 'the next job picks the request up');
+flock($lk, LOCK_UN); fclose($lk);
+$caught = false; try { keep_request('backup; rm'); } catch (RuntimeException $e) { $caught = true; }
+ok($caught, 'Run now only knows the feed, sync and history jobs');
+$cmd = keep_setup_cmd();
+ok($cmd[0] === 'schtasks' && in_array('SYSTEM', $cmd, true) && str_contains(end($cmd), 'setup.ps1" -Unattended') && strlen(end($cmd)) < 262,
+    'after an update that changes setup.ps1, Windows runs it again unattended as SYSTEM (a one-off task, its command short enough for schtasks)');
+[$krc, $ko] = keep_cmd([PHP_BINARY, '-r', 'echo $argv[1]; exit(3);', 'a "quoted" arg']);
+ok($krc === 3 && $ko === ['a "quoted" arg'], 'commands are run without a shell, each argument as it is, with their exit code and output');
+$us = kv_get('update', []);
+kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => true, 'at' => time() - 300, 'sha' => str_repeat('b', 40), 'stuck' => ['cron/feed.php'], 'setup' => false]]);
+kv_set('upd_retry', null);
+keep_updates();
+$u1 = kv_get('update', []); keep_updates();
+ok(!empty($u1['requested']) && kv_get('upd_retry') === str_repeat('b', 40), 'files that were in use during an update are installed again by themselves, once');
+kv_set('update', $us); kv_set('cron_sync_at', $kat[0]); kv_set('cron_feed_at', $kat[1]);
+$ps = file_get_contents("$root/windows/setup.ps1");
+ok(str_contains($ps, '[switch]$Unattended') && str_contains($ps, "ContainsKey('Port')") && str_contains($ps, '-RepetitionDuration') && str_contains($ps, '-ExecutionTimeLimit (New-TimeSpan -Minutes $j.Limit)'),
+    'setup.ps1 runs unattended, keeps the site port, and its tasks repeat for good and end a hung run');
+$GLOBALS['WL_CFG'] = $kc;
 echo "History import in parallel\n";
 // the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same
 $tpl = array_map(fn($r) => km_unpack($r), db_all('SELECT * FROM killmails WHERE id < 900000000 ORDER BY id LIMIT 40'));
