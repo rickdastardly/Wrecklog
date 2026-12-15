@@ -635,12 +635,17 @@ ok($wn === ['intel-alliance-99003214-0-0', 'tops-alliance-99003214-30-0'], 'inte
 shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
 $wi = swr_read($wI); $wt = swr_read($wT);
 ok(warm_wanted() === [] && empty($wi['d']['stale']) && isset($wi['d']['flies']) && $wi['at'] >= time() - 60 && empty($wt['d']['stale']) && isset($wt['d']['ships']), 'the background job works intel and top lists out again');
-foreach (['cal' => 0, 'lb' => (int)gmdate('Ym'), 'battles' => 0, 'sb' => 0] as $p => $x) {
+foreach (['cal' => 0, 'lb' => (int)gmdate('Ym'), 'battles' => 0, 'sb' => 0, 'months' => 0, 'facts' => 0, 'lsum' => 0] as $p => $x) {
     $what = "$p:corporation:98665672:$x:0"; @unlink(swr_path($what));
     $d1 = swr($p, 'corporation', 98665672, $x, false); $d2 = swr_read($what);
     ok(is_array($d1) && empty($d1['pending']) && $d2 && $d2['d'] == $d1, "the $p panel is worked out on a first look at a small corp and kept");
 }
 ok(!swr_big('corporation', 98665672), 'a small corp is not sent to the warm job');
+foreach (glob(warm_dir() . '/*.want') ?: [] as $f) unlink($f);
+$wp = warm_popular(3); $wn = warm_wanted();
+ok($wp > 0 && count($wn) === $wp && !array_filter($wn, fn($w) => !preg_match('/^(intel|cal|tops|lb|battles|months|facts|lsum|sb)-(alliance|corporation)-\d+-\d+-[01]$/', $w)), "the busiest corps and alliances get their panels worked out before anyone asks ($wp noted)");
+ok(warm_popular(3) === 0, 'and a panel already noted is not noted twice');
+foreach (glob(warm_dir() . '/*.want') ?: [] as $f) unlink($f);
 ok(php_cli() === PHP_BINARY, 'the warm job is started with the command-line PHP');
 kv_set('swr:test:old', ['at' => time(), 'd' => 1]); swr_prune();
 ok(kv_get('swr:test:old') === null, 'old database copies of these answers are cleared');
@@ -1291,11 +1296,11 @@ $meJ = json_decode($meOut, true);
 ok(is_array($meJ) && ($meJ['version'] ?? 'x') === '' && !str_contains($meOut, WL_VERSION), "visitors aren't told the exact version (only the site admin is)");
 ok(is_array($meJ) && array_key_exists('csrf', $meJ) && array_key_exists('sso', $meJ) && ($meJ['site'] ?? '') !== '', "the page still gets its security token, the site name and the login switch (1.29.1 lost them to a stray comment: every change failed with 'Your session expired')");
 $apiGet = fn(array $g) => (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ' . var_export($g, true) . '; $_SERVER["REQUEST_METHOD"] = "GET"; include "api.php";') . ' 2>/dev/null');
-$rlKey = 'rl:read:' . substr(hash('sha256', 'ip'), 0, 24) . ':60:' . intdiv(time(), 60);
-kv_set($rlKey, 90);
+$rlKey = WL_ROOT . '/data/run/rl/read-' . substr(hash('sha256', 'ip'), 0, 24) . '-60-' . intdiv(time(), 60);
+@mkdir(dirname($rlKey), 0775, true); file_put_contents($rlKey, '90');
 $heavy = $apiGet(['a' => 'search', 'q' => 'Rick']);
 ok(str_contains($heavy, 'a lot of pages in a minute') && is_array(json_decode($apiGet(['a' => 'me']), true)), "heavy pages are rate limited per visitor (90 a minute), light ones aren't");
-db_q('DELETE FROM kv WHERE k = ?', [$rlKey]);
+@unlink($rlKey);
 ok(!str_contains($apiGet(['a' => 'search', 'q' => 'Rick']), 'a lot of pages'), 'and under the limit they answer as usual');
 $dc = file_get_contents("$root/docker-compose.yml");
 ok(str_contains($dc, '- ./:/var/www/wrecklog:ro') && !str_contains($dc, 'env_file') && !preg_match('/^  TUNNEL_TOKEN/m', $dc) && str_contains(file_get_contents("$root/docker/entrypoint.sh"), 'if [ "$1" = "jobs" ]; then'),
@@ -1700,6 +1705,18 @@ $_SERVER['REMOTE_ADDR'] = '127.0.0.1'; $ipTun = client_ip(); unset($_SERVER['REM
 ok($ipPub === '203.0.113.9' && $ipTun === '198.51.100.7', "Cloudflare's visitor address is trusted only from the tunnel or local network, so it can't be faked to dodge limits");
 $rl = 0; for ($i = 0; $i < 5; $i++) $rl += rate_ok('t', 'x' . getmypid(), 3) ? 1 : 0;
 ok($rl === 3 && str_contains($api, "rate_ok('post'") && str_contains($api, "rate_ok('pull'"), 'changes and new history pulls are rate limited');
+ok(!db_val("SELECT COUNT(*) FROM kv WHERE k LIKE 'rl:%'"), 'the counts are kept in files, not the database');
+// a background job holding the database's write lock (the history import) must not hold up the panels: the visitor
+// count was a database write, and each Intel, calendar or Top request waited up to 10 seconds for it
+if (str_starts_with($testDsn, 'sqlite:')) {
+    $lk = proc_open([PHP_BINARY, '-r', '$p = new PDO($argv[1]); $p->exec("BEGIN IMMEDIATE"); $p->exec("INSERT OR REPLACE INTO kv (k, v) VALUES (\'lk\', \'1\')"); echo "x"; sleep(20);', '--', $testDsn], [1 => ['pipe', 'w']], $lkp);
+    fread($lkp[1], 1);
+    $t0 = microtime(true);
+    foreach (['calendar', 'months', 'facts', 'intel'] as $la) $lo[$la] = json_decode($apiGet(['a' => $la, 'kind' => 'corporation', 'id' => '98665672']), true);
+    $lt = microtime(true) - $t0;
+    ok($lt < 3 && !array_filter($lo, fn($r) => !is_array($r) || isset($r['error'])), 'while a background job holds the write lock, panels still answer at once (' . round($lt * 1000) . ' ms for four, each a new PHP)');
+    proc_terminate($lk); proc_close($lk);
+}
 rate_prune();
 $ixs = file_get_contents("$root/public/index.php");
 ok(str_contains($ixs, 'Content-Security-Policy: default-src') && str_contains($ixs, "'nonce-\$nonce'") && str_contains($ixs, "object-src 'none'") && str_contains($ixs, "frame-ancestors 'self'"), 'the page has a Content Security Policy: only its own scripts run');
