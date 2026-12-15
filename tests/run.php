@@ -216,7 +216,9 @@ ok(ally_members(99003214)['members'] === 126, "and an alliance's count over thre
 db_q("DELETE FROM kv WHERE k = 'allymem:99003214'");
 ok(warm_one('allymem-99003214') && (kv_get('allymem:99003214')['members'] ?? 0) === 126, 'the warm job counts an alliance a page asked about');
 @touch(warm_dir() . '/intel-alliance-1-0-0.want'); touch(warm_dir() . '/intel-alliance-1-0-0.want', time() - 600); @touch(warm_dir() . '/allymem-99003214.want');
-ok((warm_wanted()[0] ?? '') === 'allymem-99003214', 'and does member counts before the heavy panels');
+$ww = warm_wanted(); $wa = array_search('allymem-99003214', $ww, true); $wi = array_search('intel-alliance-1-0-0', $ww, true);
+$wm = array_map(fn($w) => (int)!preg_match('/^(ally|corp)mem-/', $w), $ww);
+ok($wa !== false && $wi !== false && $wa < $wi && $wm === array_values(array_merge(array_filter($wm, fn($x) => !$x), array_filter($wm))), 'and does member counts before the heavy panels (' . implode(', ', array_slice($ww, 0, 4)) . ')');
 @unlink(warm_dir() . '/intel-alliance-1-0-0.want'); @unlink(warm_dir() . '/allymem-99003214.want');
 $esb = esi_many(['a' => '/corporations/98665672', 'b' => '/corporations/1']);
 ok(($esb['a']['member_count'] ?? 0) === 42 && $esb['b'] === null, 'esi_many asks ESI for several at once, null for ones it has no answer for');
