@@ -18,6 +18,7 @@ foreach (db_all('SELECT * FROM users WHERE refresh IS NOT NULL AND last_sync < ?
 $stored = queue_drain(microtime(true) + 120);
 discord_notify();
 sites_discord();
+donations_sync();   // ISK given to the donation character unlocks the faction themes (at most once an hour)
 $mr = sites_monthly();
 if ($mr) wl_log("sync: posted $mr monthly reports");
 cf_setup_auto();

@@ -1,5 +1,5 @@
 <?php
-/* How a site looks: a theme (10 built in, or your own colours) and an optional background.
+/* How a site looks: a theme (18 built in, or your own colours) and an optional background.
    The main site's look is set in Site admin; each hosted board's in its own admin panel.
    Everything is checked here: colours must keep text readable, and only known scenes, ships or checked uploads
    can be backgrounds. */
@@ -262,8 +262,8 @@ function main_icon_set(?string $data): ?string {
 }
 
 /** The choices an editor offers. */
-function look_options(): array {
-    return ['themes' => THEMES, 'scenes' => BG_SCENES, 'tints' => BG_TINT,
+function look_options(?array $u = null): array {
+    return ['themes' => THEMES, 'free' => THEMES_FREE, 'unlocked' => user_supporter($u), 'fonts' => THEME_FONTS, 'how' => support_how(), 'scenes' => BG_SCENES, 'tints' => BG_TINT,
         'ships' => array_merge(...array_map(fn($g, $list) => array_map(fn($id, $n) => ['id' => $id, 'name' => $n, 'group' => $g, 'cut' => ($c = ship_cut($id)) ? $c['file'] . '&v=' . $c['v'] : null],
             array_keys($list), $list), array_keys(BG_SHIP_GROUPS), BG_SHIP_GROUPS))];
 }
