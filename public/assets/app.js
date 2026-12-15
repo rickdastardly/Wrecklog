@@ -1349,14 +1349,20 @@ function pilotIntelHTML(d) {
   const tot = T ? `<div class="pn" style="margin-bottom:14px"><div class="ph">Record · last 6 months</div><div class="st"><div class="grid2 g4">${g(n0(T.kills), 'Kills') + g(n0(T.losses), 'Losses')
     + g(isk(T.iskKilled), 'ISK destroyed', ' style="color:var(--gold)"') + g(isk(T.iskLost), 'ISK lost') + g(T.eff != null ? T.eff + '%' : '—', 'Efficiency (ISK)')
     + g(n0(T.solo), 'Solo kills') + g(B && B.kills ? Math.round(B.final / B.kills * 100) + '%' : '—', 'Final blows') + g(B && B.dmg != null ? B.dmg + '%' : '—', 'Their share of the damage')}</div></div></div>` : '';
+  const C = d.corps;   // saved before 1.61.0: no corps list until it is worked out again
   return `<div class="igrid" style="margin-bottom:14px">${iPn('Flies with · pilots · 180 days', iPil(d.associates, 'No shared killmails stored.'))}
-    ${iPn('Flies with · other corps and alliances', iGrp(d.flies && d.flies.groups, 'No one outside their own corp and alliance on their kills.'))}</div>
+    ${C ? iPn('Flies with · corporations', iCorp(C), `on ${n0(C.kills)} kills`) : iPn('Flies with · other corps and alliances', iGrp(d.flies && d.flies.groups, 'No one outside their own corp and alliance on their kills.'))}</div>
+   ${C && d.flies && d.flies.groups.length ? fliesWithHTML(d.flies, 'character') : ''}
    ${tot}
-   <div class="igrid" style="margin-bottom:14px">${iPn('Shoots most · corps and alliances', iGrp(S.groups, 'No kills stored.'), `from ${n0(S.kills)} kills`)}${iPn('Shoots most · pilots', iPil(S.pilots, 'No kills stored.'))}</div>
+   ${fightsHTML(S, K)}
    <div class="igrid" style="margin-bottom:14px">${iPn('Ships they kill', iShp(S.ships, 'No kills stored.'))}${iPn('Weapons they use', iShp(d.weapons, 'Nothing stored.'))}</div>
-   <div class="igrid" style="margin-bottom:14px">${iPn('Killed most by · corps and alliances', iGrp(K.groups, 'No losses stored.'), `from ${n0(K.losses)} losses`)}${iPn('Killed most by · pilots', iPil(K.pilots, 'No losses stored.'))}</div>
    <div class="igrid" style="margin-bottom:14px">${iPn('Ships that kill them', iShp(K.ships, 'No losses stored.'))}${iPn('Ships they lose', iShp(K.lost, 'No losses stored.'))}</div>`;
 }
+// the corps of the pilots on their kills, their own corp marked
+const iCorp = C => C.list.length ? C.list.map((x, i) => `<a class="trow" href="#/corporation/${x.id}" title="On ${n0(x.n)} of their ${n0(C.kills)} kills (${x.share}%), ${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'}${x.ally ? ' · ' + esc(x.ally.name) : ''}"><span class="r">${i + 1}</span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name || String(x.id))}${x.own ? ' <span class="owntag">their corp</span>' : ''} <span class="grp-ship">${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'} · ${x.share}%</span></span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('') : '<p class="empty">No one else on their stored kills.</p>';
+/** Who they shoot most and who kills them most: groups and pilots, for a pilot, corp or alliance. */
+const fightsHTML = (S, K, own = '') => S && K ? `<div class="igrid" style="margin-bottom:14px">${iPn('Shoots most · corps and alliances', iGrp(S.groups, 'No kills stored.'), `from ${n0(S.kills)} kills${own}`)}${iPn('Shoots most · pilots', iPil(S.pilots, 'No kills stored.'))}</div>
+   <div class="igrid" style="margin-bottom:14px">${iPn('Killed most by · corps and alliances', iGrp(K.groups, 'No losses stored.'), `from ${n0(K.losses)} losses${own}`)}${iPn('Killed most by · pilots', iPil(K.pilots, 'No losses stored.'))}</div>` : '';
 async function intelTab(host, kind, id, e) {
   host.innerHTML = '<p class="empty">Reading the record…</p>';
   let d;
@@ -1382,7 +1388,7 @@ async function intelTab(host, kind, id, e) {
     ? iPn('Where they fight · 180 days', sysList)
     : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
   // corps and alliances: who they fly with leads the tab
-  const flies = kind === 'character' || kind === 'account' ? pilotIntelHTML(d) : d.flies ? fliesWithHTML(d.flies, kind) : '';
+  const flies = kind === 'character' || kind === 'account' ? pilotIntelHTML(d) : (d.flies ? fliesWithHTML(d.flies, kind) : '') + fightsHTML(d.shoots, d.killedBy, ` · not their own ${kind === 'alliance' ? 'alliance' : 'corp'}`);
   host.innerHTML = `${flies}${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
    <div class="igrid">
     <div class="pn"><div class="ph">Last seen</div><div class="st">${L ? `<a class="lrow" href="#/kill/${L.kill}" style="border:0;padding:0">${L.ship ? shipImg(L.ship.id, 44) : '<span></span>'}<div><div class="n">${ago(L.t)}${L.ship ? ' · ' + esc(L.ship.name) : ''}</div><div class="s">${L.sys ? `<span style="color:${secC(L.sys.sec)}">${secT(L.sys.sec)}</span> ${esc(L.sys.name)}, ${esc(L.sys.region)} · ` : ''}${tEVE(L.t)}</div></div></a>` : '<p class="sub" style="margin:0">No killmails stored yet.</p>'}

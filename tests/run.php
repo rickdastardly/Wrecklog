@@ -189,10 +189,22 @@ $sh = $in['shoots'] ?? null; $kb = $in['killedBy'] ?? null;
 ok($sh && $sh['kills'] > 0 && count($sh['groups']) > 0 && count($sh['ships']) > 0 && !in_array(825291091, array_column($sh['pilots'], 'id'), true), "a pilot's Intel says who they shoot most: corps and alliances, pilots and ships (" . count($sh['groups']) . ' groups)');
 ok(isset($in['flies']['groups'], $in['weapons'], $in['blows']['final'], $in['systems']) && is_array($kb) && array_key_exists('groups', $kb) && array_key_exists('lost', $kb), 'and who they fly with outside their corp, weapons, final blows, where they fight, and who kills them in what');
 ok(!array_filter($in['flies']['groups'], fn($g) => in_array($g['id'], array_filter([(int)db_val('SELECT corp_id FROM names WHERE id = 825291091'), (int)db_val('SELECT ally_id FROM names WHERE id = 825291091')]), true)), "a pilot's groups never list their own corp or alliance");
+$myC = (int)db_val('SELECT corp_id FROM names WHERE id = 825291091'); $cl = $in['corps']['list'] ?? [];
+ok($cl && $in['corps']['kills'] > 0 && !array_filter($cl, fn($g) => $g['n'] < 1 || $g['n'] > $in['corps']['kills'] || $g['pilots'] < 1 || $g['own'] !== ($g['id'] === $myC)), "a pilot's Intel lists the corps they fly with most, their own marked (" . count($cl) . ' corps on ' . $in['corps']['kills'] . ' kills)');
+$cn = 0; $ck = 0;
+foreach (db_all('SELECT * FROM killmails WHERE id IN (SELECT kid FROM inv WHERE eid = 825291091 AND r IN (0, 1)) AND t >= ?', [time() - 180 * 86400]) as $r) {
+    $att = km_attackers($r); $hit = false; $me = false;
+    foreach ($att as $a) { if (($a['character_id'] ?? 0) == 825291091) $me = true; elseif (!empty($a['character_id']) && ($a['corporation_id'] ?? 0) == $cl[0]['id']) $hit = true; }
+    if ($me) { $ck++; if ($hit) $cn++; }
+}
+ok($cl && $cn === $cl[0]['n'], "flies with corps counts the shared kills ({$cl[0]['name']}: $cn by hand of $ck kills, {$cl[0]['n']} in intel)");
 ok(is_array($in['totals']) && $in['totals']['kills'] >= 0 && array_key_exists('eff', $in['totals']), 'and their last six months in figures');
 $ic = intel('corporation', 98665672, true);
 ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record and alliance history');
+ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['groups']) && !isset($ic['weapons']) && !in_array(98665672, array_column($ic['shoots']['groups'], 'id'), true) && !in_array(98665672, array_column($ic['killedBy']['groups'], 'id'), true),
+    "a corp's Intel says who they shoot most and who kills them most, never counting their own pilots (" . count($ic['shoots']['pilots']) . ' pilots shot, ' . count($ic['killedBy']['pilots']) . ' killers)');
 $ia = intel('alliance', 99003214, false);
+ok(isset($ia['shoots'], $ia['killedBy']) && !in_array(99003214, array_column($ia['shoots']['groups'], 'id'), true) && !in_array(99003214, array_column($ia['killedBy']['groups'], 'id'), true), "an alliance's Intel says who they shoot and who kills them, outside the alliance");
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
 ok(isset($ia['flies']) && $okF($ia, [99003214]) && !isset($ia['associates']), 'alliance flies with: other alliances and corps on their kills, never their own (' . count($ia['flies']['groups']) . ' groups on ' . $ia['flies']['kills'] . ' kills)');
