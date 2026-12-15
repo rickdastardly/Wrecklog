@@ -1,6 +1,6 @@
 <?php
 /* Nightly backups. Each one is a folder named for its date holding:
-     database.sqlite   a consistent copy of the database, taken while the site keeps running (SQLite's VACUUM INTO)
+     database.sqlite   a consistent copy of the database, taken while the site keeps running (SQLite's backup API)
      config.php, .env  the settings (they hold your secrets: keep backups somewhere private)
      logos/, backgrounds/  boards' uploaded logos and backgrounds, and the ship cut-outs
    They go to backup_dir (default data/backups), one a night around backup_hour (EVE time), keeping the newest
@@ -56,12 +56,26 @@ function backup_run(): array {
         if (is_dir($to)) hist_rmdir($to);
         if (!@mkdir($to, 0770, true)) throw new RuntimeException("Can't write to $dir.");
         if ($sqlite) {
-            // a copy that's consistent at one moment, made while pages and jobs carry on (it reads; it never locks writers out)
-            $pdo = new PDO((string)cfg('db_dsn'));
-            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $pdo->exec('PRAGMA busy_timeout = 60000');
-            $pdo->prepare('VACUUM INTO ?')->execute(["$to/database.sqlite"]);
-            $pdo = null;
+            // a copy that's consistent at one moment, made while pages and jobs carry on (it reads; it never locks writers out).
+            // SQLite's backup API copies the file page by page; VACUUM INTO builds every table and index again row by
+            // row, which on a full history (tens of millions of mails) took most of a day, and the long read it holds
+            // keeps the write-ahead log from being copied back, so every other job slowed down with it the whole time.
+            if (class_exists('SQLite3') && method_exists('SQLite3', 'backup')) {
+                $src = new SQLite3($dbFile, SQLITE3_OPEN_READWRITE);
+                $src->busyTimeout(60000);
+                $dst = new SQLite3("$to/database.sqlite");
+                $ok = @$src->backup($dst);
+                $err = $ok ? '' : ($src->lastErrorMsg() ?: $dst->lastErrorMsg());
+                if ($ok) @$dst->exec('PRAGMA journal_mode = DELETE');   // a plain file: restoring it needs no -wal beside it
+                $dst->close(); $src->close();
+                if (!$ok) throw new RuntimeException("Copying the database failed: $err");
+            } else {   // PHP without its sqlite3 extension (Windows leaves it off unless php.ini turns it on)
+                $pdo = new PDO((string)cfg('db_dsn'));
+                $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+                $pdo->exec('PRAGMA busy_timeout = 60000');
+                $pdo->prepare('VACUUM INTO ?')->execute(["$to/database.sqlite"]);
+                $pdo = null;
+            }
             $chk = new PDO('sqlite:' . "$to/database.sqlite");
             if ((string)$chk->query('PRAGMA quick_check')->fetchColumn() !== 'ok') throw new RuntimeException('The copy of the database failed its check.');
             $r['kills'] = (int)$chk->query('SELECT COUNT(*) FROM killmails')->fetchColumn();
@@ -110,10 +124,9 @@ function backup_auto(): void {
     kv_set('backup_last', ['ok' => false, 'at' => time(), 'dir' => backup_dir(), 'running' => true] + array_intersect_key((array)$last, ['name' => 1]));
     // in its own process (src/jobs/backup.php): copying tens of gigabytes takes hours, and the sync job carries on meanwhile
     if (PHP_SAPI === 'cli' && function_exists('proc_open') && !defined('WL_BACKUP_INLINE')) {
-        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-        if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);   // (without it the process can't start, and the backup ran here instead)
-        $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/backup.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
-        if (is_resource($p)) { unset($p); return; }
+        // (job_spawn makes data/logs: without it the process can't start, and the backup ran here instead; and it
+        // doesn't hand the backup the sync job's lock, which kept every sync out for the hours a backup takes)
+        if (job_spawn([PHP_BINARY, WL_ROOT . '/src/jobs/backup.php'], WL_ROOT . '/data/logs/front-errors.log')) return;
     }
     backup_run();
 }
