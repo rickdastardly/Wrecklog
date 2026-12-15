@@ -1237,6 +1237,19 @@ $meOut = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKL
 $meJ = json_decode($meOut, true);
 ok(is_array($meJ) && ($meJ['version'] ?? 'x') === '' && !str_contains($meOut, WL_VERSION), "visitors aren't told the exact version (only the site admin is)");
 ok(is_array($meJ) && array_key_exists('csrf', $meJ) && array_key_exists('sso', $meJ) && ($meJ['site'] ?? '') !== '', "the page still gets its security token, the site name and the login switch (1.29.1 lost them to a stray comment: every change failed with 'Your session expired')");
+$apiGet = fn(array $g) => (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ' . var_export($g, true) . '; $_SERVER["REQUEST_METHOD"] = "GET"; include "api.php";') . ' 2>/dev/null');
+$rlKey = 'rl:read:' . substr(hash('sha256', 'ip'), 0, 24) . ':60:' . intdiv(time(), 60);
+kv_set($rlKey, 90);
+$heavy = $apiGet(['a' => 'search', 'q' => 'Rick']);
+ok(str_contains($heavy, 'a lot of pages in a minute') && is_array(json_decode($apiGet(['a' => 'me']), true)), "heavy pages are rate limited per visitor (90 a minute), light ones aren't");
+db_q('DELETE FROM kv WHERE k = ?', [$rlKey]);
+ok(!str_contains($apiGet(['a' => 'search', 'q' => 'Rick']), 'a lot of pages'), 'and under the limit they answer as usual');
+$dc = file_get_contents("$root/docker-compose.yml");
+ok(str_contains($dc, '- ./:/var/www/wrecklog:ro') && !str_contains($dc, 'env_file') && !preg_match('/^  TUNNEL_TOKEN/m', $dc) && str_contains(file_get_contents("$root/docker/entrypoint.sh"), 'if [ "$1" = "jobs" ]; then'),
+    "Docker: the web server gets the code read-only, only the jobs container installs updates, and the tunnel's token stays with the tunnel");
+foreach (['SITE_URL', 'EVE_CLIENT_SECRET', 'APP_KEY', 'OWNER_ID', 'UPDATE_REPO', 'CF_API_TOKEN'] as $ev) if (!str_contains($dc, "  $ev: \${{$ev}:-}")) ok(false, "docker-compose.yml hands $ev to the site");
+preg_match_all("/\\\$e\('([A-Z_]+)'/", file_get_contents("$root/src/config.docker.php"), $cm);
+ok(!array_diff(array_unique($cm[1]), array_map(fn($m) => $m, (preg_match_all('/^  ([A-Z_]+): \$\{/m', $dc, $dm) ? $dm[1] : []))), 'every setting config.docker.php reads is passed on by docker-compose.yml');
 ok(!preg_match('~//[^\n]*\'\w+\' =>~', file_get_contents("$root/public/api.php")), 'no API answer field sits behind a // comment on the same line');
 ok(!str_contains(file_get_contents("$root/public/index.php"), "\$v = WL_VERSION . '-'"), "asset addresses don't carry the version either");
 ok(!preg_match('~Microsoft|IIS|C:\\\\|wrecklog[/\\\\]public~i', file_get_contents("$root/public/404.html") . file_get_contents("$root/public/500.html")), 'the error pages say nothing about the server');
@@ -1703,6 +1716,50 @@ $GLOBALS['WL_CFG']['cf_api_token'] = '';
 $GLOBALS['WL_CFG']['site_url'] = 'http://127.0.0.1:8099';
 
 ok(!preg_match('/\bANALYZE\b/i', file_get_contents("$root/src/jobs/sync.php") . file_get_contents("$root/src/db.php")), "no ANALYZE in the background jobs: on a big database it holds the write lock for its whole scan and every other job waits");
+echo "Prices\n";
+ok(price_mean(range(1, 34)) == round(array_sum(range(3, 32)) / 30, 2), 'zKillboard average: 34 days, the two cheapest and two dearest left out');
+ok(price_mean([5, 1, 2, 3, 4, 100, 6, 7, 50]) == round((1 + 2 + 3 + 4 + 5 + 6 + 7) / 7, 2), 'fewer days: only the two dearest left out');
+ok(price_mean([10, 10, 10], 4.0) == 4.0, "never more than the day's own price");
+ok(price_at(45645) == 35e9 && price_at(3514, strtotime('2023-06-01')) == 100e9 && price_at(3514) == 250e9, 'rare hulls have the set prices zKillboard gives them, by date');
+db_upsert('types', ['id' => 99670, 'name' => 'Test Capsule', 'group_id' => 29, 'attrs' => '{}', 'updated' => time()], ['id']); db_upsert('groups_', ['id' => 29, 'name' => 'Capsule', 'category_id' => 6], ['id']);   // (a type of its own: 670 is cached from the fixtures)
+ok(price_at(99670) == 10000, 'capsules are 10k');
+$GLOBALS['WL_CFG']['price_pace'] = 0;
+db_upsert('types', ['id' => 2913, 'name' => 'Item 2913', 'group_id' => 0, 'attrs' => '{}', 'updated' => time()], ['id']);
+kv_set('price_hist_ready', null);
+$ph = price_hist_refresh(microtime(true) + 30);
+ok($ph > 0 && price_hist_pending() === 0 && kv_get('price_hist_ready'), "Jita history fetched for every market item kills have used ($ph)");
+ok((int)db_val('SELECT COUNT(*) FROM price_days WHERE type_id = 2913') === 41 && (int)db_val('SELECT n FROM price_hist WHERE type_id = 448') === 0, 'days kept for the item that trades, none for the ones that do not');
+ok(price_hist_refresh(microtime(true) + 30) === 0, 'and not fetched again the same day');
+$hist = []; for ($i = 40; $i >= 0; $i--) $hist[intdiv(time() - $i * 86400, 86400)] = 1000000 + $i * 10000 + ($i === 5 ? 9e6 : 0);
+$kt = time() - 2 * 86400; $kd = price_day($kt);
+$want = price_mean(array_slice(array_values(array_filter($hist, fn($d) => $d <= $kd, ARRAY_FILTER_USE_KEY)), -34), $hist[$kd]);
+ok(abs(price_at(2913, $kt) - $want) < 0.01 && price_at(2913, $kt) < 1.4e6, 'an item is priced from the 34 days before the kill, the spike trimmed off (' . round(price_at(2913, $kt)) . ')');
+ok(price_at(2913, time() - 400 * 86400) > 1.2e6, 'a kill older than the history gets the oldest prices known');
+// a mail valued here, with stale values, is revalued; the running totals move with it
+$rk = null;
+foreach (db_all("SELECT * FROM killmails WHERE public = 1 AND npc = 0 ORDER BY id DESC") as $r) { foreach (km_unpack($r)['victim']['items'] ?? [] as $it) if ((int)$it['item_type_id'] === 2913) { $rk = $r; break 2; } }
+ok($rk !== null, 'a stored kill has the item on it');
+db_q("UPDATE killmails SET src = 'everef', value = value + 5000000 WHERE id = ?", [$rk['id']]);
+$was = (float)db_val('SELECT value FROM killmails WHERE id = ?', [$rk['id']]);
+$sysKi = fn() => (int)db_val('SELECT ki FROM stat WHERE p = 0 AND kind = ? AND eid = ?', [STAT_SYS, $rk['system_id']]);
+$before = $sysKi();
+kv_set('price_reval', null);
+$rv = price_revalue(microtime(true) + 30);
+$now = db_one('SELECT * FROM killmails WHERE id = ?', [$rk['id']]);
+[$h0, $f0, $d0, $x0] = km_value(km_unpack($now));
+ok($rv > 0 && abs((float)$now['value'] - round($d0 + $x0)) < 1 && (float)$now['value'] !== $was, 'revalued at Jita prices on the kill\'s date (' . number_format((float)$now['value']) . ' ISK, was ' . number_format($was) . ')');
+ok($sysKi() === $before + (int)round((float)$now['value']) - (int)round($was), 'the ISK totals moved by the same amount');
+ok(!empty(kv_get('price_reval')['done']) && price_revalue(microtime(true) + 5) === 0, 'revaluing runs once');
+$zk = ['totalValue' => 123456789.0, 'fittedValue' => 100000000.0, 'droppedValue' => 23456789.0, 'destroyedValue' => 100000000.0, 'points' => 7, 'solo' => false, 'npc' => false, 'hash' => hash_hex($now['hash'])];
+$before = $sysKi();
+km_store(km_unpack($now), $zk, 'zkb');
+$z = db_one('SELECT * FROM killmails WHERE id = ?', [$rk['id']]);
+ok((float)$z['value'] == 123456789.0 && $z['src'] === 'zkb' && (int)$z['points'] === 7, "once zKillboard has the kill, its values are taken");
+ok($sysKi() === $before + 123456789 - (int)round((float)$now['value']), 'and the totals follow');
+$page = kill_page((int)$rk['id'], null);
+$it = array_values(array_filter($page['items'], fn($i) => $i['id'] === 2913))[0] ?? null;
+ok($it && abs($it['price'] - price_at(2913, (int)$z['t'])) < 0.01, "the kill page prices items at the kill's date");
+
 echo "Model\n";
 $r = http_req('GET', cfg('model_source') . 'models/29990_lite.glb');
 ok(substr($r['body'], 0, 4) === 'glTF', 'model source reachable through fixtures');
