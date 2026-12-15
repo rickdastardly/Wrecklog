@@ -1415,7 +1415,7 @@ $fa = $fb['active'] ?? null;
 ok(is_array($fa) && $fa['days'] === 7 && $fa['kills'] > 0 && $fa['characters'] > 0 && $fa['systems'] > 0 && $fa['regions'] >= 1 && $fa['regions'] <= $fa['systems'], 'current activity: pilots, corporations, systems and kills in the last 7 days, from the daily counters (' . json_encode($fa) . ')');
 kv_set('side_links', null); kv_set('side_activity', null);
 $sl = array_column(side_links(), null, 'key');
-ok($sl['skillsheet']['url'] === 'https://gurista.co.uk/eve-skillsheet' && $sl['discord']['url'] === 'https://discord.gg/dJK6du9tsZ' && $sl['guides']['url'] === '' && $sl['guides']['show'], 'sidebar: EVE-Skillsheet and the Discord linked, guides coming soon');
+ok($sl['skillsheet']['url'] === 'https://gurista.co.uk/eve-skillsheet' && $sl['discord']['url'] === 'https://discord.gg/dJK6du9tsZ' && $sl['sovmap']['url'] === 'https://gurista.co.uk/sov-map/' && $sl['guides']['url'] === '' && $sl['guides']['show'], 'sidebar: EVE-Skillsheet, the sov map and the Discord linked, guides coming soon');
 $bad = null; try { side_links_save(['links' => ['guides' => ['url' => 'javascript:alert(1)', 'show' => true]]]); } catch (RuntimeException $e) { $bad = $e->getMessage(); }
 ok($bad && str_contains($bad, 'https://') && array_column(side_links(), null, 'key')['discord']['url'] === 'https://discord.gg/dJK6du9tsZ', 'sidebar: only https addresses are saved');
 side_links_save(['links' => ['skillsheet' => ['url' => 'https://gurista.co.uk/eve-skillsheet', 'show' => true], 'sovmap' => ['url' => '', 'show' => false],

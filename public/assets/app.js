@@ -2492,7 +2492,7 @@ async function viewAdmin(tab = (HASH().match(/^#\/admin\/(\w+)/) || [])[1] || ''
 function drawSideAdmin(d) {
   const h = $('#admside'); if (!h) return;
   h.innerHTML = `<div class="pn"><div class="ph">Front page sidebar</div><form class="form bpad" id="sidef" style="max-width:none">
-    <p class="hint">Links shown in the "More from us" box beside the kill feed. Leave an address empty and the link shows as <i>Coming soon</i>; untick it to hide it.</p>
+    <p class="hint">Links shown in the "More from us" box beside the kill feed. Leave an address empty to use the built-in one (Guides has none yet, so it shows as <i>Coming soon</i>); untick a link to hide it.</p>
     ${d.links.map(l => `<fieldset class="sidef"><legend><label class="ck"><input type="checkbox" name="show_${l.key}" ${l.show ? 'checked' : ''}> <b>${esc(l.label)}</b></label></legend>
       <label>Address<input name="url_${l.key}" type="url" inputmode="url" placeholder="https://…" value="${esc(l.url)}" autocomplete="off" spellcheck="false"></label></fieldset>`).join('')}
     <label class="ck"><input type="checkbox" name="activity" ${d.activity ? 'checked' : ''}> Show the "Current activity" box (pilots, corporations and kills in the last 7 days)</label>
