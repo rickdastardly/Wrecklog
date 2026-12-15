@@ -74,7 +74,7 @@ function upd_check(bool $force = false, ?string $root = null): array {
 }
 function upd_status_extra(): array {
     $i = upd_installed();
-    return ['installed' => $i, 'docker' => (bool)getenv('WRECKLOG_DOCKER'), 'version' => WL_VERSION];
+    return ['installed' => $i, 'docker' => (bool)getenv('WRECKLOG_DOCKER'), 'version' => WL_VERSION, 'setupAuto' => kv_get('setup_auto')];
 }
 
 /** Admin asked for an update: the jobs runner picks it up within a minute. */

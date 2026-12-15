@@ -227,9 +227,44 @@ const JOB_LIMIT = ['feed' => 240, 'sync' => 1800, 'history' => 7200, 'front' => 
 function job_dir(): string { $d = WL_ROOT . '/data/run'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
 function job_start(string $name): void {
     $f = job_dir() . "/$name.json"; $pid = getmypid();
-    @file_put_contents($f, json_encode(['pid' => $pid, 'start' => time()]));
+    // host: in Docker the web and jobs containers each number their processes from 1, so a process id only means
+    // something to the container that wrote it (gethostname() is the container's id)
+    @file_put_contents($f, json_encode(['pid' => $pid, 'start' => time(), 'host' => (string)gethostname()]));
     register_shutdown_function(function () use ($f, $pid) { $j = json_decode((string)@file_get_contents($f), true); if ((int)($j['pid'] ?? 0) === $pid) @unlink($f); });
     try { job_stops(); } catch (Throwable $e) {}
+}
+/** The lock each job holds while it runs (src/jobs/<name>.php takes it first thing). */
+function job_lock_file(string $name): string { return WL_ROOT . "/data/$name.lock"; }
+/**
+ * Is the job's lock held right now? This is what says a job is running: a lock is let go the moment its process ends,
+ * however it ends, and it works across processes, Docker containers sharing data/, and Windows. A process id can't do
+ * that: once a job is killed its id is soon reused, and the web container can't see the jobs container's processes.
+ */
+function job_locked(string $name): bool {
+    $f = job_lock_file($name);
+    if (!is_file($f) || !($h = @fopen($f, 'c'))) return false;
+    $free = flock($h, LOCK_EX | LOCK_NB);
+    if ($free) flock($h, LOCK_UN);
+    fclose($h);
+    return !$free;
+}
+/** Was this job's record written in this container (or on this machine), so its process id can be checked and ended from here? */
+function job_here(array $j): bool { return ($j['host'] ?? null) === null || $j['host'] === (string)gethostname(); }
+/**
+ * Start a PHP job in its own process and leave it to run. The new process must not keep the starting job's lock (on
+ * Linux a child inherits every open file, flock()s with them): the backup the sync job starts used to hold sync.lock
+ * for the hours it ran, so no sync could start until it ended. So the files beyond stdin/out/err are closed first.
+ */
+function job_spawn(array $cmd, string $errLog): bool {
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    if (!is_dir(dirname($errLog))) @mkdir(dirname($errLog), 0775, true);
+    // (bash closes any number; a plain sh only understands 3 to 9, which still covers a job's own lock in most cases)
+    if (PHP_OS_FAMILY !== 'Windows' && ($sh = is_file('/bin/bash') ? '/bin/bash' : (is_file('/bin/sh') ? '/bin/sh' : null)))
+        $cmd = array_merge([$sh, '-c', 'for f in /proc/self/fd/* /dev/fd/*; do n=${f##*/}; case $n in ' . ($sh === '/bin/bash' ? '""|*[!0-9]*|0|1|2) ;; *)' : '[3-9])') . ' eval "exec $n>&-" 2>/dev/null ;; esac; done; exec "$@"', 'sh'], $cmd);
+    $p = @proc_open($cmd, [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $errLog, 'a']], $pipes, WL_ROOT);
+    if (!is_resource($p)) return false;
+    unset($p);   // left to run; it ends by itself
+    return true;
 }
 function job_alive(int $pid): bool {
     if ($pid <= 0) return false;
@@ -241,12 +276,13 @@ function job_kill(int $pid): bool {
     if (PHP_OS_FAMILY === 'Windows') { $o = []; $rc = 1; @exec('taskkill /PID ' . $pid . ' /T /F 2>&1', $o, $rc); return $rc === 0; }
     return function_exists('posix_kill') ? @posix_kill($pid, 9) : (bool)@exec('kill -9 ' . $pid);
 }
-/** Running jobs (stale files from a job that was ended from outside are cleared). */
+/** Running jobs. A record whose job no longer holds its lock was left by a process that was ended from outside (or by a
+ *  restart): it's cleared, so a stale one never shows as "running for 11h" with a process id that now belongs to another. */
 function job_running(): array {
     $r = [];
     foreach (glob(job_dir() . '/*.json') ?: [] as $f) {
         $name = basename($f, '.json'); $j = json_decode((string)@file_get_contents($f), true);
-        if (!$j || !job_alive((int)$j['pid'])) { @unlink($f); continue; }
+        if (!$j || !job_locked($name) || (job_here($j) && !job_alive((int)$j['pid']))) { @unlink($f); continue; }
         $r[$name] = ['pid' => (int)$j['pid'], 'start' => (int)$j['start'], 'stopping' => is_file(job_dir() . "/stop-$name")];
     }
     return $r;
@@ -257,15 +293,28 @@ function job_stop_request(string $name): void {
     if (!$j) throw new RuntimeException('That job isn\'t running.');
     @file_put_contents(job_dir() . "/stop-$name", json_encode(['pid' => (int)$j['pid'], 'at' => time()]));
 }
-/** Carry out stop requests (any job, as it starts). */
+/** Jobs that end themselves well inside their limit: one still going at twice it is stuck (on Linux set_time_limit()
+ *  counts only CPU time, so a job waiting on the disk or the database is never timed out), and is ended. */
+const JOB_WATCHDOG = ['sync', 'warm', 'front'];
+/** Carry out stop requests (any job, as it starts), and end stuck jobs. */
 function job_stops(): void {
     foreach (glob(job_dir() . '/stop-*') ?: [] as $sf) {
         $name = substr(basename($sf), 5); $req = json_decode((string)@file_get_contents($sf), true);
-        @unlink($sf);
         $j = json_decode((string)@file_get_contents(job_dir() . "/$name.json"), true);
+        if ($j && !job_here($j)) continue;   // its process is in another container: left for a job there to carry out
+        @unlink($sf);
         if (!$j || (int)$j['pid'] !== (int)($req['pid'] ?? 0)) continue;   // it ended by itself meanwhile
+        if (!job_locked($name)) { @unlink(job_dir() . "/$name.json"); continue; }   // so did this one: the process id is someone else's now
         $ok = job_kill((int)$j['pid']);
         if ($ok) @unlink(job_dir() . "/$name.json");
         srv_note(sprintf('%s job (process %d, running %d min) %s from Site admin', ucfirst($name), $j['pid'], (time() - (int)$j['start']) / 60, $ok ? 'stopped' : 'could not be stopped'));
+    }
+    foreach (JOB_WATCHDOG as $name) {
+        $j = json_decode((string)@file_get_contents(job_dir() . "/$name.json"), true);
+        if (!$j || !job_here($j) || (int)$j['pid'] === getmypid() || time() - (int)$j['start'] < 2 * JOB_LIMIT[$name]) continue;
+        if (!job_locked($name) || !job_alive((int)$j['pid'])) { @unlink(job_dir() . "/$name.json"); continue; }
+        $ok = job_kill((int)$j['pid']);
+        if ($ok) @unlink(job_dir() . "/$name.json");
+        srv_note(sprintf('%s job (process %d) was stuck, running %d min: %s', ucfirst($name), $j['pid'], (time() - (int)$j['start']) / 60, $ok ? 'ended it' : 'could not end it'));
     }
 }

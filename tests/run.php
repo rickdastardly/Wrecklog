@@ -189,10 +189,22 @@ $sh = $in['shoots'] ?? null; $kb = $in['killedBy'] ?? null;
 ok($sh && $sh['kills'] > 0 && count($sh['groups']) > 0 && count($sh['ships']) > 0 && !in_array(825291091, array_column($sh['pilots'], 'id'), true), "a pilot's Intel says who they shoot most: corps and alliances, pilots and ships (" . count($sh['groups']) . ' groups)');
 ok(isset($in['flies']['groups'], $in['weapons'], $in['blows']['final'], $in['systems']) && is_array($kb) && array_key_exists('groups', $kb) && array_key_exists('lost', $kb), 'and who they fly with outside their corp, weapons, final blows, where they fight, and who kills them in what');
 ok(!array_filter($in['flies']['groups'], fn($g) => in_array($g['id'], array_filter([(int)db_val('SELECT corp_id FROM names WHERE id = 825291091'), (int)db_val('SELECT ally_id FROM names WHERE id = 825291091')]), true)), "a pilot's groups never list their own corp or alliance");
+$myC = (int)db_val('SELECT corp_id FROM names WHERE id = 825291091'); $cl = $in['corps']['list'] ?? [];
+ok($cl && $in['corps']['kills'] > 0 && !array_filter($cl, fn($g) => $g['n'] < 1 || $g['n'] > $in['corps']['kills'] || $g['pilots'] < 1 || $g['own'] !== ($g['id'] === $myC)), "a pilot's Intel lists the corps they fly with most, their own marked (" . count($cl) . ' corps on ' . $in['corps']['kills'] . ' kills)');
+$cn = 0; $ck = 0;
+foreach (db_all('SELECT * FROM killmails WHERE id IN (SELECT kid FROM inv WHERE eid = 825291091 AND r IN (0, 1)) AND t >= ?', [time() - 180 * 86400]) as $r) {
+    $att = km_attackers($r); $hit = false; $me = false;
+    foreach ($att as $a) { if (($a['character_id'] ?? 0) == 825291091) $me = true; elseif (!empty($a['character_id']) && ($a['corporation_id'] ?? 0) == $cl[0]['id']) $hit = true; }
+    if ($me) { $ck++; if ($hit) $cn++; }
+}
+ok($cl && $cn === $cl[0]['n'], "flies with corps counts the shared kills ({$cl[0]['name']}: $cn by hand of $ck kills, {$cl[0]['n']} in intel)");
 ok(is_array($in['totals']) && $in['totals']['kills'] >= 0 && array_key_exists('eff', $in['totals']), 'and their last six months in figures');
 $ic = intel('corporation', 98665672, true);
 ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record and alliance history');
+ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['groups']) && !isset($ic['weapons']) && !in_array(98665672, array_column($ic['shoots']['groups'], 'id'), true) && !in_array(98665672, array_column($ic['killedBy']['groups'], 'id'), true),
+    "a corp's Intel says who they shoot most and who kills them most, never counting their own pilots (" . count($ic['shoots']['pilots']) . ' pilots shot, ' . count($ic['killedBy']['pilots']) . ' killers)');
 $ia = intel('alliance', 99003214, false);
+ok(isset($ia['shoots'], $ia['killedBy']) && !in_array(99003214, array_column($ia['shoots']['groups'], 'id'), true) && !in_array(99003214, array_column($ia['killedBy']['groups'], 'id'), true), "an alliance's Intel says who they shoot and who kills them, outside the alliance");
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
 ok(isset($ia['flies']) && $okF($ia, [99003214]) && !isset($ia['associates']), 'alliance flies with: other alliances and corps on their kills, never their own (' . count($ia['flies']['groups']) . ' groups on ' . $ia['flies']['kills'] . ' kills)');
@@ -1508,13 +1520,75 @@ ok($e1 === 120 && $e2 === 0 && $e3 === 0 && $e4 === 0 && $e5 === 0 && $e6 === 0 
     && str_contains(file_get_contents("$root/public/assets/app.js"), "...(ME || BME ? {u: 1} : {})"),
     'Cloudflare may keep public answers for logged-out visitors only: never for anyone logged in (who ask at another address), never "me", never with a cookie');
 // Site admin can stop a stuck job: the request is carried out by the next job to start
-$jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
-file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 4000]));
+// (a stand-in for a sync that hangs: it holds sync.lock, as the real one does)
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('sync')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 4000, 'host' => gethostname()]));
 $jr = job_running(); job_stop_request('sync'); $jstopping = job_running()['sync']['stopping'] ?? false;
 job_stops(); usleep(300000); $jgone = !proc_get_status($jp)['running'];
 ok(($jr['sync']['pid'] ?? 0) === $jpid && $jstopping && $jgone && !isset(job_running()['sync']) && str_contains(file_get_contents("$root/src/jobs/sync.php"), "job_start('sync')")
     && str_contains(file_get_contents("$root/public/api.php"), "case 'admin_job'"), 'Site admin shows a stuck job running and can stop it (the next job to start ends it)');
 @proc_close($jp);
+// a record left by a job that was killed (or by a restart) never shows as running, even when its process id now
+// belongs to another process, or the record came from the other Docker container
+$jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 11 * 3600, 'host' => gethostname()]));
+file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => 1, 'start' => time() - 2 * 3600, 'host' => 'another-container']));
+$jr = job_running();
+ok(!isset($jr['backup']) && !isset($jr['warm']) && !is_file(job_dir() . '/backup.json') && !is_file(job_dir() . '/warm.json'),
+    'a stale job record is cleared even when its process id is in use by another process or another container');
+proc_terminate($jp, 9); @proc_close($jp);
+// a stuck sync (twice its limit) is ended by the next job to start, without anyone pressing Stop
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('sync')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 2 * JOB_LIMIT['sync'] - 60, 'host' => gethostname()]));
+job_stops(); usleep(300000);
+ok(!proc_get_status($jp)['running'] && !isset(job_running()['sync']), 'a sync stuck for twice its limit is ended by the next job to start');
+@proc_close($jp);
+// a job started by another job doesn't keep that job's lock (the backup used to keep sync.lock for hours: no syncs meanwhile)
+if (PHP_OS_FAMILY !== 'Windows') {
+    $lk = fopen(job_lock_file('sync'), 'c'); flock($lk, LOCK_EX);
+    $probe = "$tmp/spawn-probe.php";
+    file_put_contents($probe, '<?php $h = fopen($argv[1], "c"); file_put_contents($argv[2], "started"); sleep(5);');
+    @unlink("$tmp/spawn-probe.out");
+    job_spawn([PHP_BINARY, $probe, job_lock_file('sync'), "$tmp/spawn-probe.out"], "$tmp/spawn-probe.err");
+    for ($i = 0; $i < 50 && !is_file("$tmp/spawn-probe.out"); $i++) usleep(100000);
+    flock($lk, LOCK_UN); fclose($lk);
+    ok(is_file("$tmp/spawn-probe.out") && !job_locked('sync'), 'a job started in its own process does not hold the lock of the job that started it');
+}
+echo "Jobs start each other (no one at the server)\n";
+$kc = $GLOBALS['WL_CFG']; $GLOBALS['WL_CFG']['keep_alive'] = false;   // nothing really started from the tests
+$kat = [kv_get('cron_sync_at', 0), kv_get('cron_feed_at', 0)];
+kv_set('cron_sync_at', time() - 3600); kv_set('cron_feed_at', time());
+ok(keep_late('sync') && !keep_late('feed'), 'a sync that has not started for an hour is late; a feed that just ran is not');
+$lk = fopen(job_lock_file('sync'), 'c'); flock($lk, LOCK_EX);
+ok(!keep_late('sync') && !keep_start('sync', 'test') && keep_request('sync') === 'running', 'a running sync is never started again, from a job or from Run now');
+flock($lk, LOCK_UN);
+@unlink(job_dir() . '/run-sync');
+$st = keep_request('sync');
+ok($st === 'queued' && is_file(job_dir() . '/run-sync'), 'Run now leaves the request for the next job while the jobs are running');
+flock($lk, LOCK_EX);   // the sync starts meanwhile by itself: the request is used up, nothing starts twice
+keep_alive('feed');
+ok(!is_file(job_dir() . '/run-sync'), 'the next job picks the request up');
+flock($lk, LOCK_UN); fclose($lk);
+$caught = false; try { keep_request('backup; rm'); } catch (RuntimeException $e) { $caught = true; }
+ok($caught, 'Run now only knows the feed, sync and history jobs');
+$cmd = keep_setup_cmd();
+ok($cmd[0] === 'schtasks' && in_array('SYSTEM', $cmd, true) && str_contains(end($cmd), 'setup.ps1" -Unattended') && strlen(end($cmd)) < 262,
+    'after an update that changes setup.ps1, Windows runs it again unattended as SYSTEM (a one-off task, its command short enough for schtasks)');
+[$krc, $ko] = keep_cmd([PHP_BINARY, '-r', 'echo $argv[1]; exit(3);', 'a "quoted" arg']);
+ok($krc === 3 && $ko === ['a "quoted" arg'], 'commands are run without a shell, each argument as it is, with their exit code and output');
+$us = kv_get('update', []);
+kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => true, 'at' => time() - 300, 'sha' => str_repeat('b', 40), 'stuck' => ['cron/feed.php'], 'setup' => false]]);
+kv_set('upd_retry', null);
+keep_updates();
+$u1 = kv_get('update', []); keep_updates();
+ok(!empty($u1['requested']) && kv_get('upd_retry') === str_repeat('b', 40), 'files that were in use during an update are installed again by themselves, once');
+kv_set('update', $us); kv_set('cron_sync_at', $kat[0]); kv_set('cron_feed_at', $kat[1]);
+$ps = file_get_contents("$root/windows/setup.ps1");
+ok(str_contains($ps, '[switch]$Unattended') && str_contains($ps, "ContainsKey('Port')") && str_contains($ps, '-RepetitionDuration') && str_contains($ps, '-ExecutionTimeLimit (New-TimeSpan -Minutes $j.Limit)'),
+    'setup.ps1 runs unattended, keeps the site port, and its tasks repeat for good and end a hung run');
+$GLOBALS['WL_CFG'] = $kc;
 echo "History import in parallel\n";
 // the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same
 $tpl = array_map(fn($r) => km_unpack($r), db_all('SELECT * FROM killmails WHERE id < 900000000 ORDER BY id LIMIT 40'));

@@ -155,6 +155,15 @@ PHP needs the `curl`, `openssl`, `pdo_sqlite` (or `pdo_mysql`) and `mbstring` ex
 */15 * * * * php /path/to/wrecklog/cron/sync.php     # private ESI sync, corp membership, prices, Discord, Summary refresh
 ```
 
+### Nothing to start by hand
+
+The jobs keep each other going, so the data keeps coming in without anyone running commands on the server:
+
+- **A late job is started by the others.** The feed job (every minute) starts the sync if it hasn't started for 20 minutes and the history import if it hasn't run for 3; the history job starts the feed the same way. Each still takes its own lock, so nothing runs twice, and each is started at most every 10 minutes from here. The server log (Site admin › Log) says when it happens. Set `keep_alive` to `false` in `src/config.php` to turn it off.
+- **Run now:** Site admin › Server › Jobs has a **Run now** button on a job that's late. The next job to start carries it out within a minute, or the server starts it straight away when no job is running.
+- **Updates finish themselves:** files that were in use during an update are installed again a couple of minutes later, and on Windows an update that changes `windows\setup.ps1` runs it again by itself (see [WINDOWS-SERVER.md](WINDOWS-SERVER.md)).
+- **Going faster:** Site admin › History import › **Import faster** does what `php cron/history.php 3600` does, from the website.
+
 ### The full history import
 
 `cron/history.php` downloads one day of killmails at a time from EVE Ref (`data.everef.net/killmails`). It starts with yesterday and works back to `history_from` (2007-12-05 by default), so recent years are there first. The site admin page shows its progress and has Pause and "Import back to" controls.
@@ -206,7 +215,7 @@ Upgrading from an earlier Wrecklog converts the stored mails on the first page l
 - **Installing:** **Update now** hands the job to the background jobs. They download that commit and copy it over the install within a minute, so the web server itself never writes code.
 - **What's never touched:** `src/config.php`, `.env` and `data/`.
 - **Files deleted upstream:** files that the previous update installed and the new commit no longer has are removed.
-- **Docker or Windows setup changes:** if an update changes the Docker setup, the admin page tells you to run `docker compose up -d --build`. If it changes `windows/setup.ps1`, it tells you to run that again.
+- **Docker or Windows setup changes:** if an update changes the Docker setup, the admin page tells you to run `docker compose up -d --build`. If it changes `windows/setup.ps1`, Windows runs it again by itself within a minute (set `auto_setup` to `false` to do it yourself instead).
 - **From the command line:** `php cron/update.php` shows what's new, and `php cron/update.php --apply` installs it.
 
 The first update after a zip install can't list changes (a zip has no commit). Every update after that can.

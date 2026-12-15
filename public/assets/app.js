@@ -1354,14 +1354,20 @@ function pilotIntelHTML(d) {
   const tot = T ? `<div class="pn" style="margin-bottom:14px"><div class="ph">Record · last 6 months</div><div class="st"><div class="grid2 g4">${g(n0(T.kills), 'Kills') + g(n0(T.losses), 'Losses')
     + g(isk(T.iskKilled), 'ISK destroyed', ' style="color:var(--gold)"') + g(isk(T.iskLost), 'ISK lost') + g(T.eff != null ? T.eff + '%' : '—', 'Efficiency (ISK)')
     + g(n0(T.solo), 'Solo kills') + g(B && B.kills ? Math.round(B.final / B.kills * 100) + '%' : '—', 'Final blows') + g(B && B.dmg != null ? B.dmg + '%' : '—', 'Their share of the damage')}</div></div></div>` : '';
+  const C = d.corps;   // saved before 1.61.0: no corps list until it is worked out again
   return `<div class="igrid" style="margin-bottom:14px">${iPn('Flies with · pilots · 180 days', iPil(d.associates, 'No shared killmails stored.'))}
-    ${iPn('Flies with · other corps and alliances', iGrp(d.flies && d.flies.groups, 'No one outside their own corp and alliance on their kills.'))}</div>
+    ${C ? iPn('Flies with · corporations', iCorp(C), `on ${n0(C.kills)} kills`) : iPn('Flies with · other corps and alliances', iGrp(d.flies && d.flies.groups, 'No one outside their own corp and alliance on their kills.'))}</div>
+   ${C && d.flies && d.flies.groups.length ? fliesWithHTML(d.flies, 'character') : ''}
    ${tot}
-   <div class="igrid" style="margin-bottom:14px">${iPn('Shoots most · corps and alliances', iGrp(S.groups, 'No kills stored.'), `from ${n0(S.kills)} kills`)}${iPn('Shoots most · pilots', iPil(S.pilots, 'No kills stored.'))}</div>
+   ${fightsHTML(S, K)}
    <div class="igrid" style="margin-bottom:14px">${iPn('Ships they kill', iShp(S.ships, 'No kills stored.'))}${iPn('Weapons they use', iShp(d.weapons, 'Nothing stored.'))}</div>
-   <div class="igrid" style="margin-bottom:14px">${iPn('Killed most by · corps and alliances', iGrp(K.groups, 'No losses stored.'), `from ${n0(K.losses)} losses`)}${iPn('Killed most by · pilots', iPil(K.pilots, 'No losses stored.'))}</div>
    <div class="igrid" style="margin-bottom:14px">${iPn('Ships that kill them', iShp(K.ships, 'No losses stored.'))}${iPn('Ships they lose', iShp(K.lost, 'No losses stored.'))}</div>`;
 }
+// the corps of the pilots on their kills, their own corp marked
+const iCorp = C => C.list.length ? C.list.map((x, i) => `<a class="trow" href="#/corporation/${x.id}" title="On ${n0(x.n)} of their ${n0(C.kills)} kills (${x.share}%), ${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'}${x.ally ? ' · ' + esc(x.ally.name) : ''}"><span class="r">${i + 1}</span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name || String(x.id))}${x.own ? ' <span class="owntag">their corp</span>' : ''} <span class="grp-ship">${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'} · ${x.share}%</span></span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('') : '<p class="empty">No one else on their stored kills.</p>';
+/** Who they shoot most and who kills them most: groups and pilots, for a pilot, corp or alliance. */
+const fightsHTML = (S, K, own = '') => S && K ? `<div class="igrid" style="margin-bottom:14px">${iPn('Shoots most · corps and alliances', iGrp(S.groups, 'No kills stored.'), `from ${n0(S.kills)} kills${own}`)}${iPn('Shoots most · pilots', iPil(S.pilots, 'No kills stored.'))}</div>
+   <div class="igrid" style="margin-bottom:14px">${iPn('Killed most by · corps and alliances', iGrp(K.groups, 'No losses stored.'), `from ${n0(K.losses)} losses${own}`)}${iPn('Killed most by · pilots', iPil(K.pilots, 'No losses stored.'))}</div>` : '';
 async function intelTab(host, kind, id, e) {
   host.innerHTML = '<p class="empty">Reading the record…</p>';
   let d;
@@ -1387,7 +1393,7 @@ async function intelTab(host, kind, id, e) {
     ? iPn('Where they fight · 180 days', sysList)
     : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
   // corps and alliances: who they fly with leads the tab
-  const flies = kind === 'character' || kind === 'account' ? pilotIntelHTML(d) : d.flies ? fliesWithHTML(d.flies, kind) : '';
+  const flies = kind === 'character' || kind === 'account' ? pilotIntelHTML(d) : (d.flies ? fliesWithHTML(d.flies, kind) : '') + fightsHTML(d.shoots, d.killedBy, ` · not their own ${kind === 'alliance' ? 'alliance' : 'corp'}`);
   host.innerHTML = `${flies}${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
    <div class="igrid">
     <div class="pn"><div class="ph">Last seen</div><div class="st">${L ? `<a class="lrow" href="#/kill/${L.kill}" style="border:0;padding:0">${L.ship ? shipImg(L.ship.id, 44) : '<span></span>'}<div><div class="n">${ago(L.t)}${L.ship ? ' · ' + esc(L.ship.name) : ''}</div><div class="s">${L.sys ? `<span style="color:${secC(L.sys.sec)}">${secT(L.sys.sec)}</span> ${esc(L.sys.name)}, ${esc(L.sys.region)} · ` : ''}${tEVE(L.t)}</div></div></a>` : '<p class="sub" style="margin:0">No killmails stored yet.</p>'}
@@ -2144,8 +2150,11 @@ function updPanel(u, done = null) {
   else state = 'Up to date';
   const notes = [];
   if (last && last.ok && last.rebuild && u.docker) notes.push('The last update changed the Docker setup. On the server, in the wrecklog folder, run <code>docker compose up -d --build</code> to finish it.');
-  if (last && last.ok && last.setup) notes.push('The last update changed <code>windows\\setup.ps1</code>. Run it again on the server to finish it.');
-  if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. Press Update now again in a minute, or run <code>php cron/update.php --apply</code> on the server.`);
+  if (last && last.ok && last.setup) notes.push(u.setupAuto && u.setupAuto.sha === last.sha && u.setupAuto.ok
+    ? `The last update changed <code>windows\\setup.ps1</code>, so the server ran it again by itself ${ago(u.setupAuto.at)}. Its output is in <code>data\\logs\\setup.log</code>.`
+    : u.setupAuto && u.setupAuto.sha === last.sha ? `The last update changed <code>windows\\setup.ps1</code>, and the server couldn't run it by itself (${esc(u.setupAuto.error || 'unknown error')}). Run it again on the server to finish it.`
+    : 'The last update changed <code>windows\\setup.ps1</code>. The background jobs run it again by themselves within a minute.');
+  if (last && last.ok && last.stuck && last.stuck.length) notes.push(`${last.stuck.length} file${last.stuck.length > 1 ? 's were' : ' was'} in use and kept the old version: <code>${last.stuck.map(esc).join(', ')}</code>. They are installed again by themselves in a couple of minutes, or press Update now.`);
   return `<div class="ph">Updates<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${esc(state)}</span></div><div class="st">
     <div class="grid2 g4"><div><b class="num">${inst.sha ? short(inst.sha) : 'zip'}</b><span>Installed${inst.at ? ' · ' + ago(inst.at) : ''}</span></div><div><b class="num">${u.head ? short(u.head.sha) : '—'}</b><span>Newest on GitHub${u.head ? ' · ' + tEVE(u.head.date).slice(0, 10) : ''}</span></div><div><b class="num">${esc(u.branch || '')}</b><span>${esc(u.repo || '')}</span></div><div><b class="num">${u.checked ? ago(u.checked) : 'never'}</b><span>Last checked</span></div></div>
     ${done && done.last && done.last.ok ? `<div class="updok" role="status"><span aria-hidden="true">✓</span><div><b>Wrecklog${done.to ? ' ' + esc(done.to) : ''} is installed</b><span class="sub">${n0(done.last.changed)} file${done.last.changed === 1 ? '' : 's'} changed${done.last.removed ? ', ' + n0(done.last.removed) + ' removed' : ''}. This page is still the old version until you reload.</span></div><button class="btn pri" type="button" data-reload2>Reload now</button></div>` : ''}
@@ -2337,6 +2346,7 @@ function srvHTML(d) {
 /* The panel's live part: the feed job reads the machine every 10 seconds while this is open, and the page asks for
    the readings every 5. The whole panel (24-hour charts, slow requests) is refreshed every minute */
 let srvTimer = 0, srvLiveT = 0, srvFull = 0;
+const srvRunAsked = {};   // Run now pressed (job: when), so the row says starting… until the job shows up
 async function srvLoad() {
   clearTimeout(srvTimer);
   const el = $('#srvp'); if (!el) return;
@@ -2374,12 +2384,19 @@ async function srvLive() {
       + `<figure class="srvc srvjobs"><figcaption>Jobs <span class="srvlive"><i></i>live</span></figcaption>${[['Live feed' + (d.jobs.wire ? ` (${esc(d.jobs.wire)})` : ''), d.jobs.feed, 300, 'feed'], ['Sync', d.jobs.sync, 1800, 'sync'], ...(d.history.on ? [['History import', d.jobs.history, 300, 'history']] : []), ...((d.jobs.run || {}).front ? [['Front page builder', (d.jobs.run.front || {}).start, 600, 'front']] : []), ...((d.jobs.run || {}).warm ? [['Cache refresher', (d.jobs.run.warm || {}).start, 600, 'warm']] : []), ...((d.jobs.run || {}).backup ? [['Backup', (d.jobs.run.backup || {}).start, 6 * 3600, 'backup']] : [])].map(([n, t, every, key]) => {
           // running longer than it should (Site admin can stop it: the next job to start carries that out)
           const run = (d.jobs.run || {})[key], long = run && d.now - run.start > ((d.jobs.limit || {})[key] || 600);
-          return `<div class="prow"><span class="chk ${t && d.now - t < every && !long ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every && !long ? '✓' : '!'}</span><span style="flex:1">${n}${long ? ` <span class="sub">· running for ${ago(run.start).replace(/ ago$/, '')}</span>` : ''}</span>${long ? (run.stopping ? '<span class="sub">stopping…</span>' : `<button class="btn sm" data-jobstop="${key}">Stop</button>`) : `<span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span>`}</div>`; }).join('')}
+          return `<div class="prow"><span class="chk ${t && d.now - t < every && !long ? 'y' : 'n'}" aria-hidden="true">${t && d.now - t < every && !long ? '✓' : '!'}</span><span style="flex:1">${n}${long ? ` <span class="sub">· running for ${ago(run.start).replace(/ ago$/, '')}</span>` : ''}</span>${long ? (run.stopping ? '<span class="sub">stopping…</span>' : `<button class="btn sm" data-jobstop="${key}">Stop</button>`) : `<span class="sub num">${t ? (d.now - t < 120 ? (d.now - t) + ' s ago' : ago(t)) : 'never'}</span>`}${!run && !(t && d.now - t < every) && ['feed', 'sync', 'history'].includes(key) ? (srvRunAsked[key] && Date.now() - srvRunAsked[key] < 90000 ? '<span class="sub">starting…</span>' : `<button class="btn sm" data-jobrun="${key}" title="Start it now, instead of waiting for its schedule">Run now</button>`) : ''}</div>`; }).join('')}
         <p class="sub" style="margin:8px 0 0">${n0(d.queue)} mails waiting to load${d.history.on && d.history.day ? ` · history import on ${esc(d.history.day)}, ${n0(d.history.kills)} imported` : ''}</p></figure>`;
     if (ki && el.srvShow) { const f = box.children[ki[1]]; if (f && SRVC[f.id]) el.srvShow(f, +ki[0]); }
   }
   srvLiveT = setTimeout(srvLive, 5000);
 }
+// Run now on a late job: the next job to start (within a minute) starts it, or the server straight away if none is running
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-jobrun]');
+  if (!b) return;
+  b.disabled = true; b.textContent = 'Starting…';
+  try { await post('admin_job', {do: 'run', job: b.dataset.jobrun}); srvRunAsked[b.dataset.jobrun] = Date.now(); } catch (x) { b.textContent = x.message; }
+});
 document.addEventListener('click', async e => {
   const b = e.target.closest && e.target.closest('[data-jobstop]');
   if (!b) return;
