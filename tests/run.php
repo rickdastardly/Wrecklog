@@ -174,6 +174,8 @@ $ia = intel('alliance', 99003214, false);
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
 ok(isset($ia['flies']) && $okF($ia, [99003214]) && !isset($ia['associates']), 'alliance flies with: other alliances and corps on their kills, never their own (' . count($ia['flies']['groups']) . ' groups on ' . $ia['flies']['kills'] . ' kills)');
+$i4 = intel('alliance', 99100004, false); $i4c = array_column($i4['corps'] ?? [], 'id');
+ok($i4c && $i4['flies']['kills'] > 0 && !array_intersect($i4c, array_column($i4['flies']['groups'], 'id')), 'alliance flies with leaves out its member corps, even from mails before they joined');
 $icA = (int)db_val('SELECT ally_id FROM names WHERE id = 98665672');
 ok(isset($ic['flies']) && $okF($ic, array_values(array_filter([98665672, $icA]))), 'corp flies with: groups outside its own corp and alliance');
 $fl = []; foreach ([[$ia, 99003214, 'alliance'], [$ic, 98665672, 'corporation']] as [$i, $eid, $ek]) foreach ($i['flies']['groups'] as $g) $fl[] = [$ek, $eid, $g];

@@ -108,6 +108,8 @@ function intel(string $kind, int $id, bool $private): array {
     $ships = []; $mates = []; $corpOf = []; $active = [];
     $byKill = [];
     $groups = []; $gKind = []; $gPilots = []; $nMine = 0;
+    // an alliance's member corps today (ESI) are its own, even on a mail from before they joined
+    $members = $kind === 'alliance' ? array_flip(array_map('intval', array_column($out['corps'] ?? [], 'id'))) : [];
     foreach ($att as $a) $byKill[$a['kill_id']][] = $a;
     foreach ($byKill as $kid => $list) {
         $mine = array_filter($list, fn($a) => in_array((int)$a[$col], $c['ids'], true));
@@ -123,7 +125,7 @@ function intel(string $kind, int $id, bool $private): array {
             foreach ($list as $a) {
                 if (!$a['char_id'] || !$a['corp_id'] || (int)$a['corp_id'] < 98000000) continue;   // NPCs and NPC corps
                 $g = (int)($a['ally_id'] ?: $a['corp_id']);
-                if (isset($own[$g]) || isset($own[(int)$a['corp_id']])) continue;   // their own corp or alliance
+                if (isset($own[$g]) || isset($own[(int)$a['corp_id']]) || isset($members[(int)$a['corp_id']])) continue;   // their own corp or alliance
                 $here[$g] ??= $a['ally_id'] ? 'alliance' : 'corporation';
                 $gPilots[$g][(int)$a['char_id']] = 1;
             }
