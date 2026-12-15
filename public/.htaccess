@@ -8,10 +8,12 @@ Options -Indexes
 <IfModule mod_mime.c>
   AddType application/wasm .wasm
   AddType model/gltf-binary .glb
+  AddType image/webp .webp
+  AddType font/ttf .ttf
 </IfModule>
 <IfModule mod_headers.c>
   # every board on every subdomain loads these files from the main site
-  <FilesMatch "\.(js|css|json|png|svg|wasm|woff2?)$">
+  <FilesMatch "\.(js|css|json|png|svg|wasm|woff2?|ttf|webp)$">
     Header set Access-Control-Allow-Origin "*"
   </FilesMatch>
 </IfModule>
