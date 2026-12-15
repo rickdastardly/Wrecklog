@@ -85,7 +85,7 @@ function intel(string $kind, int $id, bool $private): array {
     // the newest 3000 kills in the window answer the rest. Read by walking the index newest first (inv_join), which stops
     // at the limit: "every kill in 180 days" was 100,000+ mails on a big alliance and took over a minute on a home server.
     [$kf, $kwj] = inv_join($cs, 'kills');
-    $sample = db_all("SELECT k.id, k.t, k.n_att, k.solo FROM $kf WHERE $kwj AND k.t >= ?$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 3000", [$since]);
+    $sample = db_all("SELECT k.id, k.t, k.n_att, k.solo, k.v_char, k.v_corp, k.v_ally, k.ship_type_id, k.value FROM $kf WHERE $kwj AND k.t >= ?$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 3000", [$since]);
     $nS = count($sample);
     // how many kills in all: counted on the index alone (no mail is read), so it's quick on any size
     $total = $nS < 3000 ? $nS : (int)db_val('SELECT COUNT(DISTINCT kid) FROM (' . inv_sql($cs, 'att') . ') x');
@@ -124,7 +124,7 @@ function intel(string $kind, int $id, bool $private): array {
             if ($a['char_id'] && $a['t'] >= time() - 30 * 86400) $active[$a['char_id']] = 1;
         }
         // corps and alliances: the other groups on their kills (an alliance, or a corp outside any), each counted once a mail
-        if ($c['code'] !== INV_CHAR && $mine) {
+        if ($mine) {
             $own = [];
             foreach ($mine as $a) { if ($a['corp_id']) $own[(int)$a['corp_id']] = 1; if ($a['ally_id']) $own[(int)$a['ally_id']] = 1; }
             $here = [];
@@ -148,13 +148,17 @@ function intel(string $kind, int $id, bool $private): array {
     $ships = array_slice($ships, 0, 8, true);
     $tm = types_map(array_keys($ships));
     $out['ships'] = array_map(fn($id, $n) => ['id' => (int)$id, 'name' => $tm[(int)$id]['n'] ?? '', 'group' => $tm[(int)$id]['g'] ?? '', 'n' => $n], array_keys($ships), $ships);
-    $regs = [];
+    $regs = []; $syss = [];
     [$af, $aw] = inv_join($cs, 'any');
     foreach (db_all("SELECT k.system_id FROM $af WHERE $aw AND k.t >= ?$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 3000", [$since]) as $r) {
         $sy = system_info((int)$r['system_id']);
         $key = $sy['region'] ?? '?';
         $regs[$key] = ($regs[$key] ?? 0) + 1;
+        if ($sy) $syss[(int)$sy['id']] = ($syss[(int)$sy['id']] ?? 0) + 1;
     }
+    arsort($syss);
+    $out['systems'] = [];
+    foreach (array_slice($syss, 0, 6, true) as $sid => $n) { $sy = system_info($sid); $out['systems'][] = ['id' => $sid, 'name' => $sy['name'], 'sec' => (float)$sy['sec'], 'region' => $sy['region'], 'n' => $n]; }
     arsort($regs);
     $out['regions'] = array_map(fn($k, $v) => ['name' => $k, 'n' => $v], array_keys(array_slice($regs, 0, 6, true)), array_slice($regs, 0, 6, true));
 
@@ -163,17 +167,92 @@ function intel(string $kind, int $id, bool $private): array {
         $mates = array_slice($mates, 0, 12, true);
         $nm = names_map(array_merge(array_keys($mates), array_values(array_intersect_key($corpOf, $mates))));
         $out['associates'] = array_map(fn($id, $n) => ['id' => (int)$id, 'name' => $nm[(int)$id] ?? '', 'n' => $n, 'corp' => ent_ref($nm, $corpOf[$id] ?? 0)], array_keys($mates), $mates);
-    } else {
-        $out['active'] = count($active);
-        arsort($groups);
-        $groups = array_slice($groups, 0, 15, true);
-        $nm = names_map(array_keys($groups));
-        $out['flies'] = ['kills' => $nMine, 'groups' => array_map(fn($g, $n) => ['id' => (int)$g, 'kind' => $gKind[$g], 'name' => $nm[(int)$g] ?? '', 'n' => $n,
-            'share' => $nMine ? round($n / $nMine * 100) : 0, 'pilots' => count($gPilots[$g] ?? [])], array_keys($groups), $groups)];
-    }
+        $out += intel_pilot($c, $sample, $att, $since, $pub);
+    } else $out['active'] = count($active);
+    // the corps and alliances on their kills outside their own (for a pilot: outside their corp and alliance on that mail)
+    arsort($groups);
+    $groups = array_slice($groups, 0, 15, true);
+    $nm = names_map(array_keys($groups));
+    $out['flies'] = ['kills' => $nMine, 'groups' => array_map(fn($g, $n) => ['id' => (int)$g, 'kind' => $gKind[$g], 'name' => $nm[(int)$g] ?? '', 'n' => $n,
+        'share' => $nMine ? round($n / $nMine * 100) : 0, 'pilots' => count($gPilots[$g] ?? [])], array_keys($groups), $groups)];
+    $out['totals'] = intel_totals($kind, $id);
     $out['threat'] = threat_profile($kind, $id, $private);
     // friends and enemies: groups they shoot most, and that shoot them most, came from tops(); the client already has those
     return $out;
+}
+
+/**
+ * Kills, losses and ISK either way over the last six calendar months, from the monthly totals (stat): read in one
+ * small query, whatever the size.
+ */
+function intel_totals(string $kind, int $id): ?array {
+    if (!isset(STAT_KIND[$kind])) return null;
+    $p = (int)gmdate('Y') * 12 + (int)gmdate('n') - 1;
+    $r = db_one('SELECT SUM(k) k, SUM(ki) ki, SUM(l) l, SUM(li) li, SUM(ks) ks, SUM(kf) kf FROM stat WHERE kind = ? AND eid = ? AND p > ?', [STAT_KIND[$kind], $id, $p - 6]);
+    if (!$r) return null;
+    $ki = (float)$r['ki']; $li = (float)$r['li'];
+    return ['kills' => (int)$r['k'], 'losses' => (int)$r['l'], 'iskKilled' => $ki, 'iskLost' => $li, 'solo' => (int)$r['ks'], 'final' => (int)$r['kf'],
+        'eff' => $ki + $li > 0 ? round($ki / ($ki + $li) * 100, 1) : null];
+}
+
+/**
+ * The rest of a pilot's picture, from the same newest 3000 kills (and their newest 1000 losses): who and what they
+ * shoot, the weapons they use, how often they land the final blow, and who kills them in what.
+ */
+function intel_pilot(array $c, array $sample, array $att, int $since, string $pub): array {
+    $me = array_flip($c['ids']);
+    $top = function (array $n, int $max) { arsort($n); return array_slice($n, 0, $max, true); };
+    $grp = fn($corp, $ally) => (int)$corp >= 98000000 || $ally ? (int)($ally ?: $corp) : 0;   // an alliance, or a player corp outside any
+    $gk = [];
+    // who they shoot: the victims' groups, pilots and ships
+    $vG = []; $vGisk = []; $vP = []; $vPc = []; $vS = []; $isk = 0;
+    foreach ($sample as $r) {
+        $isk += (float)$r['value'];
+        if ($g = $grp($r['v_corp'], $r['v_ally'])) { $vG[$g] = ($vG[$g] ?? 0) + 1; $vGisk[$g] = ($vGisk[$g] ?? 0) + (float)$r['value']; $gk[$g] = $r['v_ally'] ? 'alliance' : 'corporation'; }
+        if ($r['v_char']) { $vP[(int)$r['v_char']] = ($vP[(int)$r['v_char']] ?? 0) + 1; $vPc[(int)$r['v_char']] ??= (int)$r['v_corp']; }
+        $vS[(int)$r['ship_type_id']] = ($vS[(int)$r['ship_type_id']] ?? 0) + 1;
+    }
+    // their own rows on those kills: weapons, final blows, damage share
+    $wp = []; $fb = 0; $dmgMine = 0; $dmgAll = 0;
+    $dmgByKill = [];
+    foreach ($att as $a) $dmgByKill[$a['kill_id']] = ($dmgByKill[$a['kill_id']] ?? 0) + (int)$a['damage'];
+    foreach ($att as $a) {
+        if (!$a['char_id'] || !isset($me[(int)$a['char_id']])) continue;
+        if ($a['final_blow']) $fb++;
+        $w = (int)$a['weapon_type_id'];
+        if ($w && $w !== (int)$a['ship_type_id']) $wp[$w] = ($wp[$w] ?? 0) + 1;
+        $dmgMine += (int)$a['damage']; $dmgAll += $dmgByKill[$a['kill_id']] ?? 0;
+    }
+    // who kills them: their newest 1000 losses in the window
+    $cl = ent_since($c, $since);
+    [$lf, $lw] = inv_join($cl, 'losses');
+    $losses = db_all("SELECT k.id, k.ship_type_id, k.value, k.n_att FROM $lf WHERE $lw AND k.t >= ?$pub GROUP BY i.kid ORDER BY i.kid DESC LIMIT 1000", [$since]);
+    $lS = []; $lisk = 0;
+    foreach ($losses as $r) { $lS[(int)$r['ship_type_id']] = ($lS[(int)$r['ship_type_id']] ?? 0) + 1; $lisk += (float)$r['value']; }
+    $kG = []; $kP = []; $kPc = []; $kS = []; $seen = [];
+    foreach (att_rows(array_map(fn($r) => (int)$r['id'], $losses)) as $a) {
+        if (!$a['char_id']) continue;   // NPCs
+        $kid = (int)$a['kill_id'];
+        if ($g = $grp($a['corp_id'], $a['ally_id'])) if (!isset($seen["g$kid:$g"])) { $seen["g$kid:$g"] = 1; $kG[$g] = ($kG[$g] ?? 0) + 1; $gk[$g] = $a['ally_id'] ? 'alliance' : 'corporation'; }
+        $p = (int)$a['char_id'];
+        if (!isset($seen["p$kid:$p"])) { $seen["p$kid:$p"] = 1; $kP[$p] = ($kP[$p] ?? 0) + 1; $kPc[$p] ??= (int)$a['corp_id']; }
+        if ($a['ship_type_id']) $kS[(int)$a['ship_type_id']] = ($kS[(int)$a['ship_type_id']] ?? 0) + 1;
+    }
+    $vG = $top($vG, 10); $vP = $top($vP, 10); $vS = $top($vS, 8); $wp = $top($wp, 8);
+    $kG = $top($kG, 10); $kP = $top($kP, 10); $kS = $top($kS, 8); $lS = $top($lS, 8);
+    $nm = names_map(array_merge(array_keys($vG), array_keys($vP), array_keys($kG), array_keys($kP),
+        array_values(array_intersect_key($vPc, $vP)), array_values(array_intersect_key($kPc, $kP))));
+    $tm = types_map(array_merge(array_keys($vS), array_keys($wp), array_keys($kS), array_keys($lS)));
+    $gl = fn($a, $isk = []) => array_map(fn($g, $n) => ['id' => (int)$g, 'kind' => $gk[$g] ?? 'corporation', 'name' => $nm[(int)$g] ?? '', 'n' => $n] + (isset($isk[$g]) ? ['isk' => $isk[$g]] : []), array_keys($a), $a);
+    $pl = fn($a, $corp) => array_map(fn($p, $n) => ['id' => (int)$p, 'name' => $nm[(int)$p] ?? '', 'n' => $n, 'corp' => ent_ref($nm, $corp[$p] ?? 0)], array_keys($a), $a);
+    $tl = fn($a) => array_map(fn($t, $n) => ['id' => (int)$t, 'name' => $tm[(int)$t]['n'] ?? '', 'group' => $tm[(int)$t]['g'] ?? '', 'n' => $n], array_keys($a), $a);
+    $nK = count($sample);
+    return [
+        'shoots' => ['kills' => $nK, 'isk' => $isk, 'groups' => $gl($vG, $vGisk), 'pilots' => $pl($vP, $vPc), 'ships' => $tl($vS)],
+        'weapons' => $tl($wp),
+        'blows' => ['final' => $fb, 'kills' => $nK, 'dmg' => $dmgAll ? round($dmgMine / $dmgAll * 100) : null],
+        'killedBy' => ['losses' => count($losses), 'isk' => $lisk, 'groups' => $gl($kG), 'pilots' => $pl($kP, $kPc), 'ships' => $tl($kS), 'lost' => $tl($lS)],
+    ];
 }
 
 /** Busiest four-hour stretch of the day, as [start hour, share of activity]. */
