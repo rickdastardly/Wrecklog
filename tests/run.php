@@ -1502,13 +1502,42 @@ ok($e1 === 120 && $e2 === 0 && $e3 === 0 && $e4 === 0 && $e5 === 0 && $e6 === 0 
     && str_contains(file_get_contents("$root/public/assets/app.js"), "...(ME || BME ? {u: 1} : {})"),
     'Cloudflare may keep public answers for logged-out visitors only: never for anyone logged in (who ask at another address), never "me", never with a cookie');
 // Site admin can stop a stuck job: the request is carried out by the next job to start
-$jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
-file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 4000]));
+// (a stand-in for a sync that hangs: it holds sync.lock, as the real one does)
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('sync')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 4000, 'host' => gethostname()]));
 $jr = job_running(); job_stop_request('sync'); $jstopping = job_running()['sync']['stopping'] ?? false;
 job_stops(); usleep(300000); $jgone = !proc_get_status($jp)['running'];
 ok(($jr['sync']['pid'] ?? 0) === $jpid && $jstopping && $jgone && !isset(job_running()['sync']) && str_contains(file_get_contents("$root/src/jobs/sync.php"), "job_start('sync')")
     && str_contains(file_get_contents("$root/public/api.php"), "case 'admin_job'"), 'Site admin shows a stuck job running and can stop it (the next job to start ends it)');
 @proc_close($jp);
+// a record left by a job that was killed (or by a restart) never shows as running, even when its process id now
+// belongs to another process, or the record came from the other Docker container
+$jp = proc_open([PHP_BINARY, '-r', 'sleep(60);'], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 11 * 3600, 'host' => gethostname()]));
+file_put_contents(job_dir() . '/warm.json', json_encode(['pid' => 1, 'start' => time() - 2 * 3600, 'host' => 'another-container']));
+$jr = job_running();
+ok(!isset($jr['backup']) && !isset($jr['warm']) && !is_file(job_dir() . '/backup.json') && !is_file(job_dir() . '/warm.json'),
+    'a stale job record is cleared even when its process id is in use by another process or another container');
+proc_terminate($jp, 9); @proc_close($jp);
+// a stuck sync (twice its limit) is ended by the next job to start, without anyone pressing Stop
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('sync')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 2 * JOB_LIMIT['sync'] - 60, 'host' => gethostname()]));
+job_stops(); usleep(300000);
+ok(!proc_get_status($jp)['running'] && !isset(job_running()['sync']), 'a sync stuck for twice its limit is ended by the next job to start');
+@proc_close($jp);
+// a job started by another job doesn't keep that job's lock (the backup used to keep sync.lock for hours: no syncs meanwhile)
+if (PHP_OS_FAMILY !== 'Windows') {
+    $lk = fopen(job_lock_file('sync'), 'c'); flock($lk, LOCK_EX);
+    $probe = "$tmp/spawn-probe.php";
+    file_put_contents($probe, '<?php $h = fopen($argv[1], "c"); file_put_contents($argv[2], "started"); sleep(5);');
+    @unlink("$tmp/spawn-probe.out");
+    job_spawn([PHP_BINARY, $probe, job_lock_file('sync'), "$tmp/spawn-probe.out"], "$tmp/spawn-probe.err");
+    for ($i = 0; $i < 50 && !is_file("$tmp/spawn-probe.out"); $i++) usleep(100000);
+    flock($lk, LOCK_UN); fclose($lk);
+    ok(is_file("$tmp/spawn-probe.out") && !job_locked('sync'), 'a job started in its own process does not hold the lock of the job that started it');
+}
 echo "History import in parallel\n";
 // the same mails stored the usual way (A) and through a worker's chunk and the writer (B) come out the same
 $tpl = array_map(fn($r) => km_unpack($r), db_all('SELECT * FROM killmails WHERE id < 900000000 ORDER BY id LIMIT 40'));

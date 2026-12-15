@@ -972,10 +972,7 @@ function front_refresh_start(): void {
     if ($c && dt_import()) return;
     if ($c && $c['at'] > time() - 50) return;
     if (!function_exists('proc_open')) { front_refresh(); return; }
-    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
-    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/front.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
-    if (!is_resource($p)) front_refresh();   // left to run otherwise; it ends by itself
+    if (!job_spawn([PHP_BINARY, WL_ROOT . '/src/jobs/front.php'], WL_ROOT . '/data/logs/front-errors.log')) front_refresh();   // left to run otherwise; it ends by itself
 }
 /**
  * Refresh a cached answer in the background: the page that found it old serves the old one at once and leaves a note
@@ -1118,12 +1115,9 @@ function warm_wanted(): array {
 /** From the feed job: start the warm job when there are notes. */
 function warm_start(): void {
     if (!warm_wanted() || !function_exists('proc_open')) return;
-    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-    if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
     $php = php_cli();
     if ($php === null) return;   // the feed job starts it within a minute instead
-    $p = @proc_open([$php, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
-    unset($p);   // left to run; it ends by itself
+    job_spawn([$php, WL_ROOT . '/src/jobs/warm.php'], WL_ROOT . '/data/logs/front-errors.log');   // left to run; it ends by itself
 }
 function front_build(?int $total = null, ?array $prev = null): array {
     $d = $prev ?? [];
