@@ -1556,6 +1556,15 @@ if (PHP_OS_FAMILY !== 'Windows') {
     flock($lk, LOCK_UN); fclose($lk);
     ok(is_file("$tmp/spawn-probe.out") && !job_locked('sync'), 'a job started in its own process does not hold the lock of the job that started it');
 }
+$sj = file_get_contents("$root/src/jobs/sync.php");
+ok(strpos($sj, 'flock($lock, LOCK_UN); fclose($lock);') < strpos($sj, 'backup_auto();') && strpos($sj, 'backup_auto();') > strpos($sj, 'zkb_stats('),
+    'the sync job lets go of its lock before it starts the backup, and does nothing after (Windows hands a new process the lock as well)');
+$fj = file_get_contents("$root/src/jobs/feed.php"); $hj2 = file_get_contents("$root/src/jobs/history.php");
+$fe = strrpos($fj, 'feed_spawn_last($lock);');
+ok($fe && $fe < strrpos($fj, "keep_alive('feed');") && $fe < strrpos($fj, 'front_refresh_start();') && $fe < strrpos($fj, 'warm_start();')
+    && substr_count($fj, "keep_alive('feed');") === 2 && strpos($fj, 'feed_spawn_last($lock);', strpos($fj, 'dt_import()) {')) < strpos($fj, "keep_alive('feed');")
+    && strrpos($hj2, 'flock($lock, LOCK_UN);') < strpos($hj2, "keep_alive('history');"),
+    'the feed and history jobs let go of their locks before starting other jobs (a cache refresher holding feed.lock stopped the live feed on Windows)');
 echo "Jobs start each other (no one at the server)\n";
 $kc = $GLOBALS['WL_CFG']; $GLOBALS['WL_CFG']['keep_alive'] = false;   // nothing really started from the tests
 $kat = [kv_get('cron_sync_at', 0), kv_get('cron_feed_at', 0)];
