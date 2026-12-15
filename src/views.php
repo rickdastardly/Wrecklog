@@ -227,7 +227,8 @@ function entity_page(string $kind, int $id, ?array $u): ?array {
         'board' => null,
         'watching' => watching($u, $kind, $id),
     ];
-    if ($kind === 'corporation') $out['members'] = kv_get("corpinfo:$id")['members'] ?? null;
+    if ($kind === 'corporation') $out['members'] = corp_members($id);
+    if ($kind === 'alliance' && ($am = ally_members($id))) $out += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']];
     // anyone looked up gets their recent zKillboard history pulled in (boards backfill on their own), unless the full
     // history is stored here already (pulls_wanted)
     if (pulls_wanted() && (!$board || $board['backfill_done'])) $out['pull'] = pull_request($kind, $id);
@@ -1104,6 +1105,8 @@ function swr_prune(): void { db_q("DELETE FROM kv WHERE k LIKE 'swr:%'"); }
 /** The warm job: work one noted answer out again (the name of a note, as warm_wanted gives it). */
 function warm_one(string $what): bool {
     if (preg_match('/^fits-(\d{1,12})$/', $what, $m)) { hull_fits((int)$m[1], true); return true; }
+    if (preg_match('/^corpmem-(\d{1,12})$/', $what, $m)) { corp_members((int)$m[1]); return true; }
+    if (preg_match('/^allymem-(\d{1,12})$/', $what, $m)) { ally_members((int)$m[1]); return true; }
     return swr_fill(str_replace('-', ':', $what)) !== null;
 }
 /** The noted answers, oldest note first. */

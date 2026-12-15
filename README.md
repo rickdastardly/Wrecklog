@@ -27,8 +27,8 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
 - **Look anyone up.** Search finds pilots, corps, alliances, ships and systems, including partial names, through zKillboard's search for anyone not seen yet.
 - **Intel tab** on every pilot, corp and alliance page:
   - pilots: age, security status, corporation history, last seen (ship and system), how they fight (average gang size, solo, small gang, blob), when they're active (a weekday by hour heat map and their busiest four hours), ships flown, regions and their busiest systems, who they fly with most (pilots, and the corps and alliances outside their own), who they shoot most (corps and alliances with the ISK, pilots, ships), the weapons they use, final blows and their share of the damage, who kills them most and in what, the ships they lose, and their last six months in figures (kills, losses, ISK both ways, efficiency, solo kills)
-  - corps: founding date, members, CEO, tax rate, active pilots and alliance history
-  - alliances: founding date, executor and member corporations
+  - corps: founding date, members (as ESI gives them, checked hourly), CEO, tax rate, active pilots and alliance history
+  - alliances: founding date, members (every member corporation's pilots added up, counted again every 3 hours), executor and member corporations
   - corps and alliances: who they fly with, the other alliances and corps on their kills (outside their own) with how often and how many pilots
 - **Watchlist.** Press **Watch** on anyone. Their kills are kept for good, their history is pulled in, and the Watchlist page shows when each was last seen, kills and losses this week, and a combined activity feed. Each pilot's watchlist is private.
 - **Personal boards.** Start one from your own pilot page. Wrecklog pulls your history from zKillboard, then keeps it current from zKillboard's live feed.
