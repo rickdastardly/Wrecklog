@@ -330,6 +330,7 @@ button.it:hover{background:var(--hv)}
 .hrow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--row)}
 .hrow img{border:1px solid var(--ln2)}
 .clist{max-height:520px;overflow:auto}
+.fwg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
 .wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
 .wcard{background:linear-gradient(180deg,#0e141af2,#0a0f14f2);border:1px solid var(--ln);padding:12px;display:grid;gap:8px;font-size:0.875rem}
 .wcard .wl{display:flex;gap:10px;align-items:center;color:var(--ink)}.wcard .wl:hover{text-decoration:none}
@@ -337,7 +338,7 @@ button.it:hover{background:var(--hv)}
 .wcard .n{font:600 1rem/1.15 "Saira Semi Condensed",sans-serif;color:var(--hi)}
 .wcard .s{color:var(--dim);font-size:0.875rem}
 .wk{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.wk .btn{margin-left:auto;min-height:30px}
-@media(max-width:900px){.igrid{grid-template-columns:minmax(0,1fr)}.grid2.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.pullbox{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.fwg{grid-template-columns:minmax(0,1fr)}.igrid{grid-template-columns:minmax(0,1fr)}.grid2.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.pullbox{grid-template-columns:minmax(0,1fr)}}
 .grid2:not(.g4)>div:last-child:nth-child(odd){grid-column:1/-1}
 [hidden]{display:none!important}
 

@@ -75,9 +75,11 @@ const API_TTL = {front: 15, since: 60, my_week: 60, kill: 60, entity: 30, intel:
   calendar: 120, statbox: 60, campaigns: 30, campaign: 30, camp_kills: 30, wars: 60, war: 60, war_kills: 60, entity_wars: 60, compare: 60, trophies: 120,
   ranks: 60, battles: 30, battle: 30, where: 60, report: 120, search: 60, item: 120, fits: 120};
 const apiCache = new Map();
+const APIV = (() => { try { return new URL(document.currentScript.src).searchParams.get('v') || ''; } catch (e) { return ''; } })();
 async function api(a, p = {}) {
   // logged in: a different address from the logged-out one, so Cloudflare's shared copy (see EDGE_TTL in api.php) is never used for it
-  const q = new URLSearchParams({a, ...p, ...(ME || BME ? {u: 1} : {})}), key = q.toString(), ttl = API_TTL[a];
+  // v: this release's asset version, so a copy Cloudflare kept from before an update is never used after it
+  const q = new URLSearchParams({a, ...p, ...(ME || BME ? {u: 1} : {}), ...(APIV ? {v: APIV} : {})}), key = q.toString(), ttl = API_TTL[a];
   if (a === 'pull') apiCache.clear();
   if (ttl) { const c = apiCache.get(key); if (c && performance.now() - c.t < ttl * 1000) return JSON.parse(await c.p); }
   const go = (async () => {
@@ -1101,7 +1103,7 @@ async function viewEntity(kind, id, tab) {
   // ask for the side panels at the same time as the page itself (api() hands the same answer to their later calls)
   if (!acct) for (const a of ['statbox', 'calendar', 'facts', 'summary']) api(a, {kind, id}).catch(() => {});
   // Intel reads thousands of mails on a big corp or alliance: start it now, so the tab is ready when it's opened
-  if (kind === 'corporation' || kind === 'alliance') setTimeout(() => { if (location.hash.startsWith(`#/${kind}/${id}`)) api('intel', {kind, id}).catch(() => {}); }, 400);
+  if (kind === 'corporation' || kind === 'alliance') setTimeout(() => { if (ROUTE().startsWith(`/${kind}/${id}`)) api('intel', {kind, id}).catch(() => {}); }, 400);
   const e = acct ? await api('account') : await api('entity', {kind, id});
   if (acct) id = e.id;
   const b = e.board, z = e.zkb;
@@ -1227,7 +1229,7 @@ const hh = h => String(h).padStart(2, '0') + ':00';
 /** Corps and alliances: the other groups on their kills, outside their own. */
 function fliesWithHTML(f, kind) {
   const rows = f.groups.map((x, i) => `<a class="trow" href="#/${x.kind}/${x.id}" title="${x.kind === 'alliance' ? 'Alliance' : 'Corporation'}: on ${n0(x.n)} of their ${n0(f.kills)} kills (${x.share}%), ${n0(x.pilots)} pilots"><span class="r">${i + 1}</span>${im(pic[x.kind](x.id, 64), 32)}<span class="nm">${esc(x.name || String(x.id))} <span class="grp-ship">${n0(x.pilots)} pilot${x.pilots === 1 ? '' : 's'} · ${x.share}%</span></span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('');
-  return `<div class="pn"><div class="ph">Flies with · 180 days<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">outside their own ${kind === 'alliance' ? 'alliance' : 'corp and alliance'}</span></div>${rows || `<p class="empty">${f.kills ? `No one outside their own ${kind === 'alliance' ? 'alliance' : 'corp'} on their stored kills.` : 'No kills stored.'}</p>`}</div>`;
+  return `<div class="pn" style="margin-bottom:14px"><div class="ph">Flies with · 180 days<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">outside their own ${kind === 'alliance' ? 'alliance' : 'corp and alliance'}</span></div>${rows ? `<div class="fwg">${rows}</div>` : `<p class="empty">${f.kills ? `No one outside their own ${kind === 'alliance' ? 'alliance' : 'corp'} on their stored kills.` : 'No kills stored.'}</p>`}</div>`;
 }
 async function intelTab(host, kind, id, e) {
   host.innerHTML = '<p class="empty">Reading the record…</p>';
@@ -1251,9 +1253,10 @@ async function intelTab(host, kind, id, e) {
   const hist = d.history ? `<div class="pn" style="margin-top:14px"><div class="ph">${kind === 'character' ? 'Corporation history' : 'Alliance history'}${d.historyCount > d.history.length ? ` · latest ${d.history.length} of ${d.historyCount}` : ''}</div>${d.history.map(h => `<div class="hrow">${h.id ? im(pic[hk](h.id, 64), 28) : '<span></span>'}<div>${h.id ? ent(h, hk) : esc(h.name)}${h.npc ? ' <span class="sub">NPC corp</span>' : ''}<div class="sub">${tEVE(h.from).slice(0, 10)} – ${h.to ? tEVE(h.to).slice(0, 10) : 'now'}</div></div><span class="sub num">${span(h.from, h.to)}</span></div>`).join('')}</div>` : '';
   const side = d.associates
     ? `<div class="pn"><div class="ph">Flies with · 180 days</div>${d.associates.length ? d.associates.map((x, i) => `<a class="trow" href="#/character/${x.id}"><span class="r">${i + 1}</span>${im(pic.character(x.id, 64), 32)}<span class="nm">${esc(x.name)}${x.corp ? ` <span class="grp-ship">${esc(x.corp.name)}</span>` : ''}</span><span class="c num" title="Killmails together">${n0(x.n)}</span></a>`).join('') : '<p class="empty">No shared killmails stored.</p>'}</div>`
-    : d.flies ? fliesWithHTML(d.flies, kind) : '<div></div>';
-  const members = d.corps ? `<div class="pn" style="margin-top:14px"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '';
-  host.innerHTML = `${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
+    : d.corps ? `<div class="pn"><div class="ph">Member corporations · ${n0(d.corps.length)}</div><div class="clist">${d.corps.map(x => `<a class="trow" href="#/corporation/${x.id}"><span></span>${im(pic.corporation(x.id, 64), 32)}<span class="nm">${esc(x.name)}</span><span></span></a>`).join('')}</div></div>` : '<div></div>';
+  // corps and alliances: who they fly with leads the tab
+  const flies = d.flies ? fliesWithHTML(d.flies, kind) : '';
+  host.innerHTML = `${flies}${threatHTML(d.threat, kind)}<div class="pn"><div class="ph">Public record</div><div class="st"><div class="grid2 g4">${rec}</div></div></div>
    <div class="igrid">
     <div class="pn"><div class="ph">Last seen</div><div class="st">${L ? `<a class="lrow" href="#/kill/${L.kill}" style="border:0;padding:0">${L.ship ? shipImg(L.ship.id, 44) : '<span></span>'}<div><div class="n">${ago(L.t)}${L.ship ? ' · ' + esc(L.ship.name) : ''}</div><div class="s">${L.sys ? `<span style="color:${secC(L.sys.sec)}">${secT(L.sys.sec)}</span> ${esc(L.sys.name)}, ${esc(L.sys.region)} · ` : ''}${tEVE(L.t)}</div></div></a>` : '<p class="sub" style="margin:0">No killmails stored yet.</p>'}
      <h3>How they fight · 180 days</h3><div class="grid2">${g(G.kills ? n0(G.kills) : '0', 'Kills') + g(G.avg ?? '—', 'Average pilots on their kills') + g(pc(G.solo), 'Solo') + g(pc(G.small), '5 pilots or fewer') + g(pc(G.big), '30 pilots or more')}</div></div></div>
@@ -1265,7 +1268,7 @@ async function intelTab(host, kind, id, e) {
      <div class="ig">Regions</div>${d.regions.length ? d.regions.map(x => `<div class="trow" style="grid-template-columns:minmax(0,1fr) auto"><span class="nm">${esc(x.name)}</span><span class="c num">${n0(x.n)}</span></div>`).join('') : '<p class="empty">Nothing stored.</p>'}</div>
     ${side}
    </div>
-   ${members}${hist}
+   ${hist}
    <p class="sub">From CCP's public records and the killmails stored here. Looking someone up pulls their latest kills from zKillboard; watch them to keep everything.</p>`;
 }
 
