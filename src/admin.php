@@ -84,18 +84,18 @@ function admin_set_access(string $mode, string $list): array {
 /* ---------- the front page's sidebar: links to the owner's other projects and the Discord, set in Site admin › Sidebar ---------- */
 const SIDE_LINKS = [
     'skillsheet' => ['EVE-Skillsheet', 'Skill plans and character sheets', 'https://gurista.co.uk/eve-skillsheet'],
-    'sovmap'     => ['Sov map', 'Who holds what in null-sec', ''],
+    'sovmap'     => ['Sov map', 'Who holds what in null-sec', 'https://gurista.co.uk/sov-map/'],
     'guides'     => ['Guides', 'How-tos for new and old pilots', ''],
     'discord'    => ['Discord', 'Come and say hello', 'https://discord.gg/dJK6du9tsZ'],
 ];
-/** Every link with its saved address and whether it shows. A link with no address yet shows as "Coming soon". */
+/** Every link with its saved address (or its built-in one) and whether it shows. A link with no address at all shows as "Coming soon". */
 function side_links(): array {
     $saved = kv_get('side_links', []);
     $out = [];
     foreach (SIDE_LINKS as $k => [$label, $blurb, $def]) {
         $s = is_array($saved[$k] ?? null) ? $saved[$k] : [];
         $out[] = ['key' => $k, 'label' => $label, 'blurb' => $blurb,
-            'url' => array_key_exists('url', $s) ? (string)$s['url'] : $def, 'show' => (bool)($s['show'] ?? true)];
+            'url' => (string)($s['url'] ?? '') !== '' ? (string)$s['url'] : $def, 'show' => (bool)($s['show'] ?? true)];
     }
     return $out;
 }
