@@ -1231,6 +1231,19 @@ $meOut = (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKL
 $meJ = json_decode($meOut, true);
 ok(is_array($meJ) && ($meJ['version'] ?? 'x') === '' && !str_contains($meOut, WL_VERSION), "visitors aren't told the exact version (only the site admin is)");
 ok(is_array($meJ) && array_key_exists('csrf', $meJ) && array_key_exists('sso', $meJ) && ($meJ['site'] ?? '') !== '', "the page still gets its security token, the site name and the login switch (1.29.1 lost them to a stray comment: every change failed with 'Your session expired')");
+$apiGet = fn(array $g) => (string)shell_exec('cd ' . escapeshellarg("$root/public") . ' && WRECKLOG_CONFIG=' . escapeshellarg(getenv('WRECKLOG_CONFIG')) . ' WRECKLOG_FIXTURES=' . escapeshellarg(getenv('WRECKLOG_FIXTURES')) . ' php -r ' . escapeshellarg('$_GET = ' . var_export($g, true) . '; $_SERVER["REQUEST_METHOD"] = "GET"; include "api.php";') . ' 2>/dev/null');
+$rlKey = 'rl:read:' . substr(hash('sha256', 'ip'), 0, 24) . ':60:' . intdiv(time(), 60);
+kv_set($rlKey, 90);
+$heavy = $apiGet(['a' => 'search', 'q' => 'Rick']);
+ok(str_contains($heavy, 'a lot of pages in a minute') && is_array(json_decode($apiGet(['a' => 'me']), true)), "heavy pages are rate limited per visitor (90 a minute), light ones aren't");
+db_q('DELETE FROM kv WHERE k = ?', [$rlKey]);
+ok(!str_contains($apiGet(['a' => 'search', 'q' => 'Rick']), 'a lot of pages'), 'and under the limit they answer as usual');
+$dc = file_get_contents("$root/docker-compose.yml");
+ok(str_contains($dc, '- ./:/var/www/wrecklog:ro') && !str_contains($dc, 'env_file') && !preg_match('/^  TUNNEL_TOKEN/m', $dc) && str_contains(file_get_contents("$root/docker/entrypoint.sh"), 'if [ "$1" = "jobs" ]; then'),
+    "Docker: the web server gets the code read-only, only the jobs container installs updates, and the tunnel's token stays with the tunnel");
+foreach (['SITE_URL', 'EVE_CLIENT_SECRET', 'APP_KEY', 'OWNER_ID', 'UPDATE_REPO', 'CF_API_TOKEN'] as $ev) if (!str_contains($dc, "  $ev: \${{$ev}:-}")) ok(false, "docker-compose.yml hands $ev to the site");
+preg_match_all("/\\\$e\('([A-Z_]+)'/", file_get_contents("$root/src/config.docker.php"), $cm);
+ok(!array_diff(array_unique($cm[1]), array_map(fn($m) => $m, (preg_match_all('/^  ([A-Z_]+): \$\{/m', $dc, $dm) ? $dm[1] : []))), 'every setting config.docker.php reads is passed on by docker-compose.yml');
 ok(!preg_match('~//[^\n]*\'\w+\' =>~', file_get_contents("$root/public/api.php")), 'no API answer field sits behind a // comment on the same line');
 ok(!str_contains(file_get_contents("$root/public/index.php"), "\$v = WL_VERSION . '-'"), "asset addresses don't carry the version either");
 ok(!preg_match('~Microsoft|IIS|C:\\\\|wrecklog[/\\\\]public~i', file_get_contents("$root/public/404.html") . file_get_contents("$root/public/500.html")), 'the error pages say nothing about the server');
