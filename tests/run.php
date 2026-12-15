@@ -884,6 +884,9 @@ main_look_save(['scene' => 'theme']);
 ok(str_contains(file_get_contents("$root/public/index.php"), "['cb','hc','dense','rm','nosc']") && str_contains($scene, "classList.contains('nosc')") && str_contains($scene, "getAttribute('data-scene') || document.body.getAttribute('data-theme')")
     && str_contains(file_get_contents("$root/public/index.php"), 'data-scene="') && str_contains(file_get_contents("$root/public/assets/app.js"), "animTiles('wlsc'"),
     'each visitor picks their own animated scene, or none, in Display settings; a scene picked by name reaches scene.js');
+$appjs = file_get_contents("$root/public/assets/app.js");
+ok(str_contains($appjs, "dlg.addEventListener('close', dspSave)") && !str_contains($appjs, 'dspUndo') && str_contains($appjs, "if (th && e.target.value && sc === '') DSPSEL.scene = 'theme';"),
+    "a visitor's theme pick is kept however Display settings is closed (1.59.0 undid it on Done), and brings its own scene");
 ok(!array_filter(array_keys(THEMES), fn($t) => $t !== 'wrecklog' && !preg_match('/^      ' . $t . ': \{$/m', $scene)) && str_contains($scene, "classList.contains('thscene')")
     && is_file("$root/public/assets/fx/jump-drive.webp") && is_file("$root/public/assets/fx/CREDITS.txt") && str_contains(file_get_contents("$root/public/index.php"), 'https://images.ctfassets.net'),
     "every theme but Wrecklog's own has its backdrop, the effects keep their credit, and the page may load CCP's pictures");

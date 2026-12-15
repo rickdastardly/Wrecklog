@@ -2896,34 +2896,38 @@ const DSP_OPTS = [
   ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]]];
 /* each visitor's own theme and animated scene. Kept in cookies, so the server can check they may use them before it
    draws the page, and for a logged-in pilot on their login too (my_look in supporters.php), so they follow them to every
-   page, browser and board. Picking previews at once; Save keeps it. */
+   page, browser and board. Picking shows it at once; Save, Done or closing the panel keeps it (nothing is undone). */
 const ckGet = n => (document.cookie.match(new RegExp(`(?:^|;\\s*)${n}=([\\w-]+)`)) || [])[1] || '';
 const ckSet = (n, v) => { document.cookie = v ? `${n}=${v}; path=/; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}` : `${n}=; path=/; max-age=0; samesite=lax`; };
-let DSPSEL = {}, DSPWAS = null;   // the unsaved pick, and the page as it was before the preview
+let DSPSEL = {}, DSPWAS = null, DSPBUSY = false;   // the unsaved pick, and the page as it was before the preview
+const DSP_VARS = ['--bg', '--pa', '--ln', '--ac', '--pb', '--ln2', '--in', '--hv', '--ac2', '--g1', '--g2'];
 const dspMine = () => { const T = MYTH || {}; return T.mine || {theme: ckGet('wl_theme'), scene: ckGet('wl_scene') || (dspGet().nosc ? 'off' : '')}; };
 const dspPick = () => { const m = dspMine(); return {theme: DSPSEL.theme ?? m.theme, scene: DSPSEL.scene ?? m.scene}; };
 function dspPreview() {
   const T = MYTH; if (!T) return;
   const b = document.body, p = dspPick();
-  if (!DSPWAS) DSPWAS = {t: b.dataset.theme, c: b.className, sc: b.dataset.scene || '', nosc: document.documentElement.classList.contains('nosc')};
+  if (!DSPWAS) DSPWAS = {t: b.dataset.theme, c: b.className, sc: b.dataset.scene || '', nosc: document.documentElement.classList.contains('nosc'),
+    v: DSP_VARS.map(k => [k, b.style.getPropertyValue(k)])};
   const t = p.theme || T.siteTheme || DSPWAS.t; b.dataset.theme = t; themeFont(t);
+  // the site's own colours or accent sit on the page as inline colours: a theme of the visitor's own replaces them
+  // (as look_body does on the server), and Site default brings them back
+  DSPWAS.v.forEach(([k, v]) => { if (p.theme || !v) b.style.removeProperty(k); else b.style.setProperty(k, v); });
   // '' = as the site has it; 'off' = none; 'theme' = the theme's own; or one by name
   const s = p.scene === '' ? animPick(T.siteScene) : p.scene === 'off' ? '' : p.scene;
   b.classList.toggle('thscene', s !== ''); if (s && s !== 'theme') b.dataset.scene = s; else delete b.dataset.scene;
   if (p.scene !== '') document.documentElement.classList.remove('nosc'); else document.documentElement.classList.toggle('nosc', !!DSPWAS.nosc);
   sceneSync();
 }
-function dspUndo() {   // closed without saving: back to how the page was
-  if (!DSPWAS) return; const b = document.body;
-  b.dataset.theme = DSPWAS.t; b.className = DSPWAS.c; if (DSPWAS.sc) b.dataset.scene = DSPWAS.sc; else delete b.dataset.scene;
-  document.documentElement.classList.toggle('nosc', DSPWAS.nosc); themeFont(DSPWAS.t); DSPWAS = null; DSPSEL = {}; sceneSync();
-}
+/* Keep the pick: in this browser (cookies) and, logged in, on the pilot's login. Then the page is drawn again by the
+   server, which checks the pick (a locked theme stays off until it's unlocked) and brings the theme's fonts. */
 async function dspSave() {
-  const T = MYTH, p = dspPick(), m = $('#dspm');
-  if (T && T.login) { m.textContent = 'Saving…'; try { await post(HOSTED ? 'b_my_look' : 'my_look', p); } catch (x) { m.textContent = x.message; return; } }
+  if (DSPBUSY || (DSPSEL.theme === undefined && DSPSEL.scene === undefined)) return;
+  const T = MYTH, p = dspPick(), m = $('#dspm'), say = t => { if (m) m.textContent = t; };
+  DSPBUSY = true;
+  if (T && T.login) { say('Saving…'); try { await post(HOSTED ? 'b_my_look' : 'my_look', p); } catch (x) { DSPBUSY = false; say(x.message); const dlg = $('#dspd'); if (dlg && !dlg.open) dlg.showModal(); return; } }
   ckSet('wl_theme', p.theme); ckSet('wl_scene', p.scene);
   const d = dspGet(); if (d.nosc) { delete d.nosc; try { localStorage.setItem('wl-display', JSON.stringify(d)); } catch (x) {} }
-  DSPWAS = null; location.reload();   // the page head brings the theme's fonts, and the server checks the pick
+  say('Saved.'); location.reload();
 }
 function dspThemes() {
   const T = MYTH; if (!T) return '';
@@ -2967,7 +2971,14 @@ function openDisplay() {
     const sync = () => { const d = dspGet(); for (const [k] of DSP_OPTS) for (const r of $$(`input[name=${k}]`, dlg)) r.checked = (d[k] || '') === r.value; $('#dspl').value = d.lang || ''; $('#dspth').innerHTML = dspThemes(); $('#dspx').innerHTML = `<span>Example time:</span> <span translate="no">${tEVE(Date.now() / 1000)} ${TZ()}</span>`; };
     dlg.addEventListener('change', e => {
       if (!e.target.name) return;
-      if (e.target.name === 'wlth' || e.target.name === 'wlsc') { DSPSEL[e.target.name === 'wlth' ? 'theme' : 'scene'] = e.target.value; dspPreview(); sync(); return; }
+      if (e.target.name === 'wlth' || e.target.name === 'wlsc') {
+        const th = e.target.name === 'wlth', sc = dspPick().scene;
+        DSPSEL[th ? 'theme' : 'scene'] = e.target.value;
+        // a theme of their own brings its own animated scene, unless they picked another: the site's scene is often
+        // another faction's, which would hide the new theme; back to Site default, back to the site's scene
+        if (th && e.target.value && sc === '') DSPSEL.scene = 'theme';
+        if (th && !e.target.value && sc === 'theme') DSPSEL.scene = '';
+        dspPreview(); sync(); return; }
       const d = dspGet(), was = d.tz; if (e.target.value) d[e.target.name] = e.target.value; else delete d[e.target.name];
       try { localStorage.setItem('wl-display', JSON.stringify(d)); } catch (x) {}
       if (e.target.name === 'lang') { location.reload(); return; }   // the page head picks the words up again
@@ -2975,7 +2986,7 @@ function openDisplay() {
     });
     $('#dspr').onclick = () => { const lang = dspGet().lang; try { localStorage.removeItem('wl-display'); if (lang) localStorage.setItem('wl-display', JSON.stringify({lang})); } catch (x) {} const was = document.documentElement.dataset.tz; dspApply({}); sync(); if (was) route(); };
     dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); if (e.target.id === 'dsps') dspSave(); });
-    dlg.addEventListener('close', dspUndo);
+    dlg.addEventListener('close', dspSave);   // Done, Esc or a click outside keeps the pick too
     dlg.sync = sync;
   }
   dlg.sync(); dlg.showModal();
