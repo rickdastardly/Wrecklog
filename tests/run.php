@@ -1550,6 +1550,9 @@ if (PHP_OS_FAMILY !== 'Windows') {
     flock($lk, LOCK_UN); fclose($lk);
     ok(is_file("$tmp/spawn-probe.out") && !job_locked('sync'), 'a job started in its own process does not hold the lock of the job that started it');
 }
+$sj = file_get_contents("$root/src/jobs/sync.php");
+ok(strpos($sj, 'flock($lock, LOCK_UN); fclose($lock);') < strpos($sj, 'backup_auto();') && strpos($sj, 'backup_auto();') > strpos($sj, 'zkb_stats('),
+    'the sync job lets go of its lock before it starts the backup, and does nothing after (Windows hands a new process the lock as well)');
 echo "Jobs start each other (no one at the server)\n";
 $kc = $GLOBALS['WL_CFG']; $GLOBALS['WL_CFG']['keep_alive'] = false;   // nothing really started from the tests
 $kat = [kv_get('cron_sync_at', 0), kv_get('cron_feed_at', 0)];

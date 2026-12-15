@@ -51,9 +51,12 @@ if (!dt_import() && stat_ready()['ready'] && (int)kv_get('stat_rank_at', 0) < ti
 if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('VACUUM'); wl_log('sync: database compacted'); }
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
-// the nightly backup (it can take a while on a big database, so it comes last but one)
-if (!dt_import()) backup_auto();   // a backup reads the whole database: after the import, not during it. It runs in its own process
-
 // keep zKillboard summaries warm for boards
 foreach (db_all('SELECT kind, entity_id FROM boards') as $b) zkb_stats($b['kind'] === 'char' ? 'character' : 'corporation', (int)$b['entity_id']);
 if ($q || $stored) wl_log("sync: $q listed from ESI, $stored stored");
+
+// last, the nightly backup, in its own process. This job's lock is let go first: a process started from here gets a
+// copy of every file this one has open, the lock among them (on Windows as on Linux), and a backup holding sync.lock
+// kept every sync out for the hours it ran. A sync that starts meanwhile can't start a second backup (backup.lock).
+flock($lock, LOCK_UN); fclose($lock);
+if (!dt_import()) backup_auto();   // a backup reads the whole database: after the import, not during it
