@@ -986,14 +986,20 @@ function front_refresh_start(): void {
  * "fits:<ship>". A crawler walking ship pages leaves at most 200 notes.
  */
 function warm_dir(): string { return WL_ROOT . '/data/run/warm'; }
-function bg_refresh(string $what): bool {
+/**
+ * Note an answer for the warm job. $waiting: someone has a page open waiting on it (a big entity's first look), so it
+ * goes ahead of every refresh of an answer that's only old, is never turned away by a full list, and a note already
+ * there for it is moved up.
+ */
+function bg_refresh(string $what, bool $waiting = false): bool {
     if (!preg_match('/^[a-z]+(:[a-z]+)?(:\d{1,12}){1,4}$/', $what)) return false;
     $dir = warm_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $f = "$dir/" . str_replace(':', '-', $what) . '.want';
+    if (is_file($f)) { if ($waiting && @file_get_contents($f) !== 'wait') @file_put_contents($f, 'wait'); return false; }
     // member counts are quick (a few ESI calls), and a page header waits on them: they get room past the panels' 200
-    if (is_file($f) || count(glob("$dir/*.want") ?: []) >= (preg_match('/^(ally|corp)mem:/', $what) ? 400 : 200)) return false;
-    return @touch($f);
+    if (!$waiting && count(glob("$dir/*.want") ?: []) >= (preg_match('/^(ally|corp)mem:/', $what) ? 400 : 200)) return false;
+    return $waiting ? @file_put_contents($f, 'wait') !== false : @touch($f);
 }
 /**
  * The heavy panels of pilot, corp and alliance pages (Intel, Top, the calendar, the member leaderboard, battles, the
@@ -1054,7 +1060,7 @@ function swr(string $p, string $kind, int $id, int $x, bool $pv) {
         if (bg_refresh($what)) warm_now();   // already noted: the warm job is on it, so this page starts nothing
         return $c['d'];
     }
-    if ($web && function_exists('proc_open') && swr_big($kind, $id)) { bg_refresh($what); warm_now(); return ['pending' => true]; }
+    if ($web && function_exists('proc_open') && swr_big($kind, $id)) { bg_refresh($what, true); warm_now(); return ['pending' => true]; }
     return swr_fill($what);
 }
 /**
@@ -1115,12 +1121,14 @@ function warm_one(string $what): bool {
     if (preg_match('/^allymem-(\d{1,12})$/', $what, $m)) { ally_members((int)$m[1]); return true; }
     return swr_fill(str_replace('-', ':', $what)) !== null;
 }
-/** The noted answers, oldest note first. */
+/** The noted answers: member counts, then what a page is waiting on, then the rest, oldest note first in each. */
 function warm_wanted(): array {
     $fs = glob(warm_dir() . '/*.want') ?: [];
-    // member counts first: they take seconds, where a big alliance's panels can take minutes
-    $mem = fn($f) => preg_match('/^(ally|corp)mem-/', basename($f)) ? 0 : 1;
-    usort($fs, fn($a, $b) => $mem($a) <=> $mem($b) ?: (int)@filemtime($a) <=> (int)@filemtime($b));
+    // member counts first: they take seconds, where a big alliance's panels can take minutes. Then a page that's
+    // waiting (bg_refresh $waiting): before, a first look went behind up to 200 refreshes the sync job had noted
+    // for the busiest corps and alliances, and the page gave up first
+    $rank = []; foreach ($fs as $f) $rank[$f] = preg_match('/^(ally|corp)mem-/', basename($f)) ? 0 : (@filesize($f) ? 1 : 2);
+    usort($fs, fn($a, $b) => $rank[$a] <=> $rank[$b] ?: (int)@filemtime($a) <=> (int)@filemtime($b));
     return array_map(fn($f) => basename($f, '.want'), $fs);
 }
 /** From the feed job: start the warm job when there are notes. */

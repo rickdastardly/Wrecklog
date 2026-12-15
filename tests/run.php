@@ -203,6 +203,10 @@ $ic = intel('corporation', 98665672, true);
 ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record and alliance history');
 ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['groups']) && !isset($ic['weapons']) && !in_array(98665672, array_column($ic['shoots']['groups'], 'id'), true) && !in_array(98665672, array_column($ic['killedBy']['groups'], 'id'), true),
     "a corp's Intel says who they shoot most and who kills them most, never counting their own pilots (" . count($ic['shoots']['pilots']) . ' pilots shot, ' . count($ic['killedBy']['pilots']) . ' killers)');
+db_q("DELETE FROM kv WHERE k = 'allymem:99003214'"); @unlink(warm_dir() . '/allymem-99003214.want');
+$ia = intel('alliance', 99003214, false);
+ok(!isset($ia['record']['members']) && is_file(warm_dir() . '/allymem-99003214.want') && kv_get('allymem:99003214') === null, "an alliance's Intel never counts its members itself: it leaves that to the warm job (hundreds of ESI calls held up every Intel behind it)");
+warm_one('allymem-99003214'); @unlink(warm_dir() . '/allymem-99003214.want');
 $ia = intel('alliance', 99003214, false);
 ok(isset($ia['shoots'], $ia['killedBy']) && !in_array(99003214, array_column($ia['shoots']['groups'], 'id'), true) && !in_array(99003214, array_column($ia['killedBy']['groups'], 'id'), true), "an alliance's Intel says who they shoot and who kills them, outside the alliance");
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 27, 'alliance member corps: the list from ESI, the count from DOTLAN');
@@ -222,6 +226,14 @@ $ww = warm_wanted(); $wa = array_search('allymem-99003214', $ww, true); $wi = ar
 $wm = array_map(fn($w) => (int)!preg_match('/^(ally|corp)mem-/', $w), $ww);
 ok($wa !== false && $wi !== false && $wa < $wi && $wm === array_values(array_merge(array_filter($wm, fn($x) => !$x), array_filter($wm))), 'and does member counts before the heavy panels (' . implode(', ', array_slice($ww, 0, 4)) . ')');
 @unlink(warm_dir() . '/intel-alliance-1-0-0.want'); @unlink(warm_dir() . '/allymem-99003214.want');
+// a page waiting on a first look goes ahead of old answers, and a full list never turns it away
+for ($i = 0; $i < 200; $i++) { bg_refresh("tops:alliance:" . (1000 + $i) . ":0:0"); touch(warm_dir() . '/tops-alliance-' . (1000 + $i) . '-0-0.want', time() - 900 + $i); }
+ok(!bg_refresh('intel:character:5:0:0') && bg_refresh('intel:character:6:0:0', true) && bg_refresh('corpmem:7'), 'a full list turns away refreshes, but never a page that is waiting');
+bg_refresh('tops:alliance:1150:0:0', true); @touch(warm_dir() . '/zz.want');
+$ww = warm_wanted();
+$w3 = array_slice($ww, 1, 2); sort($w3);
+ok($ww[0] === 'corpmem-7' && $w3 === ['intel-character-6-0-0', 'tops-alliance-1150-0-0'] && $ww[3] === 'tops-alliance-1000-0-0', 'member counts first, then what pages wait on (a note already there is moved up), then the rest: ' . implode(', ', array_slice($ww, 0, 4)));
+foreach (glob(warm_dir() . '/*.want') ?: [] as $f) unlink($f);
 $esb = esi_many(['a' => '/corporations/98665672', 'b' => '/corporations/1']);
 ok(($esb['a']['member_count'] ?? 0) === 42 && $esb['b'] === null, 'esi_many asks ESI for several at once, null for ones it has no answer for');
 $okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
@@ -654,6 +666,7 @@ ok(alerts_get($u)['webhook'] === '', 'alerts off');
 foreach (array_column(db_all('SELECT ship_type_id FROM killmails GROUP BY ship_type_id ORDER BY COUNT(*) DESC LIMIT 6'), 'ship_type_id') as $hull) { $hf = hull_fits((int)$hull); if ($hf['n']) break; }
 ok($hf['n'] > 0 && count($hf['slots']) > 0 && count($hf['fits']) > 0 && $hf['fits'][0]['kill'] > 0, "common fits for hull $hull from {$hf['n']} losses");
 kv_set("fits:$hull", ['at' => time() - 7 * 3600, 'd' => ['n' => -1, 'slots' => [], 'fits' => []]]);
+foreach (glob(warm_dir() . '/*.want') ?: [] as $f) unlink($f);   // notes earlier pages left (member counts Intel asked for)
 bg_refresh("fits:$hull"); bg_refresh("fits:$hull"); bg_refresh('fits:x; rm -rf /');
 ok(warm_wanted() === ["fits-$hull"], 'an old answer leaves one note to work it out again (and nothing odd gets in)');
 shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
