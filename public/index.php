@@ -147,7 +147,8 @@ var wf=document.getElementById('wlfont');if(wf){var fl=document.createElement('l
    <a href="#/corp" data-v="corp" hidden id="nav-corp">Corp board</a>
    <a href="#/watch" data-v="watch" hidden id="nav-watch">Watchlist</a>
   </nav>
-  <div class="srch" role="search"><input id="sq" type="search" placeholder="Search pilots, corps, alliances, ships, systems" aria-label="Search" autocomplete="off"><div class="sres" id="sres" hidden></div></div>
+  <div class="srch" role="search"><input id="sq" type="search" placeholder="Search pilots, corps, alliances, ships, systems" aria-label="Search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"><button class="scx" type="button">Cancel</button><div class="sres" id="sres" hidden></div></div>
+  <button class="sbtn" type="button" aria-label="Search" title="Search"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
   <div class="clock" aria-label="EVE time">EVE <b id="clk">--:--</b></div>
   <button class="dspbtn" type="button" data-dsp aria-haspopup="dialog" title="Display settings: text size, colours, contrast, times"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg><span class="vh">Display settings</span></button>
   <div id="acct"><?php if ($hp): ?><a class="btn" href="<?= htmlspecialchars($hp['main']) ?>/#/<?= $hp['kind'] ?>/<?= $hp['id'] ?>">Full page on <?= $brand ?></a><?php endif ?></div>

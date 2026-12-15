@@ -2665,7 +2665,7 @@ function drawAlerts(a) {
 async function viewSearch(q) {
   const term = (q.get('q') || '').trim();
   main().innerHTML = `<div class="wrap"><div class="khead"><div><h1>Search</h1><div class="sub">Pilots, corporations, alliances, ships, items and systems. Partial names work; anyone not seen here yet is found through zKillboard.</div></div></div>
-   <form class="pn form" id="sform" style="max-width:none" role="search"><label>Name<input type="text" name="q" value="${esc(term)}" placeholder="At least 3 letters" autocomplete="off" required minlength="2"></label><div><button class="btn pri" type="submit">Search</button></div></form><div id="sout" style="margin-top:14px"></div></div>`;
+   <form class="pn form" id="sform" style="max-width:none" role="search"><label>Name<input type="text" name="q" value="${esc(term)}" placeholder="At least 2 letters" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" required minlength="2"></label><div><button class="btn pri" type="submit">Search</button></div></form><div id="sout" style="margin-top:14px"></div></div>`;
   $('#sform').onsubmit = ev => { ev.preventDefault(); goTo('#/search?q=' + encodeURIComponent(ev.target.q.value.trim())); };
   if (!term) return;
   $('#sout').innerHTML = '<p class="empty">Searching…</p>';
@@ -2689,7 +2689,7 @@ function drawAcct() {
   $('#nav-me').hidden = !ME; $('#nav-watch').hidden = !ME; $('#nav-corp').hidden = true;
   const gk = $('#nav-getkb'); if (gk) gk.hidden = !HOSTED_ON || !!HOSTED || !!ME;
   if (HOSTED) { drawBoardAcct(a); return; }
-  if (!ME) { a.innerHTML = ssoBtn(); return; }
+  if (!ME) { a.innerHTML = ssoBtn() + (SSO ? `<a class="btn slog" href="${loginHref()}">Log in</a>` : ''); return; }
   a.innerHTML = `<div class="menu"><button class="who btn" type="button" aria-expanded="false" style="padding:0 8px 0 0;min-height:40px">${im(pic.character(ME.id, 64), 34)}<span style="text-align:left"><span class="n" style="display:block">${esc(ME.name)}</span><span class="m">${esc(ME.corp?.name || '')}</span></span></button>
    <div hidden><div class="mhead"><b>${esc(ME.name)}</b><span>${esc(ME.corp?.name || '')}</span></div><a href="#/me">My board${ME.alts ? ` · ${ME.alts + 1} characters` : ''}</a><a href="#/character/${ME.id}">${esc(ME.name)}'s page</a>${ME.corp && ME.corp.id >= 98000000 ? `<a href="#/corporation/${ME.corp.id}">Corp board</a>` : ''}${(ME.corps || []).filter(c => c.id !== ME.corp?.id).map(c => `<a href="#/corporation/${c.id}">${esc(c.name)}</a>`).join('')}${HOSTED_ON ? '<a href="#/getkb">Get a killboard</a>' : ''}<a href="#/watch">Watchlist</a><a href="#/campaigns">Campaigns</a><a href="#/me/characters">Characters</a><a href="#/add">Add a killmail</a>${ME.admin ? `<a href="#/admin">Site admin${ME.waiting ? ` <span class="admwait">${ME.waiting} waiting</span>` : ''}</a>` : ''}<div class="sep"></div>
    <a href="login.php?as=pilot">${ME.sync ? 'Killmail sync is on' : 'Allow killmail sync'}</a><a href="login.php?as=director">Director: sync corp killmails</a><a href="login.php?alt=1">Add a character</a><div class="sep"></div>
@@ -2704,17 +2704,44 @@ async function loadMe() {
   drawAcct();
 }
 
-/* ---------- search ---------- */
+/* ---------- search ----------
+   computers: a dropdown under the box. Phones (1.60.2): a magnifier in the header opens search over the whole screen,
+   with big rows, the keyboard's Search key going to every result, and Cancel to close it. */
 {
-  const inp = $('#sq'), box = $('#sres'); let t = null, rows = [], on = -1, seq = 0;
-  const go = r => { box.hidden = true; inp.value = ''; inp.blur(); goTo(`#/${r.cat}/${r.id}`); };
-  const draw = () => { box.innerHTML = rows.length ? rows.map((r, i) => `<a href="#/${r.cat}/${r.id}" class="${i === on ? 'on' : ''}">${r.cat === 'ship' || r.cat === 'item' ? im(pic.icon(r.id, 64), 32) : r.cat === 'system' ? '<span></span>' : im(pic[r.cat](r.id, 64), 32)}<span>${esc(r.name)}</span><span class="c">${r.cat}</span></a>`).join('') : '<p class="empty" style="margin:0">No matches yet. Press Enter to search zKillboard too.</p>'; box.hidden = false; };
-  inp.addEventListener('input', () => { clearTimeout(t); const q = inp.value.trim(); if (q.length < 2) { box.hidden = true; return; } t = setTimeout(async () => { const my = ++seq; try { const r = await api('search', {q}); if (my !== seq) return; rows = r.results; on = -1; draw(); } catch (e) {} }, 220); });
+  const inp = $('#sq'), box = $('#sres'), html = document.documentElement, phone = matchMedia('(max-width:600px)');
+  let t = null, rows = [], on = -1, seq = 0, busy = false;
+  const CAT = {character: 'Pilot', corporation: 'Corporation', alliance: 'Alliance', ship: 'Ship', item: 'Item', system: 'System'};
+  const isOpen = () => html.classList.contains('sopen');
+  const ph = inp.placeholder;
+  const open = () => { html.classList.add('sopen'); inp.placeholder = 'Name of a pilot, corp, ship…'; inp.focus(); draw(); };
+  const close = () => { html.classList.remove('sopen'); inp.placeholder = ph; box.hidden = true; inp.value = ''; rows = []; on = -1; inp.blur(); };
+  const all = q => goTo('#/search?q=' + encodeURIComponent(q));
+  const go = r => { close(); goTo(`#/${r.cat}/${r.id}`); };
+  const draw = () => {
+    const q = inp.value.trim();
+    if (q.length < 2) { if (isOpen()) { box.innerHTML = '<p class="empty shint">Pilots, corporations, alliances, ships, items and systems. Type two letters or more.</p>'; box.hidden = false; } else box.hidden = true; return; }
+    const list = rows.map((r, i) => `<a href="#/${r.cat}/${r.id}" class="${i === on ? 'on' : ''}">${r.cat === 'ship' || r.cat === 'item' ? im(pic.icon(r.id, 64), 32) : r.cat === 'system' ? '<span class="sic"></span>' : im(pic[r.cat](r.id, 64), 32)}<span class="n">${esc(r.name)}</span><span class="c">${CAT[r.cat] || esc(r.cat)}</span></a>`).join('');
+    box.innerHTML = (rows.length ? list : `<p class="empty" style="margin:0">${busy ? 'Searching…' : 'No matches yet.'}</p>`) + `<a class="sall" href="#/search?q=${encodeURIComponent(q)}">See all results for “${esc(q)}”${rows.length ? '' : ', zKillboard included'}</a>`;
+    box.hidden = false;
+  };
+  inp.addEventListener('input', () => {
+    clearTimeout(t); const q = inp.value.trim(); ++seq;
+    if (q.length < 2) { rows = []; busy = false; draw(); return; }
+    busy = true; if (!rows.length) draw();
+    t = setTimeout(async () => { const my = ++seq; try { const r = await api('search', {q}); if (my !== seq) return; rows = r.results; on = -1; busy = false; draw(); } catch (e) { if (my === seq) { busy = false; draw(); } } }, 220);
+  });
+  inp.addEventListener('focus', () => { if (inp.value.trim().length >= 2) draw(); });
   inp.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && (box.hidden || on < 0) && inp.value.trim().length >= 2) { const q = inp.value.trim(); box.hidden = true; inp.value = ''; inp.blur(); goTo('#/search?q=' + encodeURIComponent(q)); e.preventDefault(); return; }
-    if (box.hidden) return; if (e.key === 'ArrowDown') { on = Math.min(rows.length - 1, on + 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { on = Math.max(0, on - 1); draw(); e.preventDefault(); } else if (e.key === 'Enter' && on >= 0 && rows[on]) { go(rows[on]); e.preventDefault(); } else if (e.key === 'Escape') box.hidden = true; });
-  box.addEventListener('click', e => { if (e.target.closest('a')) { box.hidden = true; inp.value = ''; } });
-  document.addEventListener('click', e => { if (!e.target.closest('.srch')) box.hidden = true; });
+    if (e.key === 'Enter' && (box.hidden || on < 0) && inp.value.trim().length >= 2) { const q = inp.value.trim(); close(); all(q); e.preventDefault(); return; }
+    if (e.key === 'Escape') { if (isOpen()) close(); else box.hidden = true; return; }
+    if (box.hidden) return; if (e.key === 'ArrowDown') { on = Math.min(rows.length - 1, on + 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { on = Math.max(0, on - 1); draw(); e.preventDefault(); } else if (e.key === 'Enter' && on >= 0 && rows[on]) { go(rows[on]); e.preventDefault(); } });
+  box.addEventListener('click', e => { if (e.target.closest('a')) close(); });
+  $('.sbtn').addEventListener('click', open);
+  $('.scx').addEventListener('click', close);
+  document.addEventListener('click', e => { if (!e.target.closest('.srch') && !e.target.closest('.sbtn')) box.hidden = true; });
+  // turning a phone sideways past the breakpoint: no full-screen search left behind
+  phone.addEventListener('change', () => { if (!phone.matches && isOpen()) { html.classList.remove('sopen'); inp.blur(); } });
+  window.openSearch = () => phone.matches ? open() : inp.focus();
 }
 
 /* ---------- router ---------- */
@@ -3070,7 +3097,7 @@ document.addEventListener('click', e => {
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
   const rows = () => $$('.kl .krow'), at = () => rows().indexOf(document.activeElement);
-  if (e.key === '/') { e.preventDefault(); $('#sq').focus(); }
+  if (e.key === '/') { e.preventDefault(); openSearch(); }
   else if (e.key === 'j' || e.key === 'k') { const r = rows(); if (!r.length) return; const i = Math.max(0, Math.min(r.length - 1, at() + (e.key === 'j' ? 1 : -1))); r[i].focus(); r[i].scrollIntoView({block: 'nearest'}); }
   else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && cur) { const a = $(e.key === 'ArrowLeft' ? '#k-prev' : '#k-next'); if (a) goTo(a.getAttribute('href')); }
   else if (e.key === '?') {
