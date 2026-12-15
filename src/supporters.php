@@ -31,7 +31,7 @@ const THEME_FONTS = [
     'triglavian' => 'family=Jura:wght@400;600&family=Tektur:wght@400;600',
     'photon' => 'family=Barlow+Semi+Condensed:wght@500;600;700',
 ];
-const THEME_COOKIE = 'wl_theme';
+const THEME_COOKIE = 'wl_theme', SCENE_COOKIE = 'wl_scene';
 
 function theme_locked(string $t): bool { return isset(THEMES[$t]) && !in_array($t, THEMES_FREE, true); }
 function theme_ok(string $t, ?array $u): bool { return isset(THEMES[$t]) && (!theme_locked($t) || user_supporter($u)); }
@@ -70,17 +70,48 @@ function support_how(): string {
     return $t && $t['name'] !== '' ? "Give $isk in game to {$t['name']} to unlock every theme." : "Ask the site admin how to unlock every theme.";
 }
 
+/*
+ * A visitor's own look, from Display settings: a theme, and an animated scene ('' = the site's, 'theme' = their theme's
+ * own, 'off', or one by name). Saved in this browser (cookies), and for a logged-in pilot on their login too, so it follows
+ * them to every page, every browser and every board. A saved login wins over the cookies.
+ */
+function my_look_key(array $u): string { return 'vlook:' . (int)($u['main_id'] ?: $u['character_id']); }
+function my_look(?array $u): ?array {
+    if (!$u) return null;
+    $l = kv_get(my_look_key($u));
+    return is_array($l) ? ['theme' => (string)($l['theme'] ?? ''), 'scene' => (string)($l['scene'] ?? '')] : null;
+}
+function my_scene_ok(string $s, ?array $u): bool { return in_array($s, ['', 'theme', 'off'], true) || (isset(ANIM_ART[$s]) && (!theme_locked($s) || user_supporter($u))); }
+/** Save a pilot's own look on their login. Locked themes and scenes only once they've unlocked them. */
+function my_look_save(array $u, array $in): array {
+    $t = (string)($in['theme'] ?? ''); $s = (string)($in['scene'] ?? '');
+    if ($t !== '' && !theme_ok($t, $u)) throw new RuntimeException(isset(THEMES[$t]) ? THEMES[$t] . ' is a supporter theme. ' . support_how() : 'Unknown theme.');
+    if (!my_scene_ok($s, $u)) throw new RuntimeException(isset(ANIM_ART[$s]) ? (THEMES[$s] ?? $s) . "'s scene is for supporters. " . support_how() : 'Unknown scene.');
+    $l = ['theme' => $t, 'scene' => $s];
+    kv_set(my_look_key($u), $l);
+    return $l;
+}
+
 /** The theme this visitor picked for themselves in Display settings, if they may use it. */
 function viewer_theme(?array $u): ?string {
-    $t = (string)($_COOKIE[THEME_COOKIE] ?? '');
+    $m = my_look($u);
+    $t = $m ? $m['theme'] : (string)($_COOKIE[THEME_COOKIE] ?? '');
     return $t !== '' && theme_ok($t, $u) ? $t : null;
+}
+/** The animated scene this visitor picked: null for the site's own, '' for none, 'theme' or a scene's key. */
+function viewer_scene(?array $u): ?string {
+    $m = my_look($u);
+    $s = $m ? $m['scene'] : (string)($_COOKIE[SCENE_COOKIE] ?? '');
+    if ($s === '' || !my_scene_ok($s, $u)) return null;
+    return $s === 'off' ? '' : $s;
 }
 
 /** What Display settings needs to offer themes: the list, which are free, and whether this pilot has unlocked the rest. */
 function theme_choices(?array $u): array {
     $t = donate_target();
     return ['list' => THEMES, 'free' => THEMES_FREE, 'unlocked' => user_supporter($u), 'fonts' => THEME_FONTS,
-        'isk' => SUPPORT_ISK, 'to' => $t ? $t['name'] : '', 'toId' => $t ? $t['id'] : 0, 'wallet' => (bool)kv_get('donate_char', 0)];
+        'isk' => SUPPORT_ISK, 'to' => $t ? $t['name'] : '', 'toId' => $t ? $t['id'] : 0, 'wallet' => (bool)kv_get('donate_char', 0),
+        'anim' => anim_list(), 'mine' => my_look($u), 'login' => (bool)$u];
 }
 
 /* ---------- donations, read from the donation character's wallet journal ---------- */

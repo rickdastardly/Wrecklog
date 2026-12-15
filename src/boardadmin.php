@@ -153,6 +153,8 @@ function site_save(array $s, ?array $v, array $in): array {
     // theme, accent, own colours and background: checked by the same rules as the main site's (looks.php)
     if (isset($in['theme'], THEMES[(string)$in['theme']]) && (string)$in['theme'] !== $cur['theme'] && !theme_ok((string)$in['theme'], $v))
         throw new RuntimeException(THEMES[(string)$in['theme']] . ' is a supporter theme. ' . support_how());
+    if (isset($in['scene']) && is_string($in['scene']) && isset(ANIM_ART[$in['scene']]) && $in['scene'] !== $cur['scene'] && !theme_ok($in['scene'], $v))
+        throw new RuntimeException(THEMES[$in['scene']] . "'s scene is for supporters. " . support_how());
     [$look, $lch] = look_apply(['theme' => $cur['theme'], 'accent' => $cur['accent'], 'custom' => $cur['custom'], 'bg' => $cur['bg'], 'scene' => $cur['scene']], array_intersect_key($in, array_flip(['theme', 'accent', 'custom', 'bg', 'scene'])));
     foreach ($look as $lk => $lv) $set[$lk] = $lv;
     array_push($changed, ...$lch);
