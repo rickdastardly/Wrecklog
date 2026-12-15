@@ -39,7 +39,7 @@ function init(el){host=el;
  requestAnimationFrame(loop);return true}
 function size(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
 
-/* marker for an approximate hardpoint: a flat ring and a soft glow */
+/* marker for a hardpoint: a flat ring and a soft glow */
 function marker(){const g=new THREE.Group();
  const ring=new THREE.Mesh(new THREE.TorusGeometry(L*.022,L*.0035,8,32),new THREE.MeshBasicMaterial({color:0x8fd8f2,transparent:true,opacity:.55,toneMapped:false}));ring.rotation.x=Math.PI/2;g.add(ring);
  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(),color:0x5fb4d6,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:.5}));sp.scale.setScalar(L*.06);g.add(sp);
@@ -53,31 +53,55 @@ function polish(root,r){const an=Math.min(16,r.capabilities.getMaxAnisotropy?.()
    if('envMapIntensity' in m)m.envMapIntensity=1.15
    if(m.emissiveMap||(m.emissive&&m.emissive.getHex()))m.emissiveIntensity=(m.emissiveIntensity||1)*1.8
    m.needsUpdate=true}})}
-function place(root,n){polish(root,R)
-
+/* where each wanted mount is: CCP's turret locators for this hull (from hardpoints.php), in the hull's own model space.
+   The glTF conversion may have turned the axes, so each way the model could have been turned is tried, and the one that
+   puts the locators on the hull's surface wins. If none does, there are no markers at all: better none than made up. */
+let hpInfo={ok:false,why:''};
+function place(root,spec){polish(root,R)
  root.scale.set(1,1,1);root.position.set(0,0,0);root.updateMatrixWorld(true);
  ship=new THREE.Group();const box=new THREE.Box3().setFromObject(root),sz=box.getSize(V(0,0,0)),c=box.getCenter(V(0,0,0));
  const k=L/Math.max(sz.x,sz.y,sz.z);root.scale.multiplyScalar(k);root.position.sub(c).multiplyScalar(k);ship.add(root);scene.add(ship);ship.updateMatrixWorld(true);
- const s=sz.multiplyScalar(k),ax=s.x>=s.z?'x':'z',len=Math.max(s.x,s.z);
+ const s=sz.multiplyScalar(k);
  HOME=HDIR.clone().multiplyScalar(s.length()/2/Math.sin(16*Math.PI/180)*.98);
  const meshes=[];root.traverse(o=>{if(o.isMesh){meshes.push(o);o.frustumCulled=false}});
- const ray=new THREE.Raycaster();marks=[];
- const cand=[];for(let j=0;j<=48;j++){const a=(j/48-.5)*len*.92,o=ax==='x'?V(a,L*2,0):V(0,L*2,a);ray.set(o,V(0,-1,0));const h=ray.intersectObjects(meshes,false)[0];if(h)cand.push(h.point.clone())}
- if(!cand.length)return;const lo=Math.floor(cand.length*.12),hiI=Math.max(lo,Math.ceil(cand.length*.88)-1);
- for(let i=0;i<n;i++){const q=cand[Math.round(lo+(hiI-lo)*(n<2?.5:i/(n-1)))];const m=marker();m.position.set(q.x,q.y+L*.006,q.z);ship.add(m);marks.push(m)}}
+ marks=[];hpInfo={ok:false,why:spec.hp?'':(spec.why||'')};
+ const want=spec.mounts||[],hp=spec.hp;if(!hp||!want.length)return;
+ const nums=Object.keys(hp).map(Number).sort((a,b)=>a-b),all=nums.flatMap(n=>hp[n]);if(!all.length){hpInfo.why='no turret mounts on this hull';return}
+ // points on the hull, in ship space
+ const pts=[];for(const m of meshes){const a=m.geometry&&m.geometry.attributes.position;if(!a)continue;const st=Math.max(1,Math.floor(a.count/4000));
+  for(let i=0;i<a.count;i+=st)pts.push(V(0,0,0).fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld))}
+ if(!pts.length)return;
+ const inv=new THREE.Matrix4().copy(ship.matrixWorld).invert();pts.forEach(p=>p.applyMatrix4(inv));
+ // CCP's mounts are in metres; the type's radius against the model's own size gives the scale, give or take
+ const rad=+spec.radius||0;if(!(rad>0)){hpInfo.why='CCP\'s data gives no size for this hull';return}
+ const s0=(s.length()/2)/rad,base=new THREE.Matrix4().multiplyMatrices(inv,root.matrixWorld),rootScale=root.scale.x;
+ const ors=[];for(const f of [[1,1,1],[1,1,-1],[-1,1,1],[-1,1,-1]])for(const rx of [0,Math.PI/2,-Math.PI/2])ors.push(new THREE.Matrix4().makeRotationX(rx).multiply(new THREE.Matrix4().makeScale(...f)));
+ let best=null;
+ for(const O of ors)for(let i=0;i<=16;i++){const sc=s0*Math.pow(1.6,(i-8)/8)/rootScale;
+  const M=base.clone().multiply(new THREE.Matrix4().makeScale(sc,sc,sc)).multiply(O);
+  const w=all.map(q=>V(...q).applyMatrix4(M));
+  const d=w.map(p=>{let m=1e9;for(const v of pts){const e=v.distanceToSquared(p);if(e<m)m=e}return Math.sqrt(m)}).sort((x,y)=>x-y);
+  const med=d[Math.floor(d.length/2)];if(!best||med<best.med)best={M,med,max:d[d.length-1],w}}
+ const spread=best?new THREE.Box3().setFromPoints(best.w).getSize(V(0,0,0)).length():0;
+ if(!best||best.med>L*.03||best.max>L*.1||(all.length>2&&spread<L*.08)){hpInfo.why='the model and CCP\'s mount data don\'t line up for this hull';return}
+ // a slot without its own locator takes the next unused one, the way the game fills mounts in order
+ const used=new Set();
+ want.forEach(n=>{let q=hp[n]&&hp[n][0];if(q)used.add(n);else{const nx=nums.find(x=>!used.has(x)&&!want.includes(x));if(nx!=null){used.add(nx);q=hp[nx][0]}}
+  const m=marker();if(q){m.position.copy(V(...q).applyMatrix4(best.M))}else m.visible=false;ship.add(m);marks.push(m)});
+ hpInfo={ok:true,why:''}}
 
 function load(spec,cb={}){if(!R)return;const my=++loadId;
  if(ship){scene.remove(ship);ship=null}marks=[];hi=-1;anim=null;
  let p=cache.get(spec.id);
  if(!p){const prog=e=>{if(my===loadId&&cb.onProgress)cb.onProgress(e.loaded,e.total)},get=u=>new Promise((res,rej)=>loader.load(u,res,prog,rej));
   p=get(`${document.body.dataset.assets||''}model.php?id=${spec.id}`);cache.set(spec.id,p);p.catch(()=>cache.delete(spec.id))}
- p.then(gltf=>{if(my!==loadId)return;place(gltf.scene,spec.n||0);ctl.target.set(0,0,0);cam.position.copy(HOME);ctl.update();if(cb.onDone)cb.onDone()})
+ p.then(gltf=>{if(my!==loadId)return;place(gltf.scene,spec);ctl.target.set(0,0,0);cam.position.copy(HOME);ctl.update();if(cb.onDone)cb.onDone()})
   .catch(e=>{if(my===loadId&&cb.onError)cb.onError(e)})}
 
 const ease=k=>k<.5?2*k*k:1-((2-2*k)**2)/2;
 function mk(tT,tC,keep){if(!keep){auto=false;ctl.autoRotate=false}return{t0:performance.now(),d:reduce?1:750,fT:ctl.target.clone(),tT,fC:cam.position.clone(),tC}}
 function focus(w){if(!ship)return;
- if(typeof w!=='number'||!marks[w]){hi=-1;anim=mk(V(0,0,0),HOME.clone(),true);return}
+ if(typeof w!=='number'||!marks[w]||!marks[w].visible){hi=-1;anim=mk(V(0,0,0),HOME.clone(),true);return}
  hi=w;const p=marks[w].getWorldPosition(V(0,0,0));let dir=cam.position.clone().sub(ctl.target).normalize();if(dir.y<.45){dir.y=.45;dir.normalize()}
  anim=mk(p,p.clone().addScaledVector(dir,L*.55))}
 function zoom(f){const off=cam.position.clone().sub(ctl.target);const d=THREE.MathUtils.clamp(off.length()*f,ctl.minDistance,ctl.maxDistance);anim=mk(ctl.target.clone(),ctl.target.clone().add(off.setLength(d)),true)}
@@ -128,5 +152,5 @@ async function bake(id,px=1400){
  const url=r.domElement.toDataURL('image/png')
  pm.dispose();r.dispose();r.forceContextLoss?.()
  return url}
-window.SV={ok:true,init,attach,load,focus,zoom,bake,setActive:b=>{active=b},getAuto:()=>auto,setAuto:b=>{auto=b;if(ctl)ctl.autoRotate=b}};
+window.SV={ok:true,init,attach,load,focus,zoom,bake,hp:()=>hpInfo,setActive:b=>{active=b},getAuto:()=>auto,setAuto:b=>{auto=b;if(ctl)ctl.autoRotate=b}};
 window.dispatchEvent(new Event('sv-ready'));

@@ -1002,6 +1002,21 @@ db_q("DELETE FROM kv WHERE k LIKE 'sitemonth:%'");
 ok(sites_monthly(true) === 0, 'and not when the board switched it off');
 @unlink("$root/tests/fixtures/_discord.log");
 
+echo "Turret mounts from CCP's hull data\n";
+@array_map('unlink', glob(WL_ROOT . '/data/sof/*') ?: []);
+$blob = http_req('GET', 'https://resources.eveonline.com/4f/4fe2_mf4_t1')['body'];
+$tl = sof_black_turrets($blob);
+ok($tl === ['locator_turret_1a' => [1.5, 4.25, 10.0], 'locator_turret_2a' => [-1.5, 4.25, 8.0], 'locator_turret_2b' => [-2.0, 4.0, 8.0]], "a hull file's turret locators are read, past the properties before them");
+ok(sof_black_turrets(substr($blob, 0, -10)) === [] && sof_black_turrets('not a black file') === null, 'a cut-off or foreign file gives no mounts rather than wrong ones');
+$hp = hardpoints(585);
+ok(($hp['hull'] ?? '') === 'mf4_t1' && ($hp['radius'] ?? 0) == 41 && json_encode($hp['slots']) === '{"1":[[1.5,4.25,10]],"2":[[-1.5,4.25,8],[-2,4,8]]}', 'a ship\'s mounts come by slot, from its graphic\'s hull in the live build\'s resource index');
+ok(is_file(WL_ROOT . '/data/sof/hp-585.json') && (json_decode(file_get_contents(WL_ROOT . '/data/sof/hulls.json'), true)['hulls']['cf1_t1'] ?? '') === '0b/0b17_cf1_t1' && !is_file(WL_ROOT . '/data/sof/resfileindex.txt'),
+    'the hull list and each ship\'s mounts are kept; the big resource index is not');
+ok(isset(hardpoints(638)['none']) && isset(hardpoints(640)['none']), 'a hull missing from the index, or a ship with no graphic, says so instead of guessing');
+$jsH = file_get_contents("$root/public/assets/app.js"); $vjH = file_get_contents("$root/public/assets/viewer.js");
+ok(str_contains($jsH, "hardpoints.php?id=") && str_contains($vjH, "if(!best||best.med>L*.03||best.max>L*.1||") && !str_contains($vjH, 'cand.push(h.point'),
+    'the 3D view puts turret markers only where CCP\'s mounts line up with the model; no more guessed positions along the top');
+
 echo "Page speed\n";
 $ix = file_get_contents("$root/public/index.php"); $js = file_get_contents("$root/public/assets/app.js");
 ok(!str_contains($ix, 'type="module" src="<?= $A ?>assets/viewer.js') && str_contains($ix, 'data-viewer=') && str_contains($js, 'import(VIEWER)'), 'three.js and the 3D viewer load only on kill pages, after the page is drawn');

@@ -25,7 +25,7 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
 - **Kill pages** show:
   - the victim first: their portrait, corporation and alliance, and the ship they were flying (the owning corp's logo on a structure)
   - the fitting wheel laid out like the in-game fitting window; on a pod it holds the implants instead: attribute enhancers (slots 1–5) along the top, hardwirings (slots 6–10) along the bottom
-  - a 3D hull you can rotate and zoom, with weapon slots that fly the camera to the hardpoints
+  - a 3D hull you can rotate and zoom, with turret slots that fly the camera to the turret's real mount from CCP's hull data
   - hull stats and resists, switching between **Base values** (the bare hull) and **With fit**: what the ship did with its modules, rigs, subsystems, charges and drones, flown with every skill at V, plus effective HP, DPS, align time and capacitor stability. The choice is remembered.
   - items with values, and attackers with damage
   - same-fight kills, an EFT export, and notes
@@ -554,7 +554,7 @@ Without `OWNER_ID`, the older rule applies: the first pilot to log in is admin a
 
 - **Fitted stats.** **With fit** assumes every skill at V (the killmail doesn't say what the pilot had trained), leaves propulsion modules off like the fitting window does, and puts other modules in the state EVE gives a fit when it imports one. Boosts, links and implants beyond those on the mail aren't counted. The numbers are worked out in the visitor's browser by EVEShip.fit's dogma engine (WebAssembly, about 0.6 MB) with its copy of CCP's static data (about 10 MB), both loaded from jsDelivr the first time someone opens **With fit** and cached by the browser after that; the data follows EVE patches by itself.
 - **Which kills are stored.** Only kills touching a board on your site are stored, plus anything added by hand. Battle reports therefore show the fights your boards were part of.
-- **Hardpoint markers.** These are approximate because turrets are not part of the hull models.
+- **Turret mounts.** Turrets aren't part of the hull models. The markers come from CCP's own hull data: the ship's graphic (ESI) names its hull, and the game client's resource index (binaries.eveonline.com, checked once a day for a new build) says where that hull's file is on resources.eveonline.com. Its turret locators are read and kept in `data/sof`. CCP gives mount positions in metres and the converted models use their own scale and axes, so the 3D view fits one to the other and shows no markers at all for a hull where they don't line up. Launchers have no mount on the model. The first look at a hull after a new EVE build downloads the client's resource index once (tens of MB).
 
 ## Credits
 
