@@ -376,6 +376,22 @@ The first time, EVE asks the pilot to allow saving fittings. Wrecklog keeps that
 
 **One step for you:** at developers.eveonline.com, open your Wrecklog application and add the scope **esi-fittings.write_fittings.v1**. Until then, EVE refuses the request and the pilot sees a message saying which scope the site admin needs to add.
 
+## Themes and supporters
+
+There are 18 themes: Wrecklog's own, the four empires (Amarr, Caldari, Gallente, Minmatar) and 13 more factions (Angel Cartel, Blood Raiders, CONCORD, Drifters, EDENCOM, Guristas, Jove, Mordu's Legion, ORE, Sansha's Nation, Serpentis, Sisters of EVE, Triglavian). Each has its own colours, fonts, a stripe along the top of the header and its own panel edges.
+
+- **Site admin › Look** sets the main site's theme, and each board's admin panel sets the board's.
+- **Display settings** (the sliders button in the header) lets every visitor pick a theme for themselves. It replaces the site's colours for them only; the background picture stays.
+
+Wrecklog's own and the four empire themes are free. The other factions are **supporter themes**: they unlock for a pilot once they have given 50m ISK in total, in game, to the site's donation character. Any character on their login counts, and every character on it gets the themes. The site owner always has them. A board admin needs to have unlocked them to pick one for a board (a board already using one keeps it).
+
+**Site admin › Supporters:**
+
+- **Connect the donation wallet:** log in with the character players give ISK to and allow Wrecklog to read its wallet. You stay logged in as yourself. The sync job then reads its wallet journal once an hour (**Check now** does it straight away) and keeps every donation it sees; EVE only shows the last 30 days.
+- **Unlock every theme for them:** mark a pilot as a supporter by hand, for a gift made before the wallet was connected or any other reason. **Take back** undoes it.
+
+**One step for you:** at developers.eveonline.com, open your Wrecklog application and add the scope **esi-wallet.read_character_wallet.v1**. Only the donation character is ever asked for it.
+
 ## Scan: local chat and D-Scan
 
 **Scan** in the menu (on the main site and on every board) takes a paste from EVE and makes sense of it.
