@@ -43,6 +43,8 @@ function look_norm($raw): array {
     $theme = ($r['theme'] ?? '') === 'custom' || isset(THEMES[$r['theme'] ?? '']) ? $r['theme'] : 'wrecklog';
     return [
         'theme' => $theme,
+        // the animated EVE-Skillsheet backdrop (assets/scene.js): on unless the admin turned it off
+        'scene' => array_key_exists('scene', $r) ? (bool)$r['scene'] : true,
         'accent' => $hex($r['accent'] ?? '', ''),
         'custom' => ['bg' => $hex($c['bg'] ?? '', '#07090c'), 'pa' => $hex($c['pa'] ?? '', '#10161c'), 'ln' => $hex($c['ln'] ?? '', '#26303a'), 'ac' => $hex($c['ac'] ?? '', '#5fb4d6')],
         'bg' => $bg,
@@ -76,6 +78,10 @@ function look_apply(array $cur, array $in): array {
         $t = (string)$in['theme'];
         if ($t !== 'custom' && !isset(THEMES[$t])) throw new RuntimeException('Unknown theme.');
         if ($t !== $cur['theme']) { $new['theme'] = $t; $ch[] = 'theme to ' . ($t === 'custom' ? 'their own colours' : THEMES[$t]); }
+    }
+    if (array_key_exists('scene', $in)) {
+        $s = (bool)$in['scene'];
+        if ($s !== ($cur['scene'] ?? true)) { $new['scene'] = $s; $ch[] = $s ? 'turned the animated backdrop on' : 'turned the animated backdrop off'; }
     }
     if (array_key_exists('accent', $in)) {
         $a = trim((string)$in['accent']) === '' ? '' : $hex($in['accent'], 'accent');
@@ -166,8 +172,9 @@ function look_body(array $look): array {
         $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' . (!empty($u['cut']) ? ' bg-cut' : '') : '') . (isset($u['ship2']) ? ' bg-ship2' . (!empty($u['cut2']) ? ' bg-cut2' : '') : '');
         $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "');--bgtint:{$u['tint']}" : '') . (isset($u['ship2']) ? ";--bgship2:url('" . $u['ship2'] . "')" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
     }
-    // no background picture of its own: a faction theme brings its animated backdrop (assets/scene.js, loaded by app.js)
-    if (!$u && theme_has_scene($look['theme'])) $cls = 'thscene';
+    // the theme's animated EVE-Skillsheet backdrop (assets/scene.js, loaded by app.js), unless the admin turned it off.
+    // It covers any background picture; a visitor who turns it off in Display settings sees that picture instead.
+    if (($look['scene'] ?? true) && $look['theme'] !== '') $cls = trim('thscene ' . $cls);
     return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls];
 }
 

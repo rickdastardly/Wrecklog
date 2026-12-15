@@ -33,8 +33,6 @@ const THEME_FONTS = [
 ];
 const THEME_COOKIE = 'wl_theme';
 
-/** Does this theme come with an animated backdrop? All but Wrecklog's own and your own colours do. */
-function theme_has_scene(string $t): bool { return isset(THEMES[$t]) && $t !== 'wrecklog'; }
 function theme_locked(string $t): bool { return isset(THEMES[$t]) && !in_array($t, THEMES_FREE, true); }
 function theme_ok(string $t, ?array $u): bool { return isset(THEMES[$t]) && (!theme_locked($t) || user_supporter($u)); }
 

@@ -854,8 +854,15 @@ echo "Faction themes and supporters\n";
 ok(count(THEMES) === 19 && THEMES_FREE === ['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar'] && !theme_locked('amarr') && !theme_locked('wrecklog') && theme_locked('serpentis') && theme_locked('photon') && !theme_locked('neon'), '19 themes: Wrecklog and the four empires free; the other factions and Photon locked');
 $lbA = look_body(look_norm(['theme' => 'amarr'])); $lbW = look_body(look_norm(['theme' => 'wrecklog'])); $lbS = look_body(look_norm(['theme' => 'amarr', 'bg' => ['kind' => 'scene', 'id' => 'deep-space', 'dim' => 60]]));
 $scene = file_get_contents("$root/public/assets/scene.js");
-ok($lbA['class'] === 'thscene' && $lbW['class'] === '' && !str_contains($lbS['class'], 'thscene') && !str_contains(look_body(look_norm(['theme' => 'custom']))['class'], 'thscene'),
-    "a faction theme brings its animated backdrop, unless the site has a background picture of its own");
+$lbO = look_body(look_norm(['theme' => 'amarr', 'scene' => false, 'bg' => ['kind' => 'scene', 'id' => 'deep-space', 'dim' => 60]]));
+ok($lbA['class'] === 'thscene' && $lbW['class'] === 'thscene' && str_starts_with($lbS['class'], 'thscene has-bg') && look_norm([])['scene'] === true
+    && $lbO['class'] === 'has-bg' && str_contains(look_body(look_norm(['theme' => 'custom']))['class'], 'thscene'),
+    "every theme brings its animated backdrop by default, over any background picture, until the admin turns it off");
+$was = main_look();
+$r1 = main_look_save(['scene' => false]); $off = main_look()['scene']; $r2 = main_look_save(['scene' => true]);
+ok($off === false && main_look()['scene'] === true && $r1['changed'] === ['turned the animated backdrop off'] && $r2['changed'] === ['turned the animated backdrop on'], 'Site admin can turn the animated backdrop off and on');
+ok(str_contains(file_get_contents("$root/public/index.php"), "['cb','hc','dense','rm','nosc']") && str_contains($scene, "classList.contains('nosc')") && str_contains(file_get_contents("$root/public/assets/app.js"), "['nosc', 'Animated backdrop'"),
+    'each visitor can turn the animated backdrop off in Display settings, before the page draws');
 ok(!array_filter(array_keys(THEMES), fn($t) => $t !== 'wrecklog' && !preg_match('/^      ' . $t . ': \{$/m', $scene)) && str_contains($scene, "classList.contains('thscene')")
     && is_file("$root/public/assets/fx/jump-drive.webp") && is_file("$root/public/assets/fx/CREDITS.txt") && str_contains(file_get_contents("$root/public/index.php"), 'https://images.ctfassets.net'),
     "every theme but Wrecklog's own has its backdrop, the effects keep their credit, and the page may load CCP's pictures");
@@ -912,7 +919,7 @@ ok(count(THEMES) === 19 && isset(THEMES['guristas'], THEMES['photon']), '19 buil
 $r = main_look_save(['theme' => 'guristas', 'bg' => ['kind' => 'scene', 'id' => 'amarr-dawn', 'dim' => 70]]);
 ok(main_theme() === 'guristas' && main_look()['bg']['id'] === 'amarr-dawn' && count($r['changed']) === 2, 'Site admin picks a theme and a space scene');
 $lb = look_body(main_look());
-ok($lb['theme'] === 'guristas' && str_contains($lb['style'], "assets/bg/amarr-dawn.jpg") && str_contains($lb['style'], '--bgdim:70%') && $lb['class'] === 'has-bg', 'the page shell gets the theme, the picture and how dark to make it');
+ok($lb['theme'] === 'guristas' && str_contains($lb['style'], "assets/bg/amarr-dawn.jpg") && str_contains($lb['style'], '--bgdim:70%') && $lb['class'] === 'thscene has-bg', 'the page shell gets the theme, the picture and how dark to make it');
 main_look_save(['bg' => ['kind' => 'ship', 'id' => 23773, 'scene' => 'crimson-rift', 'dim' => 99]]);
 $ml = main_look();
 ok($ml['bg']['kind'] === 'ship' && $ml['bg']['id'] === '23773' && $ml['bg']['dim'] === 92 && str_contains(look_body($ml)['style'], 'types/23773/render'), 'ship backdrop: the Ragnarok over a scene; darkness capped at 92%');

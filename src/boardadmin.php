@@ -6,7 +6,7 @@
 
 /** Themes a board (or the main site) can pick. The CSS for each is in app.css under body[data-theme].
     Wrecklog's own and the four empire themes are free; the rest unlock for supporters (supporters.php).
-    Every theme but Wrecklog's own comes with an animated backdrop (assets/scene.js) when the site has no background picture. */
+    Every theme comes with its animated EVE-Skillsheet backdrop (assets/scene.js) unless the admin turns it off. */
 const THEMES = [
     'wrecklog' => 'Wrecklog', 'amarr' => 'Amarr', 'caldari' => 'Caldari', 'gallente' => 'Gallente', 'minmatar' => 'Minmatar',
     'angel' => 'Angel Cartel', 'bloodraiders' => 'Blood Raiders', 'concord' => 'CONCORD', 'drifters' => 'Drifters', 'edencom' => 'EDENCOM',
@@ -27,7 +27,7 @@ function site_settings(array $s): array {
     $an = $d['announce'] ?? [];
     $look = look_norm($d);
     return [
-        'theme' => $look['theme'], 'accent' => $look['accent'], 'custom' => $look['custom'], 'bg' => $look['bg'],
+        'theme' => $look['theme'], 'accent' => $look['accent'], 'custom' => $look['custom'], 'bg' => $look['bg'], 'scene' => $look['scene'],
         'sections' => $sec,
         'feed' => isset(BOARD_FEEDS[$d['feed'] ?? '']) ? $d['feed'] : 'all',
         'announce' => ['text' => (string)($an['text'] ?? ''), 'link' => (string)($an['link'] ?? ''), 'until' => (int)($an['until'] ?? 0)],
@@ -153,7 +153,7 @@ function site_save(array $s, ?array $v, array $in): array {
     // theme, accent, own colours and background: checked by the same rules as the main site's (looks.php)
     if (isset($in['theme'], THEMES[(string)$in['theme']]) && (string)$in['theme'] !== $cur['theme'] && !theme_ok((string)$in['theme'], $v))
         throw new RuntimeException(THEMES[(string)$in['theme']] . ' is a supporter theme. ' . support_how());
-    [$look, $lch] = look_apply(['theme' => $cur['theme'], 'accent' => $cur['accent'], 'custom' => $cur['custom'], 'bg' => $cur['bg']], array_intersect_key($in, array_flip(['theme', 'accent', 'custom', 'bg'])));
+    [$look, $lch] = look_apply(['theme' => $cur['theme'], 'accent' => $cur['accent'], 'custom' => $cur['custom'], 'bg' => $cur['bg'], 'scene' => $cur['scene']], array_intersect_key($in, array_flip(['theme', 'accent', 'custom', 'bg', 'scene'])));
     foreach ($look as $lk => $lv) $set[$lk] = $lv;
     array_push($changed, ...$lch);
     if (isset($in['sections']) && is_array($in['sections'])) {

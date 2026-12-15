@@ -1,6 +1,6 @@
 /* Animated theme backdrops, from EVE-Skillsheet: each theme's official EVE Online screenshot (CCP's own, from its
    image service), slowly drifting, with live light and a running fight drawn on top. app.js loads this file only when
-   the page shows a theme with a backdrop (body.thscene: the site or board has no background picture of its own), and
+   the backdrop is on (body.thscene, unless the admin turned it off; html.nosc: this visitor turned it off), and
    calls window.essScene() again when the theme changes. "Less motion" (Display settings) or the system setting stills it.
    The effect sprites in fx/ are frames of EVE University's in-game captures (wiki.eveuniversity.org/Visual_effects,
    CC BY-SA 4.0; the game's visuals are CCP's): see fx/CREDITS.txt. */
@@ -655,9 +655,11 @@
         }
       }
     };
-    var key = document.body.getAttribute('data-theme'), A = ART[key] || ART.photon;
+    var key = document.body.getAttribute('data-theme'); if (!ART[key]) key = 'photon';   // Wrecklog's own and your own colours: Photon's
+    var A = ART[key];
     var old = document.getElementById('scene'); if (old) old.remove();
-    if (!ART[key] || !document.body.classList.contains('thscene')) return;
+    // the admin turned it off (no body.thscene), or this visitor did in Display settings (html.nosc)
+    if (!document.body.classList.contains('thscene') || document.documentElement.classList.contains('nosc')) return;
     function mine() { return window.__essScene === gen; }
 
     var root = document.createElement('div'), cam = document.createElement('div'), img = new Image(), fx = document.createElement('canvas'), shade = document.createElement('div'), near = document.createElement('canvas'), bat = document.createElement('canvas');

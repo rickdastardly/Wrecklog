@@ -784,7 +784,8 @@ body[data-theme=photon] .btn.pri{background:#e9a23b;border-color:#e9a23b;color:#
 @font-face{font-family:"Exo 2";font-weight:600;font-display:swap;src:url(fonts/Exo2-SemiBold.ttf) format("truetype")}
 @font-face{font-family:"Exo 2";font-weight:700;font-display:swap;src:url(fonts/Exo2-Bold.ttf) format("truetype")}
 /* animated backdrops (assets/scene.js builds #scene): each theme's official EVE screenshot, drifting, with light and a
-   fight drawn on top. Only while the site or board has no background picture of its own (body.thscene).
+   fight drawn on top. On for every theme unless the admin turns it off (body.thscene); it covers the site's background
+   picture, which shows again for a visitor who turns the backdrop off in Display settings (html.nosc).
    Panels are tinted glass with no blur: the picture moves every frame, and blurring behind every panel each frame lags. */
 #scene{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:var(--bg)}
 #scene .sc-cam{position:absolute;will-change:transform}
@@ -796,9 +797,10 @@ body[data-theme=photon] .btn.pri{background:#e9a23b;border-color:#e9a23b;color:#
 #scene .sc-near{position:absolute;left:0;top:0;width:100%;will-change:transform}
 #scene .sc-shade{position:absolute;inset:0;background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 60%,transparent) 0,color-mix(in srgb,var(--bg) 10%,transparent) 140px,transparent 35%,color-mix(in srgb,var(--bg) 15%,transparent) 75%,color-mix(in srgb,var(--bg) 70%,transparent) 100%),radial-gradient(130% 100% at 50% 40%,color-mix(in srgb,var(--bg) 18%,transparent) 40%,color-mix(in srgb,var(--bg) 55%,transparent) 100%)}
 @media (prefers-reduced-motion:reduce){#scene .sc-img,#scene .sc-patch{transition:none}}
-body.thscene{background:var(--bg)}
-body.thscene .pn{background:color-mix(in srgb,var(--pa) 86%,transparent)}
-body.thscene .top{background:color-mix(in srgb,var(--pa) 88%,transparent);backdrop-filter:none}
+html:not(.nosc) body.thscene{background:var(--bg)}
+html:not(.nosc) body.thscene::before,html:not(.nosc) body.thscene::after,html:not(.nosc) body.thscene #bgl{display:none}
+html:not(.nosc) body.thscene .pn{background:color-mix(in srgb,var(--pa) 86%,transparent);-webkit-backdrop-filter:none;backdrop-filter:none}
+html:not(.nosc) body.thscene .top{background:color-mix(in srgb,var(--pa) 88%,transparent);backdrop-filter:none}
 html.hc body.thscene .pn{background:var(--pa)}
 /* backgrounds: a fixed picture behind everything, darkened so panels and text stay readable.
    A ship backdrop sits on top of its scene; CCP's pictures have their own backdrop, so their edges are faded out. */

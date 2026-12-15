@@ -542,11 +542,12 @@ const LOCK_SVG = '<svg class="lock" width="14" height="14" viewBox="0 0 24 24" a
 /** Each faction theme's Google Fonts (from looks/supporters.php), and which themes are free; filled from the server's answers. */
 const THEME_FONT = {}, THEME_FREE = new Set(['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar']);
 /** The animated backdrop (assets/scene.js, from EVE-Skillsheet): loaded the first time a page shows a theme that has one
-    (body.thscene: the site has no background picture of its own), and rebuilt or taken away when the theme changes. */
+    (body.thscene: on unless the admin turned it off; html.nosc: this visitor turned it off), and rebuilt or taken away
+    when the theme or either switch changes. */
 let sceneLoad = null;
 function sceneSync() {
   if (window.essScene) { window.essScene(); return; }   // it builds the theme's scene, or removes it when there is none
-  if (!document.body.classList.contains('thscene') || sceneLoad) return;
+  if (!document.body.classList.contains('thscene') || document.documentElement.classList.contains('nosc') || sceneLoad) return;
   sceneLoad = document.createElement('script'); sceneLoad.src = document.querySelector('script[data-scene]').dataset.scene;
   document.head.appendChild(sceneLoad);
 }
@@ -578,7 +579,7 @@ function lookPreview(L) {
   const abs = p => new URL(base + p, document.baseURI).href;
   const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg?r=3`)}')`;
   b.classList.remove('has-bg', 'bg-ship', 'bg-cut', 'bg-ship2', 'bg-cut2');
-  b.classList.toggle('thscene', g.kind === 'none' && L.theme !== 'wrecklog' && L.theme !== 'custom'); sceneSync();
+  b.classList.toggle('thscene', L.scene !== false); sceneSync();
   if (g.kind !== 'none') {
     b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
     if (g.kind === 'scene') set('--bgimg', scene(g.id));
@@ -631,7 +632,9 @@ function lookEditor(host, d, save, upload, cutter) {
         <p class="hint">Text stays the same light grey, so the background and panels need to stay dark enough to read it.</p><p class="cwarn" role="status">${esc(lookProblem(L.custom))}</p>`
       : `<label class="ck"><input type="checkbox" name="own" ${L.accent ? 'checked' : ''}> Use my own accent colour</label>${L.accent ? `<label class="acc">Accent colour<input type="color" name="accent" value="${L.accent}"></label>` : ''}`}</div>
       <div class="ph">Background</div><div class="bpad">
-      <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None (the theme\'s own)'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <label class="ck"><input type="checkbox" name="scn" ${L.scene !== false ? 'checked' : ''}> Animated EVE backdrop</label>
+      <p class="hint">${L.scene !== false ? "The theme's official EVE Online scene, slowly drifting, with ships fighting, cynos lighting and jumps behind the page, as on EVE-Skillsheet. It covers the picture below; visitors who turn it off in Display settings see that picture instead." : 'Off: the picture below shows behind the page.'}</p>
+      <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg?r=3" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
       ${g.kind === 'ship' ? `<p class="hint">${cutter ? 'Ship' : "Ship, from CCP's image server"}</p><p class="hint">Pick one ship, or two to have them face each other across the page. The first sits on the right, the second on the left.</p><p class="hint cutm" role="status"></p>
         ${[...new Set(d.ships.map(sh => sh.group || ''))].map(grp => `${grp ? `<h4 class="bgg">${esc(grp)}</h4>` : ''}<div class="bgs ships">${d.ships.filter(sh => (sh.group || '') === grp).map(sh => { const at = +g.id === sh.id ? 'Right' : +g.id2 === sh.id ? 'Left' : '';
@@ -639,12 +642,12 @@ function lookEditor(host, d, save, upload, cutter) {
         ${g.id2 ? '<p><button type="button" class="btn swap">Swap sides</button></p>' : ''}` : ''}
       ${g.kind === 'upload' ? `<div class="bgup">${g.file ? `<img src="${base}bg.php?f=${encodeURIComponent(g.file)}" alt="Your background" width="240" height="135">` : ''}<div><p class="hint">An EVE screenshot or wallpaper: JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB.</p>
         <label class="btn pri up">${g.file ? 'Upload a different picture' : 'Upload a picture'}<input type="file" name="bgfile" accept="image/jpeg,image/png,image/webp" hidden></label> <span class="msg upm" role="status"></span></div></div>` : ''}
-      ${g.kind === 'none' && L.theme !== 'wrecklog' && L.theme !== 'custom' ? '<p class="hint">This theme brings its own backdrop: an official EVE Online picture, slowly drifting, with a fight going on.</p>' : ''}
       ${g.kind !== 'none' ? `<label>How dark behind the panels <span class="hint">${g.dim}%</span><input type="range" name="dim" min="30" max="92" step="2" value="${g.dim}"></label>` : ''}
       <p class="hint">Changes show on this page as you pick them. Visitors see them once you save.</p>
       <div class="row"><button class="btn pri" type="submit">Save look</button><span class="msg" role="status"></span></div></div></form>`;
     const f = $('form', host);
     $$('input[name=theme]', f).forEach(r => r.onchange = () => { L.theme = r.value; if (r.value !== 'custom' && !L.accent) {} lookPreview(L); draw(); });
+    if (f.scn) f.scn.onchange = () => { L.scene = f.scn.checked; lookPreview(L); draw(); };
     if (f.own) f.own.onchange = () => { L.accent = f.own.checked ? (THEME_SW[L.theme] || THEME_SW.wrecklog)[2] : ''; lookPreview(L); draw(); };
     if (f.accent) f.accent.oninput = () => { L.accent = f.accent.value; lookPreview(L); };
     $$('.cust input[type=color]', f).forEach(i => i.oninput = () => { L.custom[i.name.slice(2)] = i.value; i.nextElementSibling.textContent = i.value; $('.cwarn', f).textContent = lookProblem(L.custom); lookPreview(L); });
@@ -666,7 +669,7 @@ function lookEditor(host, d, save, upload, cutter) {
       if (file.size > 6291456) { m.textContent = 'That file is over 6 MB.'; return; }
       const rd = new FileReader(); rd.onload = async () => { m.textContent = 'Uploading…'; try { const nl = await upload(rd.result); L.bg = nl.bg; lookPreview(L); boardLook = null; lookShare(L); draw(); } catch (x) { m.textContent = x.message; } }; rd.readAsDataURL(file); };
     f.onsubmit = async e => { e.preventDefault(); const m = $('.row .msg', f); m.textContent = 'Saving…';
-      const body = {theme: L.theme, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, id2: L.bg.id2 || '', scene: L.bg.scene, dim: L.bg.dim}};
+      const body = {theme: L.theme, scene: L.scene !== false, accent: L.theme === 'custom' ? '' : L.accent, bg: {kind: L.bg.kind, id: L.bg.id, id2: L.bg.id2 || '', scene: L.bg.scene, dim: L.bg.dim}};
       if (L.theme === 'custom') body.custom = L.custom;
       // keep the look from the moment Save is pressed, so leaving before the answer comes back doesn't undo it
       const was = boardLook; boardLook = null;
@@ -754,7 +757,7 @@ async function viewBoardAdmin(tab = '') {
   const reloadSoon = () => setTimeout(() => location.reload(), 600);
   const f = id => $(id);
   if (f('#bf')) f('#bf').onsubmit = async e => { e.preventDefault(); if (await save(e.target, {name: e.target.name.value, banner: e.target.banner.value})) reloadSoon(); };
-  if (f('#lookx')) lookEditor(f('#lookx'), {look: {theme: st.theme, accent: st.accent, custom: st.custom, bg: st.bg}, ...d.lookOpts},
+  if (f('#lookx')) lookEditor(f('#lookx'), {look: {theme: st.theme, scene: st.scene, accent: st.accent, custom: st.custom, bg: st.bg}, ...d.lookOpts},
     body => post('b_save', body), async data => (await post('b_bg', {data})).site && (await api('b_admin')).settings);
   if (f('#lgf')) f('#lgf').onchange = e => { const file = e.target.files[0]; if (!file) return; const m = f('#lgm');
     if (file.size > 1048576) { m.textContent = 'That file is over 1 MB.'; return; }
@@ -2794,7 +2797,8 @@ const DSP_OPTS = [
   ['hc', 'Contrast', [['', 'Standard'], ['1', 'High contrast']], 'Brighter text and lines, and solid panels over any background picture.'],
   ['tz', 'Times', [['', 'EVE time'], ['local', 'My local time']], 'Kill times and dates. Charts of busy hours stay in EVE time.'],
   ['dense', 'Kill lists', [['', 'Comfortable'], ['1', 'Compact']]],
-  ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]]];
+  ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]],
+  ['nosc', 'Animated backdrop', [['', 'On'], ['1', 'Off']], "The theme's EVE Online scene with ships fighting behind the page. Off shows the site's own background instead."]];
 /* each visitor's own theme: a cookie, so the server can check it's one they may use before it draws the page */
 const myTheme = () => (document.cookie.match(/(?:^|;\s*)wl_theme=([\w-]+)/) || [])[1] || '';
 function setMyTheme(t) {
@@ -2816,7 +2820,8 @@ const dspGet = () => { try { return JSON.parse(localStorage.getItem('wl-display'
 function dspApply(d) {
   const h = document.documentElement;
   h.classList.remove('fz1', 'fz2'); if (d.fz) h.classList.add('fz' + d.fz);
-  for (const k of ['cb', 'hc', 'dense', 'rm']) h.classList.toggle(k, !!d[k]);
+  for (const k of ['cb', 'hc', 'dense', 'rm', 'nosc']) h.classList.toggle(k, !!d[k]);
+  sceneSync();
   if (d.tz === 'local') h.dataset.tz = 'local'; else delete h.dataset.tz;
 }
 function openDisplay() {
