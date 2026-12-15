@@ -11,6 +11,33 @@ function esi_cached(string $key, string $path, int $ttl = 86400) {
     return $d;
 }
 
+/**
+ * Pilots and corporations in an alliance, as DOTLAN counts them (it reads every member corp from ESI each day). When
+ * DOTLAN can't be reached, its last count is kept for up to 3 days; after that (or with none) ESI's corp list, and the
+ * corps' member counts added up when there are no more than 50 of them.
+ */
+function alliance_size(int $id): array {
+    $r = http_req('GET', "https://evemaps.dotlan.net/alliance/$id", ['Accept: text/html'], null, 15);
+    if ($r['status'] === 200 && preg_match('~<b>Members</b>\s*</td>\s*<td>\s*([\d,.]+)\s*</td>~i', $r['body'], $m)
+        && preg_match('~<b>Corporations</b>\s*</td>\s*<td>\s*([\d,.]+)\s*</td>~i', $r['body'], $c))
+        return ['pilots' => (int)preg_replace('/\D/', '', $m[1]), 'corps' => (int)preg_replace('/\D/', '', $c[1]), 'src' => 'dotlan', 'at' => time()];
+    wl_log("dotlan alliance $id: HTTP {$r['status']}" . ($r['status'] === 200 ? ' (no member count on the page)' : ''));
+    $prev = swr_read("size:alliance:$id:0:0")['d'] ?? null;
+    if (is_array($prev) && ($prev['src'] ?? '') === 'dotlan' && ($prev['at'] ?? 0) > time() - 3 * 86400) return $prev;
+    $corps = esi_cached("allycorps:$id", "/alliances/$id/corporations", 21600);
+    if (!is_array($corps)) return ['pilots' => null, 'corps' => null, 'src' => null, 'at' => time()];
+    $pilots = null;
+    if (count($corps) <= 50) {
+        $pilots = 0;
+        foreach ($corps as $cid) {
+            $d = esi_cached('corp:' . (int)$cid, '/corporations/' . (int)$cid);
+            if (!isset($d['member_count'])) { $pilots = null; break; }
+            $pilots += (int)$d['member_count'];
+        }
+    }
+    return ['pilots' => $pilots, 'corps' => count($corps), 'src' => 'esi', 'at' => time()];
+}
+
 function intel(string $kind, int $id, bool $private): array {
     $c = ent_spec($kind, $id); $in = $c['in'];
     $pub = $private ? '' : ' AND k.public = 1';

@@ -1000,7 +1000,7 @@ function bg_refresh(string $what): bool {
  * gets {pending: true}, which app.js asks again for every 2 seconds. Before, a big alliance's first look held a PHP
  * worker for up to two minutes (and ran out of time), and every other page queued behind it.
  */
-const SWR_TTL = ['intel' => 300, 'tops' => 300, 'cal' => 600, 'lb' => 300, 'battles' => 120, 'sb' => 300, 'months' => 600, 'facts' => 3600, 'lsum' => 600];
+const SWR_TTL = ['intel' => 300, 'tops' => 300, 'cal' => 600, 'lb' => 300, 'battles' => 120, 'sb' => 300, 'months' => 600, 'facts' => 3600, 'lsum' => 600, 'size' => 21600];
 function swr_build(string $p, string $k, int $id, int $x, bool $pv) {
     return match ($p) {
         'intel' => intel($k, $id, $pv),
@@ -1012,6 +1012,7 @@ function swr_build(string $p, string $k, int $id, int $x, bool $pv) {
         'months' => months($k, $id, $pv),
         'facts' => entity_facts($k, $id, $pv),
         'lsum' => local_summary($k, $id, $pv),
+        'size' => alliance_size($id),
     };
 }
 function swr_path(string $what): string { return WL_ROOT . '/data/cache/swr-' . str_replace(':', '-', $what) . '.json.gz'; }
@@ -1257,7 +1258,7 @@ function where_rows(string $what, int $id, int $before, string $filter = ''): ar
 const EDGE_TTL = ['front' => 30, 'feed' => 20, 'entity' => 120, 'entity_kills' => 60, 'intel' => 300, 'months' => 300, 'leaderboard' => 300,
     'entity_tops' => 300, 'summary' => 300, 'facts' => 300, 'calendar' => 300, 'entity_day' => 300, 'statbox' => 120, 'campaigns' => 60, 'campaign' => 60,
     'camp_kills' => 60, 'wars' => 300, 'war' => 300, 'war_kills' => 120, 'entity_wars' => 300, 'compare' => 300, 'trophies' => 300, 'ranks' => 300,
-    'kill' => 300, 'battles' => 60, 'battle' => 60, 'where' => 120, 'report' => 300, 'item' => 600, 'fits' => 600];
+    'kill' => 300, 'battles' => 60, 'battle' => 60, 'where' => 120, 'report' => 300, 'item' => 600, 'fits' => 600, 'ally_size' => 3600];
 /** Seconds Cloudflare may keep this answer: 0 unless it's a public read, by a GET, for nobody logged in (site or board). */
 function edge_ttl(string $a, ?array $u, ?array $v = null, bool $boardAdmin = false): int {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' || !cfg('edge_cache', true) || $u || $v || $boardAdmin || !empty($_GET['u'])) return 0;
