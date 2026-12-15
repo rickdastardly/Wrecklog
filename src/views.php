@@ -983,7 +983,7 @@ function front_refresh_start(): void {
  */
 function warm_dir(): string { return WL_ROOT . '/data/run/warm'; }
 function bg_refresh(string $what): void {
-    if (!preg_match('/^[a-z]+(:[a-z]+)?(:\d{1,12}){1,3}$/', $what)) return;
+    if (!preg_match('/^[a-z]+(:[a-z]+)?(:\d{1,12}){1,4}$/', $what)) return;
     $dir = warm_dir();
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $f = "$dir/" . str_replace(':', '-', $what) . '.want';
@@ -991,45 +991,87 @@ function bg_refresh(string $what): void {
     @touch($f);
 }
 /**
- * kv_cached that never makes a page wait twice: a stored answer younger than $ttl is served as it is; an older one (up
- * to $keep seconds) is served too, and the warm job works it out again in the background (bg_refresh($what), see
- * warm_one). Only a first look, or one older than $keep, waits for $build. The busy pages of big alliances (Intel, Top)
- * read a few thousand mails each, which took seconds on a home server every time their 5 minutes ran out.
+ * The heavy panels of pilot, corp and alliance pages (Intel, Top, the calendar, the member leaderboard, battles, the
+ * stats box), kept as files in data/cache: kv rows were skipped whenever the database was busy (a history import keeps
+ * it busy), so on a busy server every view worked them out again. An answer younger than its time is served as it
+ * is; an older one (up to 2 days, file_cache_prune) is served too, and the warm job works it out again. Nobody has
+ * looked yet: worked out here for a small entity; for a big one the warm job does it straight away and the page
+ * gets {pending: true}, which app.js asks again for every 2 seconds. Before, a big alliance's first look held a PHP
+ * worker for up to two minutes (and ran out of time), and every other page queued behind it.
  */
-function kv_swr(string $key, int $ttl, string $what, callable $build, int $keep = 7 * 86400) {
-    $c = kv_get($key);
-    if (is_array($c) && isset($c['at'])) {
-        if ($c['at'] > time() - $ttl) return $c['d'];
-        if ($c['at'] > time() - $keep && PHP_SAPI !== 'cli') { bg_refresh($what); return $c['d']; }
-    }
-    $d = $build();
-    db_soft(fn() => kv_set($key, ['at' => time(), 'd' => $d]));
+const SWR_TTL = ['intel' => 300, 'tops' => 300, 'cal' => 600, 'lb' => 300, 'battles' => 120, 'sb' => 300];
+function swr_build(string $p, string $k, int $id, int $x, bool $pv) {
+    return match ($p) {
+        'intel' => intel($k, $id, $pv),
+        'tops' => tops($k, $id, $x, $pv),
+        'cal' => activity_days($k, $id, $pv),
+        'lb' => leaderboard($k, $id, sprintf('%04d-%02d', intdiv($x, 100), $x % 100), $pv),
+        'battles' => battles($k, $id, $pv, 90),
+        'sb' => stat_box($k, $id),
+    };
+}
+function swr_path(string $what): string { return WL_ROOT . '/data/cache/swr-' . str_replace(':', '-', $what) . '.json.gz'; }
+function swr_read(string $what): ?array {
+    $f = swr_path($what);
+    clearstatcache(true, $f);
+    if (!is_file($f) || ($raw = @file_get_contents($f)) === false || ($txt = @gzdecode($raw)) === false) return null;
+    $d = json_decode($txt, true);
+    return is_array($d) && array_key_exists('d', $d) ? ['at' => (int)($d['at'] ?? filemtime($f)), 'd' => $d['d']] : null;
+}
+function swr_write(string $what, $d): void {
+    $f = swr_path($what); $dir = dirname($f);
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $tmp = "$f." . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, gzencode(json_encode(['at' => time(), 'd' => $d], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 3)) !== false) @rename($tmp, $f) || @unlink($tmp);
+}
+/** Work one panel out now and keep it (the warm job, or a small entity's first look). */
+function swr_fill(string $what) {
+    if (!preg_match('/^([a-z]+):(character|corporation|alliance|account):(\d{1,12}):(\d{1,6}):([01])$/', $what, $m) || !isset(SWR_TTL[$m[1]])) return null;
+    $d = swr_build($m[1], $m[2], (int)$m[3], (int)$m[4], (bool)$m[5]);
+    swr_write($what, $d);
     return $d;
 }
-/** Cache keys of the answers kv_swr keeps, by what bg_refresh notes for them. */
-// not "c:…": the sync job clears those every 15 minutes, and these are meant to outlive that (swr_prune clears them)
-function intel_key(string $kind, int $id, bool $pv): string { return "swr:intel:$kind:$id:" . (int)$pv; }
-function tops_key(string $kind, int $id, int $days, bool $pv): string { return "swr:tops:$kind:$id:$days:" . (int)$pv; }
-/** Forget kv_swr answers nobody has asked for in a week. Run by the sync job. */
-function swr_prune(int $keep = 7 * 86400): void {
-    $old = [];
-    foreach (db_all("SELECT k, SUBSTR(v, 1, 24) h FROM kv WHERE k LIKE 'swr:%'") as $r)
-        if (!preg_match('/^\{"at":(\d+)/', (string)$r['h'], $m) || (int)$m[1] < time() - $keep) $old[] = $r['k'];
-    foreach (array_chunk($old, 200) as $ch) db_q('DELETE FROM kv WHERE k IN (' . implode(',', array_fill(0, count($ch), '?')) . ')', $ch);
+/** Over 20,000 index rows in all: their first look goes to the warm job. Counted on the index only, and stops there. */
+function swr_big(string $kind, int $id): bool {
+    if ($kind === 'account') return false;
+    $c = ent_spec($kind, $id);
+    return (int)db_val('SELECT COUNT(*) FROM (SELECT 1 FROM inv WHERE eid IN ' . $c['in'] . ' LIMIT 20001) x') > 20000;
 }
+function swr(string $p, string $kind, int $id, int $x, bool $pv) {
+    $what = "$p:$kind:$id:$x:" . (int)$pv;
+    $c = swr_read($what);
+    $web = PHP_SAPI !== 'cli';
+    if ($c) {
+        if ($c['at'] > time() - SWR_TTL[$p] || !$web) return $c['d'];
+        bg_refresh($what); warm_now();
+        return $c['d'];
+    }
+    if ($web && function_exists('proc_open') && swr_big($kind, $id)) { bg_refresh($what); warm_now(); return ['pending' => true]; }
+    return swr_fill($what);
+}
+/**
+ * The command-line PHP. From a page, PHP_BINARY can be php-cgi (IIS, Apache's CGI) or php-fpm, which don't run a job
+ * script: the php or php.exe beside it, or in PHP_BINDIR, is the one. null when there's none.
+ */
+function php_cli(): ?string {
+    if (PHP_SAPI === 'cli') return PHP_BINARY;
+    $exe = PHP_OS_FAMILY === 'Windows' ? 'php.exe' : 'php';
+    foreach ([dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . $exe, PHP_BINDIR . DIRECTORY_SEPARATOR . $exe, '/usr/local/bin/php', '/usr/bin/php'] as $f) if (@is_file($f)) return $f;
+    return null;
+}
+/** Start the warm job now, unless it is running (it holds data/warm.lock, and goes on until no notes are left). */
+function warm_now(): void {
+    $lock = @fopen(WL_ROOT . '/data/warm.lock', 'c');
+    if ($lock && !flock($lock, LOCK_EX | LOCK_NB)) return;   // running: it reads the notes again before it stops
+    if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
+    warm_start();
+}
+/** The old kv copies of these (1.54–1.55): no longer read. Run by the sync job. */
+function swr_prune(): void { db_q("DELETE FROM kv WHERE k LIKE 'swr:%'"); }
 /** The warm job: work one noted answer out again (the name of a note, as warm_wanted gives it). */
 function warm_one(string $what): bool {
-    $kinds = 'character|corporation|alliance|account';
     if (preg_match('/^fits-(\d{1,12})$/', $what, $m)) { hull_fits((int)$m[1], true); return true; }
-    if (preg_match("/^intel-($kinds)-(\d{1,12})-([01])$/", $what, $m)) {
-        kv_set(intel_key($m[1], (int)$m[2], (bool)$m[3]), ['at' => time(), 'd' => intel($m[1], (int)$m[2], (bool)$m[3])]);
-        return true;
-    }
-    if (preg_match("/^tops-($kinds)-(\d{1,12})-(\d{1,4})-([01])$/", $what, $m)) {
-        kv_set(tops_key($m[1], (int)$m[2], (int)$m[3], (bool)$m[4]), ['at' => time(), 'd' => tops($m[1], (int)$m[2], (int)$m[3], (bool)$m[4])]);
-        return true;
-    }
-    return false;
+    return swr_fill(str_replace('-', ':', $what)) !== null;
 }
 /** The noted answers, oldest note first. */
 function warm_wanted(): array {
@@ -1042,7 +1084,9 @@ function warm_start(): void {
     if (!warm_wanted() || !function_exists('proc_open')) return;
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     if (!is_dir(WL_ROOT . '/data/logs')) @mkdir(WL_ROOT . '/data/logs', 0775, true);
-    $p = @proc_open([PHP_BINARY, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
+    $php = php_cli();
+    if ($php === null) return;   // the feed job starts it within a minute instead
+    $p = @proc_open([$php, WL_ROOT . '/src/jobs/warm.php'], [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', WL_ROOT . '/data/logs/front-errors.log', 'a']], $pipes, WL_ROOT);
     unset($p);   // left to run; it ends by itself
 }
 function front_build(?int $total = null, ?array $prev = null): array {
