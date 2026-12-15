@@ -21,7 +21,7 @@ function report_build(string $kind, int $id, string $period): array {
     $c = kv_get($ck);
     $done = $label !== 'all' && $e <= time() - 3600;
     $ttl = $label === 'all' ? 3600 : ($done ? 30 * 86400 : 600);
-    if ($c && $c['at'] > time() - $ttl) return $c['d'];
+    if ($c && $c['at'] > time() - $ttl && array_key_exists('firstMonth', $c['d'])) return $c['d'];   // (older copies lack the full month list)
 
     $info = entity_info($kind, $id);
     if (!$info) throw new RuntimeException('Not found.');
@@ -128,7 +128,11 @@ function report_build(string $kind, int $id, string $period): array {
     $out['hours'] = $hours;
     // months that have anything, for the month picker
     $out['months'] = $out['months'] ?? null;
-    $out['available'] = array_values(array_map(fn($m) => $m['m'], array_filter(stat_months($kind, $id, 36), fn($m) => $m['k'] || $m['l'])));
+    // every month back to the first one with anything stored (it used to stop at three years, and leave out quiet months)
+    $all = stat_months($kind, $id, 240);
+    $active = array_values(array_map(fn($m) => $m['m'], array_filter($all, fn($m) => $m['k'] || $m['l'])));
+    $out['available'] = $active;
+    $out['firstMonth'] = $active[0] ?? null;
     kv_set($ck, ['at' => time(), 'd' => $out]);
     return $out;
 }
