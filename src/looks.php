@@ -1,5 +1,5 @@
 <?php
-/* How a site looks: a theme (18 built in, or your own colours) and an optional background.
+/* How a site looks: a theme (19 built in, or your own colours) and an optional background.
    The main site's look is set in Site admin; each hosted board's in its own admin panel.
    Everything is checked here: colours must keep text readable, and only known scenes, ships or checked uploads
    can be backgrounds. */
@@ -166,6 +166,8 @@ function look_body(array $look): array {
         $cls = 'has-bg' . (isset($u['ship']) ? ' bg-ship' . (!empty($u['cut']) ? ' bg-cut' : '') : '') . (isset($u['ship2']) ? ' bg-ship2' . (!empty($u['cut2']) ? ' bg-cut2' : '') : '');
         $st[] = "--bgimg:url('" . str_replace(["'", '\\', '"'], '', $u['scene']) . "')" . (isset($u['ship']) ? ";--bgship:url('" . $u['ship'] . "');--bgtint:{$u['tint']}" : '') . (isset($u['ship2']) ? ";--bgship2:url('" . $u['ship2'] . "')" : '') . ";--bgdim:{$look['bg']['dim']}%;--bgd:" . ($look['bg']['dim'] / 100);
     }
+    // no background picture of its own: a faction theme brings its animated backdrop (assets/scene.js, loaded by app.js)
+    if (!$u && theme_has_scene($look['theme'])) $cls = 'thscene';
     return ['theme' => $look['theme'] === 'custom' ? 'custom' : $look['theme'], 'style' => implode(';', $st), 'class' => $cls];
 }
 

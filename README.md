@@ -378,12 +378,14 @@ The first time, EVE asks the pilot to allow saving fittings. Wrecklog keeps that
 
 ## Themes and supporters
 
-There are 18 themes: Wrecklog's own, the four empires (Amarr, Caldari, Gallente, Minmatar) and 13 more factions (Angel Cartel, Blood Raiders, CONCORD, Drifters, EDENCOM, Guristas, Jove, Mordu's Legion, ORE, Sansha's Nation, Serpentis, Sisters of EVE, Triglavian). Each has its own colours, fonts, a stripe along the top of the header and its own panel edges.
+There are 19 themes, every one EVE-Skillsheet has plus Wrecklog's own: the four empires (Amarr, Caldari, Gallente, Minmatar), 13 more factions (Angel Cartel, Blood Raiders, CONCORD, Drifters, EDENCOM, Guristas, Jove, Mordu's Legion, ORE, Sansha's Nation, Serpentis, Sisters of EVE, Triglavian) and Photon, EVE-Skillsheet's original look. Each has its own colours, fonts, a stripe along the top of the header and its own panel edges.
+
+Every theme but Wrecklog's own also has an **animated backdrop**: the faction's official EVE Online screenshot (from CCP's image service), slowly drifting, with engine light, a sun and a fight going on in the open space beside the panels. It shows whenever the site or board has its background set to **None (the theme's own)**; a space scene, ship or uploaded picture replaces it. **Less motion** in Display settings, or the device's reduce-motion setting, stills it. The fight's warp and cyno effects (`public/assets/fx/`) are EVE University captures under CC BY-SA 4.0, credited in `fx/CREDITS.txt`; the Gallente theme's Exo 2 font is in `public/assets/fonts/` with its licence (SIL OFL 1.1).
 
 - **Site admin › Look** sets the main site's theme, and each board's admin panel sets the board's.
 - **Display settings** (the sliders button in the header) lets every visitor pick a theme for themselves. It replaces the site's colours for them only; the background picture stays.
 
-Wrecklog's own and the four empire themes are free. The other factions are **supporter themes**: they unlock for a pilot once they have given 50m ISK in total, in game, to the site's donation character. Any character on their login counts, and every character on it gets the themes. The site owner always has them. A board admin needs to have unlocked them to pick one for a board (a board already using one keeps it).
+Wrecklog's own and the four empire themes are free. The other factions and Photon are **supporter themes**: they unlock for a pilot once they have given 50m ISK in total, in game, to the site's donation character. Any character on their login counts, and every character on it gets the themes. The site owner always has them. A board admin needs to have unlocked them to pick one for a board (a board already using one keeps it).
 
 **Site admin › Supporters:**
 

@@ -774,6 +774,32 @@ body[data-theme=triglavian] .pn::before{display:none}body[data-theme=triglavian]
 body[data-theme=triglavian] .ph{background:linear-gradient(180deg, rgba(232, 80, 60, .07), rgba(232, 80, 60, 0))}
 body[data-theme=triglavian] .btn.pri{background:var(--ac);color:#0c0605}body[data-theme=triglavian] .btn.pri:hover{background:var(--ac2)}
 body[data-theme=triglavian] :is(h1,h2,h3){font-weight:700;letter-spacing:.04em}
+/* Photon: EVE-Skillsheet's original look, modelled on the EVE client: hairline frames, square corners, corner brackets */
+body[data-theme=photon]{--bg:#050709;--pa:#0c1014;--pb:#12181d;--ln:#282f35;--ln2:#3e464d;--in:#080c0e;--hv:#162228;--ac:#6cc6dc;--ac2:#a6e0ee;--acx:#2f7f94;--g1:#1c4955;--g2:#17130d;--ink:#b9c3cc;--dim:#7f8b96;--hi:#e8edf1;--fb:"Barlow";--fd:"Barlow Semi Condensed";--trk:.14em;scrollbar-color:#2f7f94 #050709}
+body[data-theme=photon] ::selection{background:rgba(108,198,220,.3);color:#fff}
+body[data-theme=photon] .top::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(108,198,220,.5) 30%,rgba(108,198,220,.5) 70%,transparent);opacity:.35}
+body[data-theme=photon] .btn.pri{background:#e9a23b;border-color:#e9a23b;color:#120c03}body[data-theme=photon] .btn.pri:hover{background:#ffc46e;border-color:#ffc46e}
+/* Exo 2 (Gallente) comes with Wrecklog: assets/fonts, under the SIL Open Font License (fonts/OFL.txt) */
+@font-face{font-family:"Exo 2";font-weight:400;font-display:swap;src:url(fonts/Exo2-Regular.ttf) format("truetype")}
+@font-face{font-family:"Exo 2";font-weight:600;font-display:swap;src:url(fonts/Exo2-SemiBold.ttf) format("truetype")}
+@font-face{font-family:"Exo 2";font-weight:700;font-display:swap;src:url(fonts/Exo2-Bold.ttf) format("truetype")}
+/* animated backdrops (assets/scene.js builds #scene): each theme's official EVE screenshot, drifting, with light and a
+   fight drawn on top. Only while the site or board has no background picture of its own (body.thscene).
+   Panels are tinted glass with no blur: the picture moves every frame, and blurring behind every panel each frame lags. */
+#scene{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:var(--bg)}
+#scene .sc-cam{position:absolute;will-change:transform}
+#scene .sc-img{position:absolute;inset:0;width:100%;height:100%;max-width:none;opacity:0;transition:opacity 1.6s ease}
+#scene.ready .sc-img{opacity:1}
+#scene .sc-patch{opacity:0;transition:opacity 1.6s ease;pointer-events:none}
+#scene.ready .sc-patch{opacity:1}
+#scene .sc-fx,#scene .sc-battle{position:absolute;inset:0;width:100%;height:100%}
+#scene .sc-near{position:absolute;left:0;top:0;width:100%;will-change:transform}
+#scene .sc-shade{position:absolute;inset:0;background:linear-gradient(180deg,color-mix(in srgb,var(--bg) 60%,transparent) 0,color-mix(in srgb,var(--bg) 10%,transparent) 140px,transparent 35%,color-mix(in srgb,var(--bg) 15%,transparent) 75%,color-mix(in srgb,var(--bg) 70%,transparent) 100%),radial-gradient(130% 100% at 50% 40%,color-mix(in srgb,var(--bg) 18%,transparent) 40%,color-mix(in srgb,var(--bg) 55%,transparent) 100%)}
+@media (prefers-reduced-motion:reduce){#scene .sc-img,#scene .sc-patch{transition:none}}
+body.thscene{background:var(--bg)}
+body.thscene .pn{background:color-mix(in srgb,var(--pa) 86%,transparent)}
+body.thscene .top{background:color-mix(in srgb,var(--pa) 88%,transparent);backdrop-filter:none}
+html.hc body.thscene .pn{background:var(--pa)}
 /* backgrounds: a fixed picture behind everything, darkened so panels and text stay readable.
    A ship backdrop sits on top of its scene; CCP's pictures have their own backdrop, so their edges are faded out. */
 body.has-bg{background:var(--bg)}

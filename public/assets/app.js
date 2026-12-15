@@ -537,10 +537,19 @@ const THEME_SW = {wrecklog: ['#05070a', '#0e1318', '#5fb4d6'], amarr: ['#0f0b07'
   drifters: ['#030405',  '#06090b',  '#bff6ff'], edencom: ['#05080d',  '#0a0f18',  '#4fb8ff'], guristas: ['#0b0a08',  '#14120e',  '#f2c230'],
   jove: ['#060a06',  '#0c120c',  '#6fd6a0'], mordus: ['#08090b',  '#101215',  '#e84a42'], ore: ['#0c0a06',  '#16130d',  '#e0a22c'],
   sansha: ['#06090a',  '#0c1111',  '#8fd14f'], serpentis: ['#07080b',  '#0e0e14',  '#b5e61d'], sisters: ['#0d0809',  '#181011',  '#e66363'],
-  triglavian: ['#0c0605',  '#160c0a',  '#e8503c']};
+  triglavian: ['#0c0605', '#160c0a', '#e8503c'], photon: ['#050709', '#0c1014', '#6cc6dc']};
 const LOCK_SVG = '<svg class="lock" width="14" height="14" viewBox="0 0 24 24" aria-label="Locked" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 /** Each faction theme's Google Fonts (from looks/supporters.php), and which themes are free; filled from the server's answers. */
 const THEME_FONT = {}, THEME_FREE = new Set(['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar']);
+/** The animated backdrop (assets/scene.js, from EVE-Skillsheet): loaded the first time a page shows a theme that has one
+    (body.thscene: the site has no background picture of its own), and rebuilt or taken away when the theme changes. */
+let sceneLoad = null;
+function sceneSync() {
+  if (window.essScene) { window.essScene(); return; }   // it builds the theme's scene, or removes it when there is none
+  if (!document.body.classList.contains('thscene') || sceneLoad) return;
+  sceneLoad = document.createElement('script'); sceneLoad.src = document.querySelector('script[data-scene]').dataset.scene;
+  document.head.appendChild(sceneLoad);
+}
 /** Load a theme's fonts when it starts showing (a preview, or a visitor's own pick); the page head does it on a fresh load. */
 function themeFont(t) {
   const q = THEME_FONT[t]; let l = document.getElementById('wlthf');
@@ -569,6 +578,7 @@ function lookPreview(L) {
   const abs = p => new URL(base + p, document.baseURI).href;
   const g = L.bg, scene = id => `url('${abs(`assets/bg/${id}.jpg?r=3`)}')`;
   b.classList.remove('has-bg', 'bg-ship', 'bg-cut', 'bg-ship2', 'bg-cut2');
+  b.classList.toggle('thscene', g.kind === 'none' && L.theme !== 'wrecklog' && L.theme !== 'custom'); sceneSync();
   if (g.kind !== 'none') {
     b.classList.add('has-bg'); set('--bgdim', g.dim + '%'); set('--bgd', g.dim / 100);
     if (g.kind === 'scene') set('--bgimg', scene(g.id));
@@ -598,7 +608,7 @@ if (LOOK_BC) LOOK_BC.onmessage = e => {
   if (!e.data || e.data.host !== location.host || !e.data.look) return;
   const keep = boardLook; boardLook = null; lookPreview(e.data.look); boardLook = keep && {t: document.body.dataset.theme, s: document.body.getAttribute('style') || '', c: document.body.className};
 };
-function lookRestore() { if (boardLook) { const b = document.body; b.dataset.theme = boardLook.t; b.setAttribute('style', boardLook.s); b.className = boardLook.c; boardLook = null; } }
+function lookRestore() { if (boardLook) { const b = document.body; b.dataset.theme = boardLook.t; b.setAttribute('style', boardLook.s); b.className = boardLook.c; boardLook = null; sceneSync(); } }
 
 /**
  * The look editor, used by Site admin (main site) and each board's admin panel.
@@ -621,7 +631,7 @@ function lookEditor(host, d, save, upload, cutter) {
         <p class="hint">Text stays the same light grey, so the background and panels need to stay dark enough to read it.</p><p class="cwarn" role="status">${esc(lookProblem(L.custom))}</p>`
       : `<label class="ck"><input type="checkbox" name="own" ${L.accent ? 'checked' : ''}> Use my own accent colour</label>${L.accent ? `<label class="acc">Accent colour<input type="color" name="accent" value="${L.accent}"></label>` : ''}`}</div>
       <div class="ph">Background</div><div class="bpad">
-      <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <div class="bgk" role="radiogroup" aria-label="Background">${[['none', 'None (the theme\'s own)'], ['scene', 'Space scene'], ['ship', 'Ship backdrop'], ['upload', 'Your own picture']].map(([k, l]) => `<label class="btn"><input type="radio" name="bgk" value="${k}" ${g.kind === k ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       ${g.kind === 'scene' || g.kind === 'ship' ? `<p class="hint">${g.kind === 'ship' ? 'Space behind the ship' : 'Original space scenes, made for Wrecklog'}</p><div class="bgs">${Object.entries(d.scenes).map(([k, l]) => `<label class="bgt"><input type="radio" name="scene" value="${k}" ${(g.kind === 'scene' ? g.id : g.scene) === k ? 'checked' : ''}><img src="${base}assets/bg/${k}-t.jpg?r=3" width="160" height="90" alt=""><span>${esc(l)}</span></label>`).join('')}</div>` : ''}
       ${g.kind === 'ship' ? `<p class="hint">${cutter ? 'Ship' : "Ship, from CCP's image server"}</p><p class="hint">Pick one ship, or two to have them face each other across the page. The first sits on the right, the second on the left.</p><p class="hint cutm" role="status"></p>
         ${[...new Set(d.ships.map(sh => sh.group || ''))].map(grp => `${grp ? `<h4 class="bgg">${esc(grp)}</h4>` : ''}<div class="bgs ships">${d.ships.filter(sh => (sh.group || '') === grp).map(sh => { const at = +g.id === sh.id ? 'Right' : +g.id2 === sh.id ? 'Left' : '';
@@ -629,6 +639,7 @@ function lookEditor(host, d, save, upload, cutter) {
         ${g.id2 ? '<p><button type="button" class="btn swap">Swap sides</button></p>' : ''}` : ''}
       ${g.kind === 'upload' ? `<div class="bgup">${g.file ? `<img src="${base}bg.php?f=${encodeURIComponent(g.file)}" alt="Your background" width="240" height="135">` : ''}<div><p class="hint">An EVE screenshot or wallpaper: JPEG, PNG or WebP, at least 1280 × 720, up to 6 MB.</p>
         <label class="btn pri up">${g.file ? 'Upload a different picture' : 'Upload a picture'}<input type="file" name="bgfile" accept="image/jpeg,image/png,image/webp" hidden></label> <span class="msg upm" role="status"></span></div></div>` : ''}
+      ${g.kind === 'none' && L.theme !== 'wrecklog' && L.theme !== 'custom' ? '<p class="hint">This theme brings its own backdrop: an official EVE Online picture, slowly drifting, with a fight going on.</p>' : ''}
       ${g.kind !== 'none' ? `<label>How dark behind the panels <span class="hint">${g.dim}%</span><input type="range" name="dim" min="30" max="92" step="2" value="${g.dim}"></label>` : ''}
       <p class="hint">Changes show on this page as you pick them. Visitors see them once you save.</p>
       <div class="row"><button class="btn pri" type="submit">Save look</button><span class="msg" role="status"></span></div></div></form>`;
@@ -2754,6 +2765,7 @@ function openDisplay() {
   dlg.sync(); dlg.showModal();
 }
 $$('[data-dsp]').forEach(b => b.onclick = e => { e.preventDefault(); openDisplay(); });
+sceneSync();   // the theme's animated backdrop, if it has one and the site has no picture of its own
 /* phones: the menu scrolls sideways; fade its edge while there is more, and bring the current page's link into view */
 const navEl = $('.nav'), navEnd = () => navEl.classList.toggle('end', navEl.scrollLeft + navEl.clientWidth >= navEl.scrollWidth - 4);
 navEl.addEventListener('scroll', navEnd, {passive: true}); addEventListener('resize', navEnd);
