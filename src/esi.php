@@ -120,10 +120,12 @@ function corp_info_save(int $id, ?array $d): void {
  * A corporation's member count as ESI last gave it. On a page an old one is shown while the warm job asks ESI again
  * (bg_refresh); only a corp never asked about waits for ESI. null when ESI has never said.
  */
-function corp_members(int $id): ?int {
+function corp_members(int $id, bool $wait = true): ?int {
     $c = kv_get("corpinfo:$id");
     if (!$c || ($c['at'] ?? 0) < time() - CORP_MEMBERS_TTL) {
-        if (PHP_SAPI === 'cli' || !$c) { corp_info_save($id, esi('GET', "/corporations/$id")); $c = kv_get("corpinfo:$id") ?? $c; }
+        // $wait false (Intel): never asks ESI itself, and the warm job does it next
+        if (!$wait) { if (bg_refresh("corpmem:$id") && PHP_SAPI !== 'cli') warm_now(); }
+        elseif (PHP_SAPI === 'cli' || !$c) { corp_info_save($id, esi('GET', "/corporations/$id")); $c = kv_get("corpinfo:$id") ?? $c; }
         elseif (bg_refresh("corpmem:$id")) warm_now();
     }
     return isset($c['members']) ? (int)$c['members'] : null;
@@ -133,11 +135,11 @@ function corp_members(int $id): ?int {
  * corporations ESI gave no count for (left out of the sum), 'at' => when]. A big alliance has hundreds of corporations,
  * so a page never counts: it shows the last count and the warm job counts again (null until the first count is in).
  */
-function ally_members(int $id): ?array {
+function ally_members(int $id, bool $wait = true): ?array {
     $c = kv_get("allymem:$id");
     if (!$c || ($c['at'] ?? 0) < time() - ALLY_MEMBERS_TTL) {
-        if (PHP_SAPI === 'cli') return ally_members_count($id) ?? $c;
-        if (bg_refresh("allymem:$id")) warm_now();
+        if (PHP_SAPI === 'cli' && $wait) return ally_members_count($id) ?? $c;
+        if (bg_refresh("allymem:$id") && PHP_SAPI !== 'cli') warm_now();
     }
     return $c ?: null;
 }
