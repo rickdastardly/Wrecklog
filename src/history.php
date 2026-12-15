@@ -169,19 +169,32 @@ function hist_run(float $until): array {
     $t0 = microtime(true); $k0 = $s['kills'];
     while (microtime(true) < $until) {
         $day = $s['cursor'];
-        if ($day < $s['from']) { $s['day'] = null; break; }   // reached the start date: done
+        $redo = false;
+        if ($day < $s['from']) {
+            // reached the start date: the import is done, bar any days the gap check found short (hist_audit)
+            if (empty($s['redo'])) { $s['day'] = null; break; }
+            $day = $s['redo'][0]; $redo = true;
+        }
+        // how far into a day a run got is kept for that day only
+        if (($s['posDay'] ?? null) !== $day) { $s['pos'] = 0; $s['posDay'] = $day; }
         $totals = hist_totals();
         $key = str_replace('-', '', $day);
-        if ($totals && $key <= max(array_keys($totals)) && empty($totals[$key])) { $s = hist_advance($s, $day, 0); hist_save($s); continue; }   // no kills that day
+        if ($totals && $key <= max(array_keys($totals)) && empty($totals[$key])) { $s = hist_day_done($s, $day, 0, $redo); hist_save($s); continue; }   // no kills that day
         // the next few days download while this one is stored
-        hist_prefetch($tmp, hist_next_days($day, $s['from'], $totals, !empty($GLOBALS['WL_HIST_MAX']) ? 4 : 2));
+        $ahead = !empty($GLOBALS['WL_HIST_MAX']) ? 4 : 2;
+        hist_prefetch($tmp, $redo ? array_slice($s['redo'], 1, $ahead) : hist_next_days($day, $s['from'], $totals, $ahead));
         $dir = "$tmp/$day";
         if ($stream && is_dir($dir)) hist_rmdir($dir);   // half-unpacked by an older version: read the archive again instead
         if ($stream || !is_dir($dir)) {
-            $got = hist_fetch_wait($tmp, $day, $until);
-            if ($got === 'none') { $s = hist_advance($s, $day, 0); hist_save($s); continue; }
+            $got = hist_fetch_wait($tmp, $day, $until, true);
+            if ($got === 'none') { $s = hist_day_done($s, $day, 0, $redo); hist_save($s); continue; }
             if ($got === 'wait') break;
-            if ($got !== 'ok') { $s['error'] = "Could not download $day ($got). Will retry."; $s['errorAt'] = time(); hist_save($s); break; }
+            if ($got !== 'ok') {
+                // tried a few times over a few minutes and still not there: go on, and the gap check comes back to it
+                $s['tries'] = ($s['tries'] ?? []) + [$day => 0]; $s['tries'][$day]++;
+                if ($s['tries'][$day] >= 5) { wl_log("history: gave up on $day for now ($got)"); unset($s['tries'][$day]); $s = hist_day_done($s, $day, 0, $redo); hist_save($s); continue; }
+                $s['error'] = "Could not download $day ($got). Will retry."; $s['errorAt'] = time(); hist_save($s); break;
+            }
         }
         $s['day'] = $day; hist_save($s);
         $file = "$tmp/$day.tar.bz2";
@@ -230,7 +243,8 @@ function hist_run(float $until): array {
             hist_rmdir($dir);
         }
         @unlink($file);
-        $s = hist_advance($s, $day, $stored);
+        unset($s['tries'][$day]);
+        $s = hist_day_done($s, $day, $stored, $redo);
         $s['error'] = null;
         hist_save($s);
     }
@@ -293,21 +307,29 @@ function hist_pump(): void {
     }
 }
 
-/** The day's archive, ready on disk: 'ok', 'none' (no archive that day), 'wait' (out of time) or why it failed. */
-function hist_fetch_wait(string $tmp, string $day, float $until): string {
+/**
+ * The day's archive, ready on disk: 'ok', 'none' (no archive that day), 'wait' (out of time) or why it failed.
+ * $strict: a "not found" for a day EVE Ref's own counts say had kills is a failure to retry, not a day with none
+ * (those days used to be passed over for good, leaving holes in the history).
+ */
+function hist_fetch_wait(string $tmp, string $day, float $until, bool $strict = false): string {
     $file = "$tmp/$day.tar.bz2";
-    if (is_file("$tmp/$day.none")) { @unlink("$tmp/$day.none"); return 'none'; }
+    $none = function () use ($strict, $day): string {
+        $n = $strict ? (int)(hist_totals()[str_replace('-', '', $day)] ?? 0) : 0;
+        return $n > 0 ? "not found, though EVE Ref counts $n kills that day" : 'none';
+    };
+    if (is_file("$tmp/$day.none")) { @unlink("$tmp/$day.none"); return $none(); }
     if (is_file($file)) return 'ok';
     $st = &hist_dl();
     if (isset($st['jobs'][$day])) {
         // already coming: wait for it, up to the end of this run
         while (isset($st['jobs'][$day]) && microtime(true) < $until) { curl_multi_select($st['multi'], 0.5); hist_pump(); }
         if (isset($st['jobs'][$day])) return 'wait';
-        if (is_file("$tmp/$day.none")) { @unlink("$tmp/$day.none"); return 'none'; }
+        if (is_file("$tmp/$day.none")) { @unlink("$tmp/$day.none"); return $none(); }
         if (is_file($file)) return 'ok';
     }
     $r = http_req('GET', EVEREF . '/' . substr($day, 0, 4) . "/killmails-$day.tar.bz2", [], null, 300);
-    if ($r['status'] === 404) return 'none';
+    if ($r['status'] === 404) return $none();
     if ($r['status'] !== 200 || strlen($r['body']) < 20) return 'HTTP ' . $r['status'];
     file_put_contents("$file.part", $r['body']); rename("$file.part", $file);
     return 'ok';
@@ -321,6 +343,90 @@ function hist_advance(array $s, string $day, int $n): array {
     $s['pos'] = 0;
     return $s;
 }
+/** A day finished: the import moves on to the day before, or a day imported again comes off the list. */
+function hist_day_done(array $s, string $day, int $n, bool $redo): array {
+    if (!$redo) return hist_advance($s, $day, $n);
+    $s['redo'] = array_values(array_filter($s['redo'] ?? [], fn($d) => $d !== $day));
+    $s['pos'] = 0; $s['posDay'] = null;
+    $s['redone'] = ($s['redone'] ?? 0) + 1;
+    $s['recovered'] = ($s['recovered'] ?? 0) + $n;
+    if ($n) {
+        wl_log("history: $day imported again, $n missing kills stored");
+        // finished months' reports are kept for a month: these have new kills now
+        db_q("DELETE FROM kv WHERE k LIKE ?", ['report:%:' . substr($day, 0, 7)]);
+        db_q("DELETE FROM kv WHERE k LIKE ?", ['report:%:all']);
+    }
+    return $s;
+}
+
+/* ---------- checking the import for holes ----------
+ * Day by day, the killmails stored here are counted against EVE Ref's own count for that day. A day well short is
+ * imported again (mails already stored are passed over, so only the missing ones go in, with their pilot rows and
+ * monthly counts). Holes came from a "not found" for a day's archive (taken as a day with no kills), an archive cut off
+ * part way, and the live feed being away longer than zKillboard keeps its files once the import was complete.
+ * The whole history is checked once, newest first, a few seconds a minute; then the last 30 days every 6 hours.
+ * php cron/history.php 50 --recheck checks the whole history again.
+ */
+const HIST_GAP_MIN = 10;   // a day counts as short when at least this many mails, and over half a percent, are missing
+function hist_audit_state(): array {
+    return (array)kv_get('hist_audit', []) + ['cursor' => null, 'checked' => 0, 'found' => 0, 'recentAt' => 0, 'done' => false, 'doneAt' => 0, 'short' => 0];
+}
+/** How many of a day's killmails (by EVE Ref's count) aren't stored here, when that's enough to import it again; else 0. */
+function hist_day_short(string $day, array $totals): int {
+    $want = (int)($totals[str_replace('-', '', $day)] ?? 0);
+    if ($want < HIST_GAP_MIN) return 0;
+    $a = (int)strtotime("$day 00:00:00 UTC");
+    $have = (int)db_val('SELECT COUNT(*) FROM killmails WHERE t >= ? AND t < ?', [$a, $a + 86400]);
+    $short = $want - $have;
+    return $short >= HIST_GAP_MIN && $short > $want * 0.005 ? $short : 0;
+}
+/** Check days for holes until $until, and put the short ones on the import's list. Only once the import is complete. */
+function hist_audit(float $until): void {
+    $h = hist_state();
+    if (!$h['enabled'] || $h['paused'] || $h['cursor'] === null || $h['cursor'] >= $h['from']) return;
+    $totals = hist_totals();
+    if (!$totals) return;
+    $a = hist_audit_state();
+    // EVE Ref's newest days are still filling in: leave the last two, and anything it hasn't counted yet
+    $mk = (string)max(array_keys($totals));
+    $last = min(gmdate('Y-m-d', time() - 2 * 86400), substr($mk, 0, 4) . '-' . substr($mk, 4, 2) . '-' . substr($mk, 6, 2));
+    // with keep_days set, older kills nobody follows are deleted on purpose: don't import them again
+    $floor = $h['from'];
+    if (($kd = (int)cfg('keep_days', 0)) > 0) $floor = max($floor, gmdate('Y-m-d', time() - $kd * 86400));
+    $redo = $h['redo'] ?? []; $new = [];
+    $add = function (string $d, int $short) use (&$redo, &$new, &$a) {
+        if (in_array($d, $redo, true) || count($redo) >= 3000) return;
+        $redo[] = $d; $new[] = $d; $a['found']++; $a['short'] += $short;
+    };
+    $prev = fn(string $d) => gmdate('Y-m-d', strtotime("$d -1 day"));
+    if ($a['recentAt'] < time() - 6 * 3600) {
+        for ($d = $last, $i = 0; $i < 30 && $d >= $floor; $i++, $d = $prev($d)) if ($n = hist_day_short($d, $totals)) $add($d, $n);
+        $a['recentAt'] = time();
+    }
+    if (!$a['done']) {
+        $a['cursor'] ??= $last;
+        while (microtime(true) < $until) {
+            if ($a['cursor'] < $floor) { $a['done'] = true; $a['doneAt'] = time(); srv_note(sprintf('History check: %s days checked, %d found short and queued to import again', number_format($a['checked']), $a['found'])); break; }
+            if ($n = hist_day_short($a['cursor'], $totals)) $add($a['cursor'], $n);
+            $a['checked']++;
+            $a['cursor'] = $prev($a['cursor']);
+        }
+    }
+    kv_set('hist_audit', $a);
+    if ($new) {
+        $h = hist_state();   // as it is now
+        $h['redo'] = array_values(array_unique(array_merge($h['redo'] ?? [], $new)));
+        rsort($h['redo']);   // newest first
+        hist_save($h);
+        wl_log('history check: ' . count($new) . ' short days to import again: ' . implode(', ', array_slice($new, 0, 12)) . (count($new) > 12 ? ' …' : ''));
+    }
+}
+/** Check the whole history again from the newest day. */
+function hist_audit_restart(): void {
+    $a = hist_audit_state();
+    kv_set('hist_audit', ['cursor' => null, 'checked' => 0, 'found' => 0, 'short' => 0, 'recentAt' => 0, 'done' => false, 'doneAt' => 0, 'passes' => ($a['passes'] ?? 0) + 1]);
+}
+
 function hist_rmdir(string $dir): void {
     if (!is_dir($dir)) return;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
@@ -334,5 +440,8 @@ function hist_status(): array {
     $totals = kv_get('hist_totals')['d'] ?? [];
     $expected = 0;
     foreach ($totals as $d => $n) if ($d >= str_replace('-', '', $s['from'])) $expected += (int)$n;
-    return $s + ['extractor' => hist_extractor(), 'totalDays' => $total, 'expected' => $expected, 'complete' => $s['cursor'] !== null && $s['cursor'] < $s['from']];
+    $a = hist_audit_state();
+    return $s + ['extractor' => hist_extractor(), 'totalDays' => $total, 'expected' => $expected, 'complete' => $s['cursor'] !== null && $s['cursor'] < $s['from'],
+        'audit' => ['checked' => (int)$a['checked'], 'done' => (bool)$a['done'], 'doneAt' => (int)$a['doneAt'], 'found' => (int)$a['found'], 'short' => (int)$a['short'], 'at' => $a['cursor'],
+            'redo' => count($s['redo'] ?? []), 'redone' => (int)($s['redone'] ?? 0), 'recovered' => (int)($s['recovered'] ?? 0)]];
 }

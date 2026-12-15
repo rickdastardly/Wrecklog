@@ -493,6 +493,32 @@ $GLOBALS['WL_HIST_FAST'] = true; $hf = hist_run(microtime(true) + 30); unset($GL
 ok($hf['kills'] === 0 && $hf['pos'] === 0 && hist_status()['complete'], 'fast import runs the same days, with nothing doubled');
 ok(hist_next_days(gmdate('Y-m-d', time() - 86400), gmdate('Y-m-d', time() - 5 * 86400), [str_replace('-', '', gmdate('Y-m-d', time() - 2 * 86400)) => 0, str_replace('-', '', gmdate('Y-m-d', time() - 3 * 86400)) => 9, str_replace('-', '', gmdate('Y-m-d', time() - 4 * 86400)) => 4], 2)
     === [gmdate('Y-m-d', time() - 3 * 86400), gmdate('Y-m-d', time() - 4 * 86400)], 'the next days with kills are downloaded ahead, skipping empty ones');
+// the check for holes: a day EVE Ref counts more kills for than are stored here is imported again
+$d3 = gmdate('Y-m-d', time() - 3 * 86400); $work = "$ev/work3/$d3/killmails"; @mkdir($work, 0775, true);
+for ($i = 0; $i < 14; $i++) { $km = $tpl; $km['killmail_id'] = 200000101 + $i; $km['killmail_time'] = $d3 . 'T13:' . sprintf('%02d', $i) . ':00Z'; unset($km['_hash']); file_put_contents("$work/{$km['killmail_id']}.json", json_encode($km)); }
+exec('tar -cjf ' . escapeshellarg("$ev/" . substr($d3, 0, 4) . "/killmails-$d3.tar.bz2") . ' -C ' . escapeshellarg("$ev/work3/$d3") . ' killmails');
+$totals[str_replace('-', '', $d3)] = 16; file_put_contents("$ev/totals.json", json_encode($totals)); db_q("DELETE FROM kv WHERE k = 'hist_totals'");
+kv_set('report:character:825291091:' . substr($d3, 0, 7), ['at' => time(), 'd' => ['firstMonth' => null]]);
+$sh3 = hist_day_short($d3, hist_totals()); ok($sh3 >= 10 && hist_day_short(gmdate('Y-m-d', time() - 86400), hist_totals()) === 0, 'a day missing kills is told from one that has them all');
+hist_audit_restart(); hist_audit(microtime(true) + 5);
+$ha = hist_status();
+ok($ha['redo'] === [$d3] && $ha['audit']['done'] && $ha['audit']['found'] === 1 && $ha['audit']['short'] === $sh3, 'the check finds the short day and queues it');
+$hr = hist_run(microtime(true) + 30);
+$ha = hist_status();
+ok(empty($hr['redo']) && $ha['audit']['recovered'] === 14 && $ha['complete'] && (int)db_val('SELECT COUNT(*) FROM killmails WHERE id BETWEEN 200000101 AND 200000114') === 14 && hist_day_short($d3, hist_totals()) === 0,
+    'the short day is imported again: only the missing kills go in, and the import stays complete');
+ok(!kv_get('report:character:825291091:' . substr($d3, 0, 7)), "that month's cached reports are dropped so they show the kills");
+ok((int)db_val('SELECT COUNT(*) FROM inv WHERE kid BETWEEN 200000101 AND 200000114') > 0, 'the kills imported again are on pilot, corp and alliance pages');
+hist_audit(microtime(true) + 5);
+ok(!hist_status()['redo'], 'nothing is queued twice once the day is whole');
+// a "not found" for a day EVE Ref says had kills is not taken as a day with none
+$d2 = gmdate('Y-m-d', time() - 2 * 86400); $totals[str_replace('-', '', $d2)] = 30; file_put_contents("$ev/totals.json", json_encode($totals)); db_q("DELETE FROM kv WHERE k = 'hist_totals'");
+$htmp = WL_ROOT . '/data/history';
+ok(str_starts_with(hist_fetch_wait($htmp, $d2, microtime(true) + 5, true), 'not found') && hist_fetch_wait($htmp, $d2, microtime(true) + 5) === 'none', 'a missing archive for a day with kills is retried, not passed over');
+$s = hist_state(); $s['redo'] = [$d2]; hist_save($s);
+for ($i = 0; $i < 5; $i++) hist_run(microtime(true) + 5);
+ok(empty(hist_state()['redo']) && hist_status()['complete'], 'a day that still is not there after a few tries is left for the next check, not retried for ever');
+ok(str_contains(file_get_contents("$root/src/jobs/history.php"), 'hist_audit(microtime(true)') && str_contains(file_get_contents("$root/public/api.php"), "\$do === 'recheck'"), 'the history job runs the check, and Site admin can start it again');
 $jh = file_get_contents("$root/src/jobs/history.php");
 ok(str_contains($jh, '$s = hist_run(microtime(true) + 600);') && str_contains($jh, "PRAGMA cache_size = -262144") && str_contains(file_get_contents("$root/public/api.php"), "elseif (\$do === 'fast' || \$do === 'steady') \$s['fast'] = \$do === 'fast';")
     && str_contains(file_get_contents("$root/public/assets/app.js"), 'data-hist="${h.fast ? \'steady\' : \'fast\'}"'), 'Site admin can switch on fast import: 10-minute runs, bigger batches, more cache');

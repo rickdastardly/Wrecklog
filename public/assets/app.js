@@ -777,24 +777,32 @@ async function viewReport(kind, id, period) {
   const t = r.totals, pv = r.prev ? r.prev.totals : null, all = period === 'all';
   const chg = (a, b, money) => { if (!pv || !b) return ''; const d = Math.round((a - b) / b * 100); return `<span class="chg ${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}%</span>`; };
   const avatar = (k, i, s) => k === 'character' ? pic.character(i, s) : pic[k](i, s);
-  const months = (r.available || []).slice().reverse();
-  if (!all && !months.includes(period)) months.unshift(period);
+  // every month from the first one with anything stored up to now, newest first, by year; quiet months say so
+  const active = new Set(r.available || []), months = [];
+  const ym = p => { const [y, m] = p.split('-').map(Number); return y * 12 + m - 1; };
+  const first = r.firstMonth || (r.available || [])[0] || thisMonth();
+  for (let i = ym(thisMonth()); i >= Math.min(ym(first), all ? Infinity : ym(period)); i--) months.push(`${Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`);
+  const monthOpts = () => { let out = '', yr = ''; for (const m of months) { if (m.slice(0, 4) !== yr) { out += `${yr ? '</optgroup>' : ''}<optgroup label="${m.slice(0, 4)}">`; yr = m.slice(0, 4); }
+    out += `<option value="${m}" ${m === period ? 'selected' : ''}>${monthName(m)}${active.has(m) ? '' : ' (quiet)'}</option>`; } return out + (yr ? '</optgroup>' : ''); };
   const kcard = (k, loss) => `<a class="rk2 ${loss ? 'loss' : ''}" href="#/kill/${k.id}">${im(pic.render(k.ship.id, 256), 96, k.ship.name)}<span><b class="num">${isk(k.value)}</b><span class="nm">${esc(k.ship.name)}</span><span class="sub">${esc(loss ? (k.fb?.name ? 'killed by ' + k.fb.name : '') : (k.v.char?.name || k.v.corp?.name || ''))}</span><span class="sub">${k.sys ? `<span class="sec" style="color:${secC(k.sys.sec)}">${secT(k.sys.sec)}</span> ${esc(k.sys.name)} · ` : ''}${new Date(k.t * 1000).toLocaleDateString(LOC, {day: 'numeric', month: 'short', year: all ? 'numeric' : undefined, timeZone: 'UTC'})}</span></span></a>`;
   const list = (title, rows, kindOf, extra = '') => rows && rows.length ? `<div class="pn"><div class="ph">${title}${extra}</div>${rows.map((x, i) => {
       const k = kindOf === 'ship' ? 'ship' : kindOf === 'system' ? 'system' : catKind(x.cat || kindOf);
       const img = k === 'ship' ? im(pic.icon(x.id, 64), 28) : k === 'system' ? `<span class="sec" style="width:28px;text-align:center;color:${secC(x.sec)}">${secT(x.sec)}</span>` : im(pic[k] ? pic[k](x.id, 64) : '', 28);
       return `<a class="trow tb" href="#/${k}/${x.id}" style="--w:${(x.n / rows[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(x.name)}${k === 'system' ? ` <span class="sub">${esc(x.region)}</span>` : ''}</span><span class="c num">${n0(x.n)}</span></a>`; }).join('')}</div>` : '';
   // the chart: kills up, losses down, one bar per day (or per month for all time)
-  const series = all ? (r.months || []).map(m => ({lab: m.m, k: m.k, l: m.l})) : (r.days || []).map(d => ({lab: new Date(d.d * 1000).getUTCDate(), k: d.k, l: d.l}));
+  const series = all ? (r.months || []).map(m => ({lab: m.m, k: m.k, l: m.l, key: m.m})) : (r.days || []).map(d => ({lab: new Date(d.d * 1000).getUTCDate(), k: d.k, l: d.l, key: Math.floor(d.d / 86400)}));
   const mx = Math.max(1, ...series.map(x => Math.max(x.k, x.l)));
   const chart = series.length ? `<div class="pn rchart"><div class="ph">${all ? 'Month by month' : 'Day by day'}<span class="sp"></span><span class="lg"><i class="k"></i>Kills <i class="l"></i>Losses</span></div>
-    <div class="rbars" style="--n:${series.length}">${series.map(x => `<div class="rb" title="${all ? x.lab : monthName(period).split(' ')[0] + ' ' + x.lab}: ${x.k} kills, ${x.l} losses"><i class="k" style="height:${x.k / mx * 100}%"></i><i class="l" style="height:${x.l / mx * 100}%"></i></div>`).join('')}</div>
-    <div class="rlab" style="--n:${series.length}">${series.map((x, i) => `<span>${all ? (String(x.lab).endsWith('-01') || i === 0 ? String(x.lab).slice(0, 4) : '') : ([1, 5, 10, 15, 20, 25].includes(x.lab) ? x.lab : '')}</span>`).join('')}</div></div>` : '';
+    <div class="rbars" style="--n:${series.length}">${series.map(x => { const tip = `${all ? monthName(x.lab) : monthName(period).split(' ')[0] + ' ' + x.lab}: ${x.k} kills, ${x.l} losses`, has = x.k + x.l > 0;
+      return `<div class="rb${has ? ' go' : ''}" title="${tip}"${has ? ` role="button" tabindex="0" data-rb="${x.key}" aria-label="${tip}. ${all ? 'Open that month' : 'Show that day'}"` : ''}><i class="k" style="height:${x.k / mx * 100}%"></i><i class="l" style="height:${x.l / mx * 100}%"></i></div>`; }).join('')}</div>
+    <div class="rlab" style="--n:${series.length}">${series.map((x, i) => `<span>${all ? (String(x.lab).endsWith('-01') || i === 0 ? String(x.lab).slice(0, 4) : '') : ([1, 5, 10, 15, 20, 25].includes(x.lab) ? x.lab : '')}</span>`).join('')}</div>
+    ${series.some(x => x.k + x.l) ? `<p class="sub rbhint">${all ? 'Click a month to open its report.' : 'Click a day to see its kills.'}</p>` : ''}</div>
+   <div id="calday"></div>` : '';
   const hmx = Math.max(1, ...r.hours);
   main().innerHTML = `<div class="wrap rep">
    <div class="rhead">${im(avatar(kind, id, 128), 72, '', 'rav')}<div><div class="sub">${all ? 'Hall of fame' : 'Monthly report'} · <a href="#/${kind}/${id}">${esc(r.name)}</a></div><h1>${esc(monthName(period))}</h1></div>
     <nav class="rnav" aria-label="Pick a month">${!all && r.prev ? `<a class="btn" href="${repHref(kind, id, r.prev.period)}" aria-label="Previous month">‹</a>` : ''}
-     <select id="rmon" aria-label="Month">${months.map(m => `<option value="${m}" ${m === period ? 'selected' : ''}>${monthName(m)}</option>`).join('')}${all ? '<option value="all" selected>All time</option>' : ''}</select>
+     <select id="rmon" aria-label="Month">${all ? '<option value="all" selected>All time</option>' : ''}${monthOpts()}</select>
      ${!all && r.next ? `<a class="btn" href="${repHref(kind, id, r.next)}" aria-label="Next month">›</a>` : ''}
      <a class="btn ${all ? 'pri' : ''}" href="${repHref(kind, id, all ? thisMonth() : 'all')}">${all ? 'This month' : 'Hall of fame'}</a>
      <button class="btn" id="rshare" type="button">Copy link</button></nav></div>
@@ -818,6 +826,17 @@ async function viewReport(kind, id, period) {
    ${r.hours.some(Boolean) ? `<div class="pn"><div class="ph">Kills by hour (EVE time)</div><div class="hrs">${r.hours.map((n, h) => `<i style="height:${n / hmx * 100}%" title="${String(h).padStart(2, '0')}:00, ${n} kills"></i>`).join('')}</div><div class="hlab2"><span>00:00</span><span>12:00</span><span>23:00</span></div></div>` : ''}
   </div>`;
   $('#rmon').onchange = e => { goTo(repHref(kind, id, e.target.value)); };
+  // a bar: that day's kills below the chart (or, all time, that month's report)
+  const bars = $('.rbars');
+  if (bars) {
+    const open = el => {
+      if (all) { goTo(repHref(kind, id, el.dataset.rb)); return; }
+      $$('.rb.sel', bars).forEach(x => x.classList.remove('sel')); el.classList.add('sel');
+      calDay(+el.dataset.rb, kind, id);
+    };
+    bars.onclick = e => { const el = e.target.closest('[data-rb]'); if (el) open(el); };
+    bars.onkeydown = e => { const el = e.target.closest('[data-rb]'); if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(el); } };
+  }
   $('#rshare').onclick = async () => { const u = location.href; passLink(u, $('#rshare')); };
 }
 
@@ -2054,12 +2073,21 @@ function histPanel(h) {
    <div class="st"><div class="pbar" style="height:10px;margin-bottom:12px"><i style="width:${pct}%"></i></div>
     <div class="grid2 g4"><div><b class="num">${n0(h.kills)}</b><span>Killmails imported${h.expected ? ' of about ' + n0(h.expected) : ''}</span></div><div><b class="num">${n0(h.days)} / ${n0(h.totalDays)}</b><span>Days done</span></div><div><b class="num">${h.oldest ? esc(h.oldest) : '—'}</b><span>Covered back to</span></div><div><b class="num">${esc(h.from)}</b><span>Importing back to</span></div></div>
     ${h.error ? `<div class="flash err">${esc(h.error)}</div>` : ''}
+    ${h.complete && h.audit ? histAudit(h) : ''}
     ${h.rate && !h.complete ? `<p class="hrate"><b class="num">${n0(Math.round(h.rate * 60))}</b> killmails a minute${h.expected > h.kills ? ` · about <b>${histEta((h.expected - h.kills) / h.rate)}</b> to go at this pace` : ''}</p>` : ''}
     <p class="sub" style="margin:12px 0">Every killmail from EVE Ref's daily archives, newest days first, read straight from each day's archive. Live kills keep arriving from zKillboard meanwhile. Imported kills are valued at today's market prices.</p>
     ${h.complete ? '' : `<div class="hfast"><div><b>${h.fast ? 'Fast import is on' : 'Fast import'}</b><p class="sub">${h.fast ? 'The history job works for 10 minutes at a time instead of about 40 seconds a minute, in bigger batches, with more memory for the database. Pages still load; saving something can take a moment longer while it runs.' : 'Let the history job work almost non-stop, in bigger batches, until the import is done. Pages still load; saving something can take a moment longer while it runs.'}</p></div>
      <button class="btn${h.fast ? '' : ' pri'}" type="button" data-hist="${h.fast ? 'steady' : 'fast'}">${h.fast ? 'Back to steady' : 'Import faster'}</button></div>`}
     <form class="extl" id="histf"><button class="btn" type="button" data-hist="${h.paused ? 'resume' : 'pause'}">${h.paused ? 'Resume' : 'Pause'}</button>
      <label class="sub" style="display:flex;gap:6px;align-items:center">Import back to <input type="date" name="from" min="2007-12-05" value="${esc(h.from)}" class="msel"></label><button class="btn" type="submit">Set</button><span class="sub" id="histm" role="status"></span></form></div>`;
+}
+
+/** Once the import is complete: the check for days with kills missing, and the days being imported again. */
+function histAudit(h) {
+  const a = h.audit;
+  const where = a.done ? `All ${n0(a.checked)} days checked${a.doneAt ? ' ' + ago(a.doneAt) : ''}; the last 30 days are checked again every 6 hours.` : `Checking day by day against EVE Ref's counts: ${n0(a.checked)} days checked so far${a.at ? `, now at ${esc(a.at)}` : ''}.`;
+  return `<div class="hfast"><div><b>Check for missing kills</b><p class="sub">${where} ${a.found ? `${n0(a.found)} day${a.found === 1 ? '' : 's'} came up short (about ${n0(a.short)} kills) and ${a.redo ? `${n0(a.redo)} ${a.redo === 1 ? 'is' : 'are'} waiting to be imported again` : 'have been imported again'}.` : 'No short days found.'}${a.recovered ? ` ${n0(a.recovered)} missing kills stored so far.` : ''}</p></div>
+   <button class="btn" type="button" data-hist="recheck">Check everything again</button></div>`;
 }
 
 /* ---------- Site admin › Server: how the machine and the site are doing ---------- */
