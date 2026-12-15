@@ -801,10 +801,57 @@ $_SESSION = [];
 $GLOBALS['WL_CFG']['owner_id'] = 0;
 db_q("DELETE FROM kv WHERE k = 'owner_hash'");
 
+echo "Faction themes and supporters\n";
+ok(count(THEMES) === 18 && THEMES_FREE === ['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar'] && !theme_locked('amarr') && !theme_locked('wrecklog') && theme_locked('serpentis') && !theme_locked('neon'), '18 themes: Wrecklog and the four empires free, the other factions locked');
+$css = file_get_contents("$root/public/assets/app.css"); $js = file_get_contents("$root/public/assets/app.js");
+ok(!array_filter(array_keys(THEMES), fn($t) => $t !== 'wrecklog' && (!str_contains($css, "body[data-theme=$t]{") || !isset(THEME_FONTS[$t]) || !preg_match("/\b$t: \['#/", $js)))
+    && !array_diff(array_keys(THEME_FONTS), array_keys(THEMES)), 'every faction theme has its colours, fonts and swatch');
+ok(!preg_match('/data-theme=\w+\] \.pn\{[^}]*clip-path/', $css) && !str_contains($css, '--amber') && !str_contains($css, '.topbar'), "the themes use Wrecklog's own names and never clip panels (their menus stay visible)");
+$pilot = ['character_id' => 90000005, 'main_id' => null, 'is_admin' => 0];
+$small = ['character_id' => 90000006, 'main_id' => null, 'is_admin' => 0];
+kv_set('supporters', []); kv_set('donations', []);
+ok(!user_supporter(null) && !user_supporter($pilot) && user_supporter(['character_id' => 1, 'main_id' => null, 'is_admin' => 1]), 'nobody has unlocked the faction themes yet, except the site admin');
+$_COOKIE['wl_theme'] = 'serpentis'; $t1 = viewer_theme($pilot);
+$_COOKIE['wl_theme'] = 'amarr'; $t2 = viewer_theme($pilot);
+$_COOKIE['wl_theme'] = '../../x'; $t3 = viewer_theme($pilot);
+ok($t1 === null && $t2 === 'amarr' && $t3 === null, "a visitor's own theme: free ones work for anyone, locked or made-up ones are ignored");
+$scopesWas = (string)db_val('SELECT scopes FROM users WHERE character_id = 825291091');
+db_q('UPDATE users SET scopes = ? WHERE character_id = 825291091', [$scopesWas . ' ' . SCOPE_WALLET]);
+kv_set('donate_char', 825291091);
+$day = fn($d) => gmdate('Y-m-d\TH:i:s\Z', time() - $d * 86400);
+$GLOBALS['WALLET_FAKE'] = [
+    ['id' => 501, 'ref_type' => 'player_donation', 'amount' => 30000000.0, 'first_party_id' => 90000005, 'second_party_id' => 825291091, 'date' => $day(3)],
+    ['id' => 502, 'ref_type' => 'player_donation', 'amount' => 25000000.0, 'first_party_id' => 90000005, 'second_party_id' => 825291091, 'date' => $day(1)],
+    ['id' => 503, 'ref_type' => 'player_donation', 'amount' => 20000000.0, 'first_party_id' => 90000006, 'second_party_id' => 825291091, 'date' => $day(2)],
+    ['id' => 504, 'ref_type' => 'player_donation', 'amount' => -90000000.0, 'first_party_id' => 825291091, 'second_party_id' => 90000006, 'date' => $day(2)],
+    ['id' => 505, 'ref_type' => 'market_transaction', 'amount' => 900000000.0, 'first_party_id' => 90000006, 'second_party_id' => 825291091, 'date' => $day(2)],
+];
+$n1 = donations_sync(true); $n2 = donations_sync(true); $n3 = donations_sync();
+ok($n1 === 3 && $n2 === 0 && $n3 === 0, 'donations are read from the wallet journal once each: only gifts to the donation character, not trades or its own gifts');
+ok(user_supporter($pilot) && !user_supporter($small) && abs(supporters_all()[90000005]['isk'] - 55e6) < 1, '55m ISK in two gifts unlocks every theme; 20m does not yet');
+$_COOKIE['wl_theme'] = 'serpentis';
+ok(viewer_theme($pilot) === 'serpentis' && viewer_theme($small) === null, 'a supporter can wear a faction theme');
+$GLOBALS['WALLET_FAKE'] = [];
+donations_sync(true);
+ok(user_supporter($pilot) && count(kv_get('donations')) === 3, 'gifts older than the 30 days EVE shows are kept');
+supporter_grant('90000006', true);
+ok(user_supporter($small) && supporters_page()['supporters'][1]['grant'] === true, 'the site admin can unlock the themes for a pilot by hand');
+supporter_grant('90000006', false);
+ok(!user_supporter($small) && abs(supporters_all()[90000006]['isk'] - 20e6) < 1, 'and take that back, keeping what they gave');
+$sp = supporters_page();
+ok($sp['wallet']['id'] === 825291091 && $sp['wallet']['ok'] && count($sp['recent']) === 3 && $sp['target']['id'] === 825291091, 'Site admin › Supporters shows the wallet, the supporters and the latest gifts');
+db_q('UPDATE users SET scopes = ? WHERE character_id = 825291091', ['esi-killmails.read_killmails.v1']);
+donations_sync(true);
+ok(kv_get('donate_err') !== '', 'a wallet whose permission is gone says so in Site admin');
+ok(str_contains(file_get_contents("$root/src/jobs/sync.php"), 'donations_sync();') && str_contains(file_get_contents("$root/public/index.php"), 'viewer_theme(')
+    && str_contains(file_get_contents("$root/src/boardadmin.php"), "is a supporter theme"), 'the sync job reads donations, the page shell applies the visitor theme, and board admins need to be supporters to pick a locked theme');
+unset($_COOKIE['wl_theme']); kv_set('donate_char', 0); kv_set('supporters', []); kv_set('donations', []);
+db_q('UPDATE users SET scopes = ? WHERE character_id = 825291091', [$scopesWas]);
+
 echo "Themes and backgrounds\n";
 db_q("DELETE FROM kv WHERE k IN ('main_look', 'main_theme')");
 ok(main_look()['theme'] === 'wrecklog' && main_look()['bg']['kind'] === 'none', 'main site starts on the Wrecklog theme with no background');
-ok(count(THEMES) === 10 && isset(THEMES['guristas'], THEMES['concord']), '10 built-in themes');
+ok(count(THEMES) === 18 && isset(THEMES['guristas'], THEMES['concord']), '18 built-in themes');
 $r = main_look_save(['theme' => 'guristas', 'bg' => ['kind' => 'scene', 'id' => 'amarr-dawn', 'dim' => 70]]);
 ok(main_theme() === 'guristas' && main_look()['bg']['id'] === 'amarr-dawn' && count($r['changed']) === 2, 'Site admin picks a theme and a space scene');
 $lb = look_body(main_look());
@@ -1388,7 +1435,7 @@ ok(!ww_on() && str_contains(file_get_contents("$root/src/ingest.php"), 'return r
 @unlink(ww_file()); @unlink("$fx/" . sha1($wwSeq) . '.json'); @unlink("$fx/" . sha1($wwOne) . '.json'); kill_delete([7300000002]);
 
 echo "Site admin tabs\n";
-ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "setUrl('#/admin' + (k ? '/' + k : ''), true, history.state)"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
+ok(str_contains($js, "const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['supporters', 'Supporters'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];") && str_contains($js, '<section class="admt" data-at="look"') && str_contains($js, "setUrl('#/admin' + (k ? '/' + k : ''), true, history.state)"), 'Site admin has a side menu of tabs that switch in place, each with its own address');
 
 echo "Updating while jobs run (Windows locks a running script)\n";
 $stubsOk = true;

@@ -147,7 +147,7 @@ if (!$offline) {
 /* ---------- what to register with CCP ---------- */
 $head('EVE application (https://developers.eveonline.com/applications)');
 $line('INFO', 'Callback URL', ($url ?: 'https://YOUR-ADDRESS') . '/callback.php');
-$line('INFO', 'Scopes', implode(', ', array_values(array_unique(array_merge(SCOPES_PILOT, SCOPES_DIRECTOR, [SCOPE_FITS])))));
+$line('INFO', 'Scopes', implode(', ', array_values(array_unique(array_merge(SCOPES_PILOT, SCOPES_DIRECTOR, [SCOPE_FITS, SCOPE_WALLET])))));
 
 $out('');
 $out($fails ? "$fails thing" . ($fails === 1 ? '' : 's') . ' to fix' . ($warns ? ", $warns note" . ($warns === 1 ? '' : 's') : '') . '.' : ($warns ? "All working, with $warns note" . ($warns === 1 ? '' : 's') . '.' : 'All working.'));

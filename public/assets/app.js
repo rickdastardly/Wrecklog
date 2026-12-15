@@ -64,6 +64,7 @@ const ent = (r, kind) => r ? `<a href="#/${kind}/${r.id}">${esc(r.name)}</a>` : 
 const org = (c, a) => [ent(c, 'corporation'), ent(a, 'alliance')].filter(Boolean).join(' · ');
 const catKind = c => ({character: 'character', corporation: 'corporation', alliance: 'alliance'}[c] || c);
 const main = () => $('#main');
+let MYTH = null;   // the themes a visitor can pick for themselves (theme_choices in supporters.php)
 let ME = null, CSRF = '', SITE = 'Wrecklog', SSO = true, VERSION = '', COMMIT = '', HOSTED_ON = false, BME = null;
 // on a hosted board (stemp.gurista.co.uk) the page says whose board it is
 const HOSTED = document.body.dataset.site ? JSON.parse(document.body.dataset.site) : null;
@@ -530,9 +531,25 @@ function membersGate() {
 }
 
 /* ---------- a board's own admin panel ---------- */
-const THEME_SW = {wrecklog: ['#05070a', '#0e1318', '#5fb4d6'], amarr: ['#080604', '#15100a', '#d9a53f'], caldari: ['#05080b', '#0e141a', '#4fc6d9'], gallente: ['#040806', '#0c1510', '#5cc48a'],
-  minmatar: ['#090605', '#17100c', '#e07d4a'], triglavian: ['#080404', '#150b0b', '#e5483f'], jove: ['#06050a', '#100e18', '#9c87ec'], sansha: ['#04080a', '#0c1418', '#7fe3e0'],
-  guristas: ['#070707', '#121210', '#ecc71c'], concord: ['#060810', '#0f1320', '#cfd9ea']};
+const THEME_SW = {wrecklog: ['#05070a', '#0e1318', '#5fb4d6'], amarr: ['#0f0b07',  '#1a140c',  '#d7ac57'],
+  caldari: ['#070b10',  '#0d141c',  '#7fb7e0'], gallente: ['#05100e',  '#0a1916',  '#3fd0a7'], minmatar: ['#110b08',  '#1b120d',  '#e2a387'],
+  angel: ['#120a05',  '#1a100a',  '#e8833a'], bloodraiders: ['#0d0506',  '#16090a',  '#e85050'], concord: ['#060a10',  '#0c121c',  '#9cc9ff'],
+  drifters: ['#030405',  '#06090b',  '#bff6ff'], edencom: ['#05080d',  '#0a0f18',  '#4fb8ff'], guristas: ['#0b0a08',  '#14120e',  '#f2c230'],
+  jove: ['#060a06',  '#0c120c',  '#6fd6a0'], mordus: ['#08090b',  '#101215',  '#e84a42'], ore: ['#0c0a06',  '#16130d',  '#e0a22c'],
+  sansha: ['#06090a',  '#0c1111',  '#8fd14f'], serpentis: ['#07080b',  '#0e0e14',  '#b5e61d'], sisters: ['#0d0809',  '#181011',  '#e66363'],
+  triglavian: ['#0c0605',  '#160c0a',  '#e8503c']};
+const LOCK_SVG = '<svg class="lock" width="14" height="14" viewBox="0 0 24 24" aria-label="Locked" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+/** Each faction theme's Google Fonts (from looks/supporters.php), and which themes are free; filled from the server's answers. */
+const THEME_FONT = {}, THEME_FREE = new Set(['wrecklog', 'amarr', 'caldari', 'gallente', 'minmatar']);
+/** Load a theme's fonts when it starts showing (a preview, or a visitor's own pick); the page head does it on a fresh load. */
+function themeFont(t) {
+  const q = THEME_FONT[t]; let l = document.getElementById('wlthf');
+  if (!q) return;
+  const href = `https://fonts.googleapis.com/css2?${q}&display=swap`;
+  if (l && l.href === href) return;
+  if (!l) { l = document.createElement('link'); l.rel = 'stylesheet'; l.id = 'wlthf'; document.head.appendChild(l); }
+  l.href = href;
+}
 const BTABS = [['', 'Overview'], ['branding', 'Look'], ['front', 'Front page'], ['links', 'Links'], ['access', 'Access'], ['discord', 'Discord'], ['admins', 'Admins'], ['activity', 'Activity']];
 let boardLook = null, admTab = '';
 // which backdrop ships have a cut-out (id → version) and each scene's light colour, filled in by the look editor
@@ -541,7 +558,7 @@ const SHIP_CUT = {}, BG_TINTS = {};
 function lookPreview(L) {
   const b = document.body, base = b.dataset.assets || '';
   if (!boardLook) { boardLook = {t: b.dataset.theme, s: b.getAttribute('style') || '', c: b.className}; addEventListener('hashchange', lookRestore, {once: true}); }
-  b.dataset.theme = L.theme; b.setAttribute('style', '');
+  b.dataset.theme = L.theme; b.setAttribute('style', ''); themeFont(L.theme);
   const set = (k, v) => b.style.setProperty(k, v);
   if (L.theme === 'custom') { const c = L.custom;
     [['--bg', c.bg], ['--pa', c.pa], ['--ln', c.ln], ['--ac', c.ac], ['--pb', `color-mix(in srgb,${c.pa} 90%,#fff)`], ['--ln2', `color-mix(in srgb,${c.ln} 72%,#fff)`], ['--in', `color-mix(in srgb,${c.bg} 55%,${c.pa})`],
@@ -590,12 +607,16 @@ function lookRestore() { if (boardLook) { const b = document.body; b.dataset.the
 function lookEditor(host, d, save, upload, cutter) {
   let L = JSON.parse(JSON.stringify(d.look));
   Object.assign(BG_TINTS, d.tints || {}); (d.ships || []).forEach(sh => { if (sh.cut) SHIP_CUT[sh.id] = sh.cut; });
+  Object.assign(THEME_FONT, d.fonts || {});
+  // faction themes are for supporters: shown, but locked, unless this admin has unlocked them (or the board already uses one)
+  const locked = k => !d.unlocked && d.free && k !== 'custom' && !d.free.includes(k) && k !== d.look.theme;
   const base = document.body.dataset.assets || '';
   const sw = k => k === 'custom' ? [L.custom.bg, L.custom.pa, L.custom.ac] : (THEME_SW[k] || THEME_SW.wrecklog);
   const draw = () => {
     const g = L.bg;
     host.innerHTML = `<form class="form pn lookf"><div class="ph">Theme</div><div class="bpad">
-      <div class="themes" role="radiogroup" aria-label="Theme">${[...Object.entries(d.themes), ['custom', 'Your own colours']].map(([k, l]) => `<label class="thm"><input type="radio" name="theme" value="${k}" ${L.theme === k ? 'checked' : ''}><span class="sw">${sw(k).map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(l)}</span></label>`).join('')}</div>
+      <div class="themes" role="radiogroup" aria-label="Theme">${[...Object.entries(d.themes), ['custom', 'Your own colours']].map(([k, l]) => `<label class="thm${locked(k) ? ' lck' : ''}"${locked(k) ? ' title="Supporter theme"' : ''}><input type="radio" name="theme" value="${k}" ${L.theme === k ? 'checked' : ''}${locked(k) ? ' disabled' : ''}><span class="sw">${sw(k).map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(l)}</span>${locked(k) ? LOCK_SVG : ''}</label>`).join('')}</div>
+      ${Object.keys(d.themes).some(locked) ? `<p class="hint">Locked themes are for supporters. ${esc(d.how || '')}</p>` : ''}
       ${L.theme === 'custom' ? `<div class="cust">${[['bg', 'Background'], ['pa', 'Panels'], ['ln', 'Borders'], ['ac', 'Accent']].map(([k, l]) => `<label>${l}<span class="cpick"><input type="color" name="c_${k}" value="${L.custom[k]}"><code>${L.custom[k]}</code></span></label>`).join('')}</div>
         <p class="hint">Text stays the same light grey, so the background and panels need to stay dark enough to read it.</p><p class="cwarn" role="status">${esc(lookProblem(L.custom))}</p>`
       : `<label class="ck"><input type="checkbox" name="own" ${L.accent ? 'checked' : ''}> Use my own accent colour</label>${L.accent ? `<label class="acc">Accent colour<input type="color" name="accent" value="${L.accent}"></label>` : ''}`}</div>
@@ -2165,7 +2186,7 @@ document.addEventListener('click', async e => {
   b.disabled = true; b.textContent = 'Stopping…';
   try { await post('admin_job', {do: 'stop', job: b.dataset.jobstop}); } catch (x) { b.textContent = x.message; }
 });
-const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];
+const SATABS = [['', 'Overview'], ['boards', 'Boards and pilots'], ['look', 'Look'], ['supporters', 'Supporters'], ['access', 'Who can log in'], ['updates', 'Updates'], ['history', 'History import'], ['downtime', 'Downtime'], ['backups', 'Backups'], ['log', 'Log']];
 /* Site admin › Downtime: take the site offline for the history import (or anything else), now or later */
 function dtPanel(d) {
   if (!d) return '';
@@ -2234,6 +2255,9 @@ async function viewAdmin(tab = (HASH().match(/^#\/admin\/(\w+)/) || [])[1] || ''
     <section class="admt" data-at="look" ${tab === 'look' ? '' : 'hidden'}>
    <div id="admlook" class="admlook"></div>
     </section>
+    <section class="admt" data-at="supporters" ${tab === 'supporters' ? '' : 'hidden'}>
+   <div id="supp"><div class="pn"><div class="ph">Supporters</div><p class="sub bpad">Loading…</p></div></div>
+    </section>
     <section class="admt" data-at="access" ${tab === 'access' ? '' : 'hidden'}>
     <div class="pn"><div class="ph">Who can log in</div><form class="form" id="accf" style="max-width:none">
      <div class="radio"><label><input type="radio" name="mode" value="any" ${a.mode !== 'list' ? 'checked' : ''}><span><b>Anyone with an EVE account</b><br><span class="hint">Any pilot can log in and start a board.</span></span></label>
@@ -2280,9 +2304,37 @@ async function viewAdmin(tab = (HASH().match(/^#\/admin\/(\w+)/) || [])[1] || ''
   $$('[data-bd]').forEach(b => b.onclick = async () => { if (!confirm('Remove this board and its notes? Killmails stay stored.')) return; await post('admin_board', {board: +b.dataset.bd, do: 'delete'}); viewAdmin(); });
   $$('[data-ua]').forEach(b => b.onclick = async () => { try { await post('admin_user', {user: +b.dataset.ua, do: b.dataset.do}); viewAdmin(); } catch (x) { alert(x.message); } });
   drawAdminSites().catch(() => {});
+  api('admin_supporters').then(drawSupporters).catch(() => {});
   api('admin_look').then(ld => { const h = $('#admlook'); if (!h) return; h.innerHTML = '<div class="khead2"><h2>Look of the main site</h2><span class="sub">Hosted boards choose their own in their admin panels.</span></div><div id="admicon"></div><div id="admlookx"></div>';
     iconEditor($('#admicon'), ld.icon, ld.iconSmall, ld.iconFrom);
     lookEditor($('#admlookx'), ld, body => post('admin_look', body), async data => (await post('admin_look', {upload: data})).look, (id, png) => post('admin_look', {cut: {id, data: png}})); }).catch(() => {});
+}
+
+/* Site admin › Supporters: who has unlocked the faction themes, the wallet donations are read from, and hand-made supporters */
+function drawSupporters(d) {
+  const h = $('#supp'); if (!h) return;
+  const isk = v => n0(Math.round(v / 1e6)) + 'm', w = d.wallet, locked = Object.keys(d.themes).filter(k => !d.free.includes(k)).map(k => d.themes[k]);
+  h.innerHTML = `<div class="pn"><div class="ph">How themes unlock</div><div class="bpad">
+    <p>${d.free.map(k => esc(d.themes[k])).join(', ')} are free for everyone. ${locked.map(esc).join(', ')} unlock for pilots who give <b>${isk(d.isk)} ISK</b> in total to ${d.target ? `<b>${esc(d.target.name)}</b>` : 'your donation character'} in game, or whom you mark as supporters below. A gift from any character on a pilot's login unlocks them for all of its characters. You always have every theme.</p></div></div>
+   <div class="pn"><div class="ph">Donation wallet</div><div class="bpad">
+    ${w ? `<p>Reading donations to <b>${esc(w.name)}</b>${w.at ? `, last checked ${ago(w.at)}` : ''}. Wrecklog looks once an hour; EVE keeps 30 days of a wallet journal, and every donation seen is kept for good.</p>
+      ${w.error ? `<p class="cwarn">${esc(w.error)}</p>` : ''}
+      <div class="row"><button class="btn" type="button" data-sp="check">Check now</button><a class="btn" href="login.php?as=wallet">Connect a different character</a><button class="btn dng" type="button" data-sp="disconnect">Stop reading it</button><span class="msg" role="status"></span></div>`
+    : `<p>Log in with the character players give ISK to, and allow Wrecklog to read its wallet. Donations are then picked up within the hour, and nobody has to unlock themes by hand.</p>
+      <p class="hint">The site's EVE application (developers.eveonline.com) needs the <code>esi-wallet.read_character_wallet.v1</code> permission added first. You stay logged in here as yourself.</p>
+      <div class="row"><a class="btn pri" href="login.php?as=wallet">Connect the donation wallet</a></div>`}
+   </div></div>
+   <div class="pn"><div class="ph">Supporters · ${d.supporters.filter(s => s.ok).length}</div>
+    <form class="bpad" id="spadd"><div class="row"><input name="who" placeholder="Character name" aria-label="Character name" autocomplete="off" required><button class="btn pri" type="submit">Unlock every theme for them</button><span class="msg" role="status"></span></div><p class="hint">For a gift Wrecklog can't see, like one given before the wallet was connected.</p></form>
+    ${d.supporters.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Pilot</th><th>Given</th><th>Themes</th><th></th></tr></thead><tbody>
+     ${d.supporters.map(s => `<tr><td data-l="Pilot"><a href="#/character/${s.id}">${esc(s.name)}</a></td><td data-l="Given" class="num">${s.isk ? isk(s.isk) + ' ISK' : '—'}</td><td data-l="Themes">${s.ok ? 'Unlocked' : `${isk(d.isk - s.isk)} ISK to go`}${s.grant ? ' <span class="chip">By you</span>' : ''}</td><td>${s.grant ? `<button class="btn" type="button" data-ug="${s.id}">Take back</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="sub bpad">Nobody yet.</p>'}</div>
+   ${d.recent.length ? `<div class="pn"><div class="ph">Latest donations</div><div class="scroll"><table class="stack"><thead><tr><th>When</th><th>From</th><th>ISK</th></tr></thead><tbody>
+     ${d.recent.map(r => `<tr><td data-l="When">${ago(r.t)}</td><td data-l="From"><a href="#/character/${r.id}">${esc(r.name)}</a></td><td data-l="ISK" class="num">${n0(r.isk)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+  const run = async (body, m) => { if (m) m.textContent = 'Working…'; try { drawSupporters(await post('admin_supporters', body)); } catch (x) { if (m) m.textContent = x.message; else alert(x.message); } };
+  $$('[data-sp]', h).forEach(b => b.onclick = () => { if (b.dataset.sp === 'disconnect' && !confirm('Stop reading donations? Supporters keep their themes.')) return; run({do: b.dataset.sp}, $('.msg', b.parentElement)); });
+  $$('[data-ug]', h).forEach(b => b.onclick = () => run({do: 'ungrant', who: b.dataset.ug}));
+  $('#spadd', h).onsubmit = e => { e.preventDefault(); run({do: 'grant', who: e.target.who.value}, $('.msg', e.target)); };
 }
 
 /* The main site's icon (Site admin): an uploaded picture, or Wrecklog's own wreck-with-loot. Shows at once in the header and the tab. */
@@ -2410,7 +2462,7 @@ function drawAcct() {
   box.addEventListener('click', e => { if (e.target.closest('a')) box.hidden = true; });
 }
 async function loadMe() {
-  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = (HOSTED ? HOSTED.name : m.site) || 'Wrecklog'; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; } catch (e) { ME = null; }
+  try { const m = await api('me'); ME = m.user; CSRF = m.csrf; SITE = (HOSTED ? HOSTED.name : m.site) || 'Wrecklog'; SSO = m.sso; HOSTED_ON = !!m.hostedOn; BME = m.viewer || null; VERSION = m.version || ''; COMMIT = m.commit || ''; MYTH = m.themes || null; if (MYTH) Object.assign(THEME_FONT, MYTH.fonts || {}); } catch (e) { ME = null; }
   drawAcct();
 }
 
@@ -2647,6 +2699,23 @@ const DSP_OPTS = [
   ['tz', 'Times', [['', 'EVE time'], ['local', 'My local time']], 'Kill times and dates. Charts of busy hours stay in EVE time.'],
   ['dense', 'Kill lists', [['', 'Comfortable'], ['1', 'Compact']]],
   ['rm', 'Motion', [['', 'As my device'], ['1', 'Less motion']]]];
+/* each visitor's own theme: a cookie, so the server can check it's one they may use before it draws the page */
+const myTheme = () => (document.cookie.match(/(?:^|;\s*)wl_theme=([\w-]+)/) || [])[1] || '';
+function setMyTheme(t) {
+  document.cookie = t ? `wl_theme=${t}; path=/; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}` : 'wl_theme=; path=/; max-age=0; samesite=lax';
+  location.reload();   // the page head brings the theme's fonts and the server checks the pick
+}
+function dspThemes() {
+  const T = MYTH; if (!T) return '';
+  const cur = myTheme(), lockd = k => !T.unlocked && !T.free.includes(k), who = ME || BME;
+  const isk = n0(T.isk / 1e6) + 'm ISK';
+  const how = T.unlocked ? `Thank you for supporting ${esc(SITE)}: every theme is yours.`
+    : `Faction themes unlock when you give ${isk} in game to <b translate="no">${esc(T.to || 'the site admin')}</b>, in one go or a few. ${T.wallet ? "It's picked up within the hour." : 'The site admin then unlocks them for you.'} ${who ? 'Any character on your login counts.' : `<a href="login.php?next=${encodeURIComponent(HASH() || '#/')}">Log in</a> with the character that gave, or one linked to it.`}`;
+  return `<fieldset><legend>Theme</legend><div class="themes dthm" role="radiogroup" aria-label="Theme">
+    <label class="thm"><input type="radio" name="wlth" value="" ${cur === '' || (lockd(cur) && cur) ? 'checked' : ''}><span class="sw"><i style="background:var(--bg)"></i><i style="background:var(--pa)"></i><i style="background:var(--ac)"></i></span><span>Site default</span></label>
+    ${Object.entries(T.list).map(([k, l]) => `<label class="thm${lockd(k) ? ' lck' : ''}"${lockd(k) ? ' title="Supporter theme"' : ''}><input type="radio" name="wlth" value="${k}" ${cur === k && !lockd(k) ? 'checked' : ''}${lockd(k) ? ' disabled' : ''}><span class="sw">${(THEME_SW[k] || THEME_SW.wrecklog).map(c => `<i style="background:${c}"></i>`).join('')}</span><span>${esc(l)}</span>${lockd(k) ? LOCK_SVG : ''}</label>`).join('')}</div>
+    <p class="hint">${how}</p></fieldset>`;
+}
 const dspGet = () => { try { return JSON.parse(localStorage.getItem('wl-display') || '{}') || {}; } catch (x) { return {}; } };
 function dspApply(d) {
   const h = document.documentElement;
@@ -2660,16 +2729,18 @@ function openDisplay() {
     document.body.insertAdjacentHTML('beforeend', `<dialog id="dspd" class="dspd" aria-labelledby="dspt"><form method="dialog" class="pn">
       <div class="ph" id="dspt">Display settings<span class="sp"></span><button class="btn" value="close" style="min-height:30px">Done</button></div>
       <div class="dspbody">
-       <p class="sub">For you only, saved in this browser. ${esc(SITE)}'s colours and background stay as its admins chose them.</p>
+       <p class="sub">For you only, saved in this browser. Unless you pick a theme of your own, ${esc(SITE)}'s colours stay as its admins chose them; its background picture always does.</p>
        <fieldset><legend>Language</legend><select name="lang" id="dspl" aria-label="Language">${LANGS.map(([v, l]) => `<option value="${v}"${v ? ' translate="no"' : ''}>${l}</option>`).join('')}</select><p class="hint">Ship, item and place names stay in English, as EVE gives them.</p></fieldset>
+       <div id="dspth"></div>
        ${DSP_OPTS.map(([k, label, opts, hint]) => `<fieldset><legend>${label}</legend><div class="dseg">${opts.map(([v, l]) => `<label><input type="radio" name="${k}" value="${v}"><span>${l}</span></label>`).join('')}</div>${hint ? `<p class="hint">${hint}</p>` : ''}</fieldset>`).join('')}
        <div class="dsps" aria-hidden="true"><span class="chip k">Kill</span><span class="chip l">Loss</span><span class="sub" id="dspx"></span></div>
        <div class="row"><button class="btn" type="button" id="dspr">Back to standard</button></div>
       </div></form></dialog>`);
     dlg = $('#dspd');
-    const sync = () => { const d = dspGet(); for (const [k] of DSP_OPTS) for (const r of $$(`input[name=${k}]`, dlg)) r.checked = (d[k] || '') === r.value; $('#dspl').value = d.lang || ''; $('#dspx').innerHTML = `<span>Example time:</span> <span translate="no">${tEVE(Date.now() / 1000)} ${TZ()}</span>`; };
+    const sync = () => { const d = dspGet(); for (const [k] of DSP_OPTS) for (const r of $$(`input[name=${k}]`, dlg)) r.checked = (d[k] || '') === r.value; $('#dspl').value = d.lang || ''; $('#dspth').innerHTML = dspThemes(); $('#dspx').innerHTML = `<span>Example time:</span> <span translate="no">${tEVE(Date.now() / 1000)} ${TZ()}</span>`; };
     dlg.addEventListener('change', e => {
       if (!e.target.name) return;
+      if (e.target.name === 'wlth') { setMyTheme(e.target.value); return; }
       const d = dspGet(), was = d.tz; if (e.target.value) d[e.target.name] = e.target.value; else delete d[e.target.name];
       try { localStorage.setItem('wl-display', JSON.stringify(d)); } catch (x) {}
       if (e.target.name === 'lang') { location.reload(); return; }   // the page head picks the words up again

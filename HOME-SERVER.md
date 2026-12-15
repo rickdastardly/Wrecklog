@@ -21,7 +21,7 @@ You need:
 
 At <https://developers.eveonline.com/applications>, create an application (or edit your existing one):
 - **Callback URL:** `https://kb.gurista.co.uk/callback.php`
-- **Scopes:** `esi-killmails.read_killmails.v1`, `esi-killmails.read_corporation_killmails.v1`, `esi-characters.read_corporation_roles.v1`, `esi-fittings.write_fittings.v1`
+- **Scopes:** `esi-killmails.read_killmails.v1`, `esi-killmails.read_corporation_killmails.v1`, `esi-characters.read_corporation_roles.v1`, `esi-fittings.write_fittings.v1`, `esi-wallet.read_character_wallet.v1`
 
 ## 3. Configure
 
