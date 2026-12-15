@@ -16,6 +16,7 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
   - pilots: age, security status, corporation history, last seen (ship and system), how they fight (average gang size, solo, small gang, blob), when they're active (a weekday by hour heat map and their busiest four hours), ships flown, regions, and who they fly with most
   - corps: founding date, members, CEO, tax rate, active pilots and alliance history
   - alliances: founding date, executor and member corporations
+  - corps and alliances: who they fly with, the other alliances and corps on their kills (outside their own) with how often and how many pilots
 - **Watchlist.** Press **Watch** on anyone. Their kills are kept for good, their history is pulled in, and the Watchlist page shows when each was last seen, kills and losses this week, and a combined activity feed. Each pilot's watchlist is private.
 - **Personal boards.** Start one from your own pilot page. Wrecklog pulls your history from zKillboard, then keeps it current from zKillboard's live feed.
 - **Corp boards.** Any member of a player corp can start one. The creator, the CEO and directors can change its settings.

@@ -12,10 +12,8 @@ $n = 0;
 foreach (warm_wanted() as $what) {
     if (microtime(true) > $until) break;
     @unlink(warm_dir() . "/$what.want");
-    if (!preg_match('/^(fits)-(\d{1,12})$/', $what, $m)) continue;
     try {
-        match ($m[1]) { 'fits' => hull_fits((int)$m[2], true) };
-        $n++;
+        if (warm_one($what)) $n++;
     } catch (Throwable $e) { wl_log("warm $what: " . $e->getMessage()); }
 }
 if ($n > 5) wl_log("warm: refreshed $n cached answers");

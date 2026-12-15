@@ -172,6 +172,22 @@ $ic = intel('corporation', 98665672, true);
 ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record and alliance history');
 $ia = intel('alliance', 99003214, false);
 ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
+$okF = function (array $i, array $own) { foreach ($i['flies']['groups'] as $g) if (in_array($g['id'], $own, true) || $g['n'] < 1 || $g['n'] > $i['flies']['kills'] || !in_array($g['kind'], ['alliance', 'corporation'], true) || $g['pilots'] < 1) return false; return true; };
+ok(isset($ia['flies']) && $okF($ia, [99003214]) && !isset($ia['associates']), 'alliance flies with: other alliances and corps on their kills, never their own (' . count($ia['flies']['groups']) . ' groups on ' . $ia['flies']['kills'] . ' kills)');
+$icA = (int)db_val('SELECT ally_id FROM names WHERE id = 98665672');
+ok(isset($ic['flies']) && $okF($ic, array_values(array_filter([98665672, $icA]))), 'corp flies with: groups outside its own corp and alliance');
+$fl = []; foreach ([[$ia, 99003214, 'alliance'], [$ic, 98665672, 'corporation']] as [$i, $eid, $ek]) foreach ($i['flies']['groups'] as $g) $fl[] = [$ek, $eid, $g];
+$fl = $fl[0] ?? null;
+if ($fl) {
+    // worked out again by hand from the stored mails: on how many of their kills that group had a pilot
+    $col = $fl[0] === 'alliance' ? 'alliance_id' : 'corporation_id'; $n = 0;
+    foreach (db_all('SELECT * FROM killmails WHERE id IN (SELECT kid FROM inv WHERE eid = ? AND r IN (4, 5, 8, 9)) AND id NOT IN (SELECT kid FROM inv WHERE eid = ? AND r IN (6, 10)) AND t >= ?', [$fl[1], $fl[1], time() - 180 * 86400]) as $r) {
+        $att = km_attackers($r); $mine = false; $them = false;
+        foreach ($att as $a) { if (($a[$col] ?? 0) == $fl[1]) $mine = true; if (!empty($a['character_id']) && ($a['alliance_id'] ?? $a['corporation_id'] ?? 0) == $fl[2]['id']) $them = true; }
+        if ($mine && $them) $n++;
+    }
+    ok($n === $fl[2]['n'], "flies with counts the shared kills ({$fl[2]['name']}: $n by hand, {$fl[2]['n']} in intel)");
+} else ok(false, 'flies with: the test data has another group on a corp or alliance kill');
 $hits = search('Shock');
 ok((bool)array_filter($hits, fn($r) => $r['name'] === 'Elecktra Shock'), 'partial name found through zKillboard autocomplete');
 watch_set($u, 'character', $x, true);
@@ -557,6 +573,19 @@ ok(warm_wanted() === ["fits-$hull"], 'an old answer leaves one note to work it o
 shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
 $wf = kv_get("fits:$hull");
 ok(warm_wanted() === [] && $wf['at'] >= time() - 60 && $wf['d']['n'] === $hf['n'], 'the background job works it out again and clears the note');
+// Intel and Top on corps and alliances: an old answer is served at once and worked out again in the background
+kv_set(intel_key('alliance', 99003214, false), ['at' => time() - 3600, 'd' => ['stale' => true]]);
+kv_set(tops_key('alliance', 99003214, 30, false), ['at' => time() - 3600, 'd' => ['stale' => true]]);
+bg_refresh('intel:alliance:99003214:0'); bg_refresh('tops:alliance:99003214:30:0'); bg_refresh('intel:alliance:x:0'); bg_refresh('intel:../../etc:1:0');
+ok(warm_wanted() === ['intel-alliance-99003214-0', 'tops-alliance-99003214-30-0'] || warm_wanted() === ['tops-alliance-99003214-30-0', 'intel-alliance-99003214-0'], 'intel and top lists leave notes too (and nothing odd gets in)');
+shell_exec('php ' . escapeshellarg("$root/src/jobs/warm.php") . ' 2>&1');
+$wi = kv_get(intel_key('alliance', 99003214, false)); $wt = kv_get(tops_key('alliance', 99003214, 30, false));
+ok(warm_wanted() === [] && empty($wi['d']['stale']) && isset($wi['d']['flies']) && $wi['at'] >= time() - 60 && empty($wt['d']['stale']) && isset($wt['d']['ships']), 'the background job works intel and top lists out again');
+$built = 0; $got = kv_swr('swr:test:fresh', 300, 'intel:alliance:1:0', function () use (&$built) { $built++; return 'new'; });
+ok($got === 'new' && $built === 1 && kv_swr('swr:test:fresh', 300, 'intel:alliance:1:0', function () use (&$built) { $built++; return 'newer'; }) === 'new' && $built === 1, 'a young answer is served without working it out again');
+kv_set('swr:test:old', ['at' => time() - 8 * 86400, 'd' => 1]);
+swr_prune();
+ok(kv_get('swr:test:old') === null && kv_get('swr:test:fresh') !== null && kv_get(intel_key('alliance', 99003214, false)) !== null, 'answers nobody asked for in a week are cleared, the rest kept');
 $charge = false; foreach ($hf['slots'] as $sl) foreach ($sl['mods'] as $m) if ((types_map([$m['id']])[$m['id']]['c'] ?? 0) === 8) $charge = true;
 ok(!$charge, 'loaded ammo is not counted as a module');
 
