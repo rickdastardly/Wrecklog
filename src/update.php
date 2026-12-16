@@ -42,7 +42,7 @@ function upd_check(bool $force = false, ?string $root = null): array {
     $s = kv_get('update', []);
     $repo = upd_repo();
     if (!$repo) return ['configured' => false] + upd_status_extra();
-    if (!$force && ($s['checked'] ?? 0) > time() - 6 * 3600 && ($s['repo'] ?? '') === $repo) return $s + upd_status_extra();
+    if (!$force && ($s['checked'] ?? 0) > time() - 6 * 3600 && ($s['repo'] ?? '') === $repo) return ['available' => upd_available($s, $root)] + $s + upd_status_extra();
     $br = upd_branch();
     $s = ['configured' => true, 'repo' => $repo, 'branch' => $br, 'checked' => time(), 'error' => null] + array_intersect_key($s, array_flip(['requested', 'running', 'last']));
     try {
@@ -65,12 +65,33 @@ function upd_check(bool $force = false, ?string $root = null): array {
                 if (preg_match('~(^|/)windows/setup\.ps1$~', $f['filename'])) $s['setup'] = true;
             }
         }
-        $s['available'] = !$inst['sha'] || $inst['sha'] !== $head['sha'] || !empty($s['last']['stuck']);   // files left over from a busy moment can be installed again
     } catch (Throwable $e) {
         $s['error'] = $e->getMessage();
     }
+    // the asking took a moment, and an update may have been requested, started or finished meanwhile (the sync job checks
+    // while the feed job installs): keep what is in the database now for those, not the copy read before asking
+    $now = kv_get('update', []);
+    foreach (['requested', 'running', 'last'] as $k) { if (array_key_exists($k, $now)) $s[$k] = $now[$k]; else unset($s[$k]); }
+    $s['available'] = upd_available($s, $root);
     kv_set('update', $s);
     return $s + upd_status_extra();
+}
+
+/**
+ * Is there something to install? Worked out from what is installed right now (data/installed.json), never from a
+ * saved answer: a saved "yes" outlived the update that answered it, and the banner stayed up on an up-to-date site.
+ *  - the newest commit on GitHub is not the one installed (or nothing is recorded yet, as after a zip install), or
+ *  - the last update left files that were in use, and they haven't had their one automatic retry yet
+ *    (keep_updates()). After that retry the Updates page still lists them and Update now tries again, but the banner
+ *    doesn't claim a new version for them.
+ */
+function upd_available(array $s, ?string $root = null): bool {
+    $head = (string)($s['head']['sha'] ?? '');
+    if ($head === '') return false;
+    $inst = upd_installed($root);
+    if (!$inst['sha'] || $inst['sha'] !== $head) return true;
+    $last = $s['last'] ?? null;
+    return !empty($last['ok']) && !empty($last['stuck']) && ($last['sha'] ?? '') === $inst['sha'] && kv_get('upd_retry') !== $inst['sha'];
 }
 function upd_status_extra(): array {
     $i = upd_installed();

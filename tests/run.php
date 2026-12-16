@@ -605,6 +605,16 @@ $r = upd_apply($target);
 ok($r['ok'] && is_file("$target/NEWFILE.md") && str_contains(file_get_contents("$target/public/assets/app.css"), 'v-a'), "applied: {$r['changed']} files changed");
 ok(file_get_contents("$target/src/config.php") === '<?php // my settings' && file_get_contents("$target/data/keep.txt") === 'my data', 'settings and data untouched');
 ok(upd_installed($target)['sha'] === $sha1, 'installed commit recorded');
+// a check that asked GitHub before the install finished saved "available" with the old installed commit: the banner must
+// still go by what is installed now, not by that saved answer
+$s = kv_get('update'); $s['available'] = true; $s['head']['sha'] = $sha1; kv_set('update', $s);
+ok(!upd_available(kv_get('update'), $target) && !upd_check(false, $target)['available'], 'no update offered once the newest commit is installed, whatever an earlier check saved');
+// files left in use: offered again until their one automatic retry, then no longer announced as an update
+$s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha1, 'stuck' => ['public/index.php']]; kv_set('update', $s); kv_set('upd_retry', null);
+ok(upd_available(kv_get('update'), $target), 'files that were in use are offered again before their retry');
+kv_set('upd_retry', $sha1);
+ok(!upd_available(kv_get('update'), $target), 'and not announced as an update for ever after it');
+$s['last'] = null; kv_set('update', $s); kv_set('upd_retry', null);
 file_put_contents("$gh/head", $sha2);
 $c = upd_check(true, $target);
 ok($c['available'] && $c['ahead'] === 2 && count($c['commits']) === 2 && $c['commits'][0]['msg'] === 'First change' && $c['rebuild'], 'check lists the 2 changes since the last update, oldest first, and flags a Docker rebuild');
