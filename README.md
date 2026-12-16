@@ -366,7 +366,10 @@ Checks of SQLite-only machinery (the write-ahead log, `VACUUM INTO` backups, the
 | `public/handoff.php`, `public/logo.php` | Board logins (one-time ticket); board logos |
 | `src/update.php` | Updates from GitHub |
 | `public/manifest.php`, `public/sw.js` | Installable app: manifest and a small service worker that keeps the page shell (never killboard data) |
-| `cron/` | The two jobs above |
+| `cron/feed.php`, `cron/history.php`, `cron/sync.php` | The three cron jobs above |
+| `cron/check.php`, `cron/update.php`, `cron/downtime.php` | Setup check, updates from the command line, downtime |
+| `cron/reset-owner.php` | Re-pin Site admin after the owner character moves to another EVE account |
+| `cron/importbench.php` | Times the history import's saves on a copy of the database, to find what slows them on a server |
 
 ## Themes and backgrounds
 
