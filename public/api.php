@@ -474,7 +474,12 @@ try {
             need_admin($u);
             $do = (string)($body['do'] ?? '');
             if ($do === 'check') out(upd_check(true));
-            if ($do === 'apply') { upd_request(); out(['ok' => true]); }
+            if ($do === 'apply') {
+                // the jobs may be holding the database for a while (a big write-ahead log, an import): wait for it
+                // rather than failing with "database is locked" after the usual 10 s
+                if (db_is_sqlite()) db()->exec('PRAGMA busy_timeout = 45000');
+                upd_request(); out(['ok' => true]);
+            }
             fail('Unknown action.');
 
         case 'admin_update_status':   // the progress bar polls this while an update installs: small and quick
@@ -606,5 +611,6 @@ try {
     fail(user_msg($e));
 } catch (Throwable $e) {
     wl_log('API error: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-    fail('Something went wrong on the server.', 500);
+    // a site admin is told what it was (it's in their log anyway); everyone else gets the plain line
+    fail('Something went wrong on the server.' . (!empty($u['is_admin']) ? ' (' . mb_substr($e->getMessage(), 0, 200) . ')' : ''), 500);
 }

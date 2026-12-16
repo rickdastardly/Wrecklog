@@ -80,18 +80,20 @@ function upd_check(bool $force = false, ?string $root = null): array {
 /**
  * Is there something to install? Worked out from what is installed right now (data/installed.json), never from a
  * saved answer: a saved "yes" outlived the update that answered it, and the banner stayed up on an up-to-date site.
- *  - the newest commit on GitHub is not the one installed (or nothing is recorded yet, as after a zip install), or
- *  - the last update left files that were in use, and they haven't had their one automatic retry yet
- *    (keep_updates()). After that retry the Updates page still lists them and Update now tries again, but the banner
- *    doesn't claim a new version for them.
+ * Only when the newest commit on GitHub is not the one installed (or nothing is recorded yet, as after a zip install).
+ * Files an update left because they were in use are not a new version: the jobs install them again by themselves
+ * (keep_updates()), and the Updates page lists them with a button to try at once, but the banner stays down.
  */
 function upd_available(array $s, ?string $root = null): bool {
     $head = (string)($s['head']['sha'] ?? '');
     if ($head === '') return false;
     $inst = upd_installed($root);
-    if (!$inst['sha'] || $inst['sha'] !== $head) return true;
-    $last = $s['last'] ?? null;
-    return !empty($last['ok']) && !empty($last['stuck']) && ($last['sha'] ?? '') === $inst['sha'] && kv_get('upd_retry') !== $inst['sha'];
+    return !$inst['sha'] || $inst['sha'] !== $head;
+}
+/** An update is asked for or installing: long background jobs (warm, front) stay out of its way, see upd_apply. */
+function upd_busy(): bool {
+    $s = kv_get('update', []);
+    return !empty($s['requested']) || (!empty($s['running']) && (int)$s['running'] > time() - 600);
 }
 function upd_status_extra(): array {
     $i = upd_installed();
