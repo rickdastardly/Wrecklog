@@ -164,6 +164,8 @@ const dayOf = t => tEVE(t).slice(0, 10);
 const dayLbl = t => { const d = dayOf(t), now = Date.now() / 1000; return d === dayOf(now) ? 'Today' : d === dayOf(now - 86400) ? 'Yesterday' : new Date(t * 1000).toLocaleDateString(LOC, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: LOCALT() ? undefined : 'UTC'}); };
 
 /* ---------- quick facts under a name ---------- */
+/* members under a corp or alliance name: an alliance not counted yet is counted while the page shows (api 'members') */
+const memLine = e => `${e.members != null ? ` · <span${e.membersApprox ? ' title="zKillboard\'s figure, until this site has counted them"' : ''}>${e.membersApprox ? '~' : ''}${n0(e.members)}${e.membersPartial ? '+' : ''} member${e.members === 1 ? '' : 's'}</span>` : ''}${e.corps ? ` · ${n0(e.corps)} corp${e.corps === 1 ? '' : 's'}` : ''}`;
 function drawFacts(f) {
   const h = $('#facts'); if (!h || !f.n) return;
   const two = x => String(x).padStart(2, '0');
@@ -1229,7 +1231,7 @@ async function viewEntity(kind, id, tab) {
     <div class="act"><span class="badge priv">Only you see this view</span><a class="btn" href="login.php?alt=1">Add a character</a></div></div>` : '';
   main().innerHTML = `<div class="wrap">
    ${head}${acct ? '' : `<section class="pn ehead eh2"${(m => m ? ` style="--mark:url(${m})"` : '')(e.ally ? pic.alliance(e.ally.id, 256) : e.corp ? pic.corporation(e.corp.id, 256) : kind === 'character' ? '' : pic[kind](id, 256))}>${im(pic[kind](id, 256), 128, '', 'pic')}
-    <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}${e.members != null ? ` · <span${e.membersApprox ? ' title="zKillboard\'s figure, until this site has counted them"' : ''}>${e.membersApprox ? '~' : ''}${n0(e.members)}${e.membersPartial ? '+' : ''} member${e.members === 1 ? '' : 's'}</span>` : ''}${e.corps ? ` · ${n0(e.corps)} corp${e.corps === 1 ? '' : 's'}` : ''} ${vis}</div><h1>${esc(e.name)}</h1>
+    <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}<span id="emem">${memLine(e)}</span> ${vis}</div><h1>${esc(e.name)}</h1>
      <div class="aff">${e.corp ? `<a href="#/corporation/${e.corp.id}">${im(pic.corporation(e.corp.id, 64), 32)}${esc(e.corp.name)}</a>` : ''}${e.ally ? `<a href="#/alliance/${e.ally.id}">${im(pic.alliance(e.ally.id, 64), 32)}${esc(e.ally.name)}</a>` : ''}</div>
      ${b && b.blurb ? `<p style="margin:10px 0 0;max-width:70ch">${esc(b.blurb)}</p>` : ''}
      <div class="etools">${ME ? `<button class="btn${e.watching ? ' pri' : ''}" id="watchb" type="button" aria-pressed="${!!e.watching}">${e.watching ? 'Watching' : 'Watch'}</button>` : ''}<button class="btn" type="button" id="elink">Copy link</button><a class="btn" href="#/compare?e=${kind}:${id}">Compare</a><a class="btn" href="${repHref(kind, id, thisMonth())}">Report</a><a class="btn" href="rss.php?kind=${kind}&id=${id}" title="RSS feed of their kills and losses">RSS</a><span class="ext"><a href="https://zkillboard.com/${kind}/${id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/${kind}/${id}" rel="noopener">EVE-KILL</a>${kind === 'character' ? `<a href="https://evewho.com/character/${id}" rel="noopener">EVEWho</a>` : ''}</span></div><div class="facts" id="facts"></div><div id="cal" class="hcal"></div></div>
@@ -1269,6 +1271,7 @@ async function viewEntity(kind, id, tab) {
   if (!acct) api('statbox', {kind, id}).then(drawStatBox).catch(() => {});
   api('calendar', {kind, id}).then(r => drawCalendar(r, kind, id)).catch(() => {});
   if (!acct) api('facts', {kind, id}).then(drawFacts).catch(() => {});
+  if (kind === 'alliance' && (e.members == null || e.membersApprox)) api('members', {kind, id}).then(m => { const h = $('#emem'); if (h && m.members != null) h.innerHTML = memLine(m); }).catch(() => {});
   api('summary', {kind, id}).then(s => { if (!$('#sumg')) return; sumRows = s.groups; $('#sumh').textContent = s.src === 'zkb' ? 'Summary · all time · zKillboard' : `Summary · from mails stored on ${SITE}`; drawSum(); }).catch(x => { if ($('#sumg')) $('#sumg').innerHTML = `<p class="empty">${esc(x.message)}</p>`; });
 
   if ($('#mkboard')) $('#mkboard').onclick = async ev => { ev.target.disabled = true; try { await post('board_create', {kind: e.canCreate}); await loadMe(); route(); } catch (x) { ev.target.disabled = false; alert(x.message); } };
