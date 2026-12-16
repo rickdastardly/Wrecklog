@@ -101,10 +101,15 @@ function keep_updates(): void {
             : 'Update: windows\\setup.ps1 changed, but it could not be started: ' . trim(implode(' ', $o)));
         return;   // the files in use, if any, on the next run
     }
-    if (!empty($last['stuck']) && (int)$last['at'] < time() - 120 && (kv_get('upd_retry') ?? null) !== $sha && !empty($s['head']['sha'])) {
-        kv_set('upd_retry', $sha);
+    // a file in use is usually a job that is running (on Windows a running script can't be replaced): the warm job
+    // runs for up to 4 minutes and is started again every minute, so one try two minutes later often met it again,
+    // and the file stayed old for good. Up to 6 tries, each twice as long after the last (2 minutes to an hour)
+    $rt = kv_get('upd_retry');
+    $n = is_array($rt) && ($rt['sha'] ?? '') === $sha ? (int)$rt['n'] : 0;
+    if (!empty($last['stuck']) && $n < 6 && (int)$last['at'] < time() - 120 * (2 ** $n) && !empty($s['head']['sha'])) {
+        kv_set('upd_retry', ['sha' => $sha, 'n' => $n + 1]);
         upd_request();
-        srv_note('Update: ' . count($last['stuck']) . ' file(s) were in use, installing them again');
+        srv_note('Update: ' . count($last['stuck']) . ' file(s) were in use (' . implode(', ', $last['stuck']) . '), installing them again (try ' . ($n + 1) . ' of 6)');
     }
 }
 

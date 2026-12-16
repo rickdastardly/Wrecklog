@@ -611,12 +611,11 @@ ok(upd_installed($target)['sha'] === $sha1, 'installed commit recorded');
 // still go by what is installed now, not by that saved answer
 $s = kv_get('update'); $s['available'] = true; $s['head']['sha'] = $sha1; kv_set('update', $s);
 ok(!upd_available(kv_get('update'), $target) && !upd_check(false, $target)['available'], 'no update offered once the newest commit is installed, whatever an earlier check saved');
-// files left in use: offered again until their one automatic retry, then no longer announced as an update
-$s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha1, 'stuck' => ['public/index.php']]; kv_set('update', $s); kv_set('upd_retry', null);
-ok(upd_available(kv_get('update'), $target), 'files that were in use are offered again before their retry');
-kv_set('upd_retry', $sha1);
-ok(!upd_available(kv_get('update'), $target), 'and not announced as an update for ever after it');
-$s['last'] = null; kv_set('update', $s); kv_set('upd_retry', null);
+// files left in use: not a new version, so no banner (the jobs install them again; the Updates page has a button)
+$s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha1, 'stuck' => ['src/jobs/warm.php']]; kv_set('update', $s);
+ok(!upd_available(kv_get('update'), $target), 'files that were in use don\'t bring the "update available" banner back');
+ok(str_contains(file_get_contents("$root/public/assets/app.js"), "again ? 'Install them again' : 'Update now'"), 'the Updates page offers to install them again');
+$s['last'] = null; kv_set('update', $s);
 file_put_contents("$gh/head", $sha2);
 $c = upd_check(true, $target);
 ok($c['available'] && $c['ahead'] === 2 && count($c['commits']) === 2 && $c['commits'][0]['msg'] === 'First change' && $c['rebuild'], 'check lists the 2 changes since the last update, oldest first, and flags a Docker rebuild');
@@ -1633,7 +1632,21 @@ kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => t
 kv_set('upd_retry', null);
 keep_updates();
 $u1 = kv_get('update', []); keep_updates();
-ok(!empty($u1['requested']) && kv_get('upd_retry') === str_repeat('b', 40), 'files that were in use during an update are installed again by themselves, once');
+ok(!empty($u1['requested']) && kv_get('upd_retry') === ['sha' => str_repeat('b', 40), 'n' => 1], 'files that were in use during an update are installed again by themselves');
+// still in use on that try (the warm job runs for minutes): tried again later, each time twice as long after, 6 times at most
+kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => true, 'at' => time() - 200, 'sha' => str_repeat('b', 40), 'stuck' => ['src/jobs/warm.php'], 'setup' => false]]);
+keep_updates();
+ok(empty(kv_get('update')['requested']), 'not again before four minutes have passed');
+kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => true, 'at' => time() - 250, 'sha' => str_repeat('b', 40), 'stuck' => ['src/jobs/warm.php'], 'setup' => false]]);
+keep_updates();
+ok(!empty(kv_get('update')['requested']) && kv_get('upd_retry')['n'] === 2, 'then a second try');
+kv_set('upd_retry', ['sha' => str_repeat('b', 40), 'n' => 6]);
+kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => true, 'at' => time() - 99999, 'sha' => str_repeat('b', 40), 'stuck' => ['src/jobs/warm.php'], 'setup' => false]]);
+keep_updates();
+ok(empty(kv_get('update')['requested']), 'and no more than six');
+kv_set('update', ['requested' => time()]);
+ok(upd_busy() && !upd_available(['head' => []]), 'while an update waits, the warm and front-page jobs stay out of its way');
+kv_set('upd_retry', null);
 kv_set('update', $us); kv_set('cron_sync_at', $kat[0]); kv_set('cron_feed_at', $kat[1]);
 $ps = file_get_contents("$root/windows/setup.ps1");
 ok(str_contains($ps, '[switch]$Unattended') && str_contains($ps, "ContainsKey('Port')") && str_contains($ps, '-RepetitionDuration') && str_contains($ps, '-ExecutionTimeLimit (New-TimeSpan -Minutes $j.Limit)'),
@@ -1756,6 +1769,11 @@ $slowMarked = is_file($sf); @unlink($sf);
 $dbSrc = file_get_contents("$root/src/db.php");
 ok($slowMarked && str_contains($dbSrc, "\$slow ? max(\$ms, 1000)") && str_contains($dbSrc, 'PRAGMA wal_checkpoint(') && str_contains($dbSrc, 'journal_size_limit') && str_contains($dbSrc, "db_wal_tend();\n    usleep("), 'a slow page eases background jobs; the write-ahead log is kept small');
 db_wal_tend(true); ok(true, 'tending the write-ahead log runs cleanly');
+@mkdir(dirname(db_ckpt_file()), 0775, true); touch(db_ckpt_file());
+ok(db_ckpt_wanted() && str_contains($dbSrc, '$mark = !$big && $w > 268435456') && str_contains(file_get_contents("$root/src/jobs/warm.php"), 'db_ckpt_wait();') && str_contains(file_get_contents("$root/src/views.php"), "db_ckpt_wait();   // each piece"),
+    'a big write-ahead log asks the warm job and the front page to start no new long read until it has started over');
+touch(db_ckpt_file(), time() - 60); $t0 = microtime(true); db_ckpt_wait();
+ok(!db_ckpt_wanted() && microtime(true) - $t0 < 1, 'a mark left over from a stopped job holds nothing up'); @unlink(db_ckpt_file());
 srv_note('test line'); $snl = log_tail(srv_note_file(), 1);
 ok(str_starts_with(basename(srv_note_file()), 'server-' . gmdate('Y-m')) && str_ends_with($snl[0] ?? '', ' test line') && !str_contains(srv_note_file(), '/public/'), 'the server log keeps a file a month in data/logs, outside the website');
 ok(str_contains(file_get_contents("$root/public/assets/app.js"), 'd.srvlog.file') && str_contains(file_get_contents("$root/src/admin.php"), "'srvlog' =>"), 'Site admin › Log shows the server log');

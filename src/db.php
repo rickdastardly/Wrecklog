@@ -245,9 +245,12 @@ function db_wal_tend(bool $now = false): void {
     // is reading it. RESTART waited up to 15 s for those readers after every chunk. Only a log past 1 GB waits, briefly.
     $p = db(); $t = microtime(true); $r = null; $err = '';
     $mode = $big ? ($ck || $force || $w > 1073741824 ? 'TRUNCATE' : 'PASSIVE') : ($w > 536870912 ? 'TRUNCATE' : 'RESTART');
+    // past 256 MB outside an import: ask the long background reads to make way, and wait longer for the ones still going
+    $mark = !$big && $w > 268435456;
+    if ($mark) { if (!is_dir(dirname(db_ckpt_file()))) @mkdir(dirname(db_ckpt_file()), 0775, true); @touch(db_ckpt_file()); }
     if ($force) srv_note(sprintf('Write-ahead log at %.1f GB: the import waits for readers to finish and starts it over', $w / 1073741824));
     try {
-        $p->exec('PRAGMA busy_timeout = ' . ($force ? 5000 : ($big ? 0 : 2000)));   // otherwise the import never waits for this: if it can't now, it tries again in 10 s
+        $p->exec('PRAGMA busy_timeout = ' . ($force ? 5000 : ($big ? 0 : ($w > 1073741824 ? 15000 : 2000))));   // otherwise the import never waits for this: if it can't now, it tries again in 10 s
         $r = $p->query("PRAGMA wal_checkpoint($mode)")->fetch(PDO::FETCH_NUM);
     } catch (Throwable $e) { $err = $e->getMessage(); }
     finally { $p->exec('PRAGMA busy_timeout = 60000'); }
@@ -256,6 +259,7 @@ function db_wal_tend(bool $now = false): void {
     $mb = fn($b) => $b >= 1073741824 ? round($b / 1073741824, 2) . ' GB' : round($b / 1048576) . ' MB';
     $took = microtime(true) - $t;
     if ($r && !(int)$r[0]) {
+        if ($mark) @unlink(db_ckpt_file());
         if ($w > 536870912 || $took > 2) srv_note(sprintf('Write-ahead log at %s: copied into the database and started over (%.1f s)', $mb($w), $took));
         else {
             if (!$sum['since']) {
@@ -273,6 +277,19 @@ function db_wal_tend(bool $now = false): void {
         }
     }
     elseif (time() - $quiet > 300) { $quiet = time(); srv_note('Write-ahead log at ' . $mb($w) . ': pages were still reading, so it couldn\'t start over yet; trying again every 10 s' . ($err ? " ($err)" : '')); }
+}
+/*
+ * A big write-ahead log can only start over once no read that began before the copy is still going. Outside a downtime
+ * import the long reads are the background ones (the front page's pieces, the warm job's panels for big alliances,
+ * minutes each), and one always started before the last ended, so the log grew for good (2.4 GB). While a checkpoint is
+ * waiting it leaves a mark (data/stats/ckpt); those jobs start nothing new until it's gone (30 s at most).
+ */
+function db_ckpt_file(): string { return WL_ROOT . '/data/stats/ckpt'; }
+function db_ckpt_wanted(): bool { $f = db_ckpt_file(); clearstatcache(true, $f); $m = @filemtime($f); return $m !== false && $m >= time() - 30; }
+function db_ckpt_wait(int $max = 30): void {
+    if (PHP_SAPI !== 'cli' || !db_is_sqlite()) return;
+    $end = microtime(true) + $max;
+    while (db_ckpt_wanted() && microtime(true) < $end) usleep(250000);
 }
 /** Pages say they're here, for db_yield. Touched at most once a second. */
 function db_page_live(): void {
