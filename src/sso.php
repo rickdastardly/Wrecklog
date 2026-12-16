@@ -109,8 +109,16 @@ function sso_login(string $code): ?array {
     ];
     // a different owner hash means the character changed hands: drop what the old owner granted
     if ($prev && $prev['owner_hash'] && $prev['owner_hash'] !== $row['owner_hash']) {
-        $row['refresh'] = $c['scopes'] ? seal($t['refresh_token']) : null;
+        $row['refresh'] = $c['scopes'] && !empty($t['refresh_token']) ? seal($t['refresh_token']) : null;
+        $row['roles'] = null;
         db_q('DELETE FROM boards WHERE kind = ? AND entity_id = ?', ['char', $id]);
+        // and from the old owner's login: still linked as their alt, the buyer's login would land on the seller's main
+        // (callback.php logs in as main_id) with the seller's boards, notes and admin rights. A sold main lets go of
+        // its alts the same way, so the buyer doesn't get the seller's other characters either
+        db_q('UPDATE users SET main_id = NULL WHERE character_id = ? OR main_id = ?', [$id, $id]);
+        db_q('DELETE FROM watches WHERE user_id = ?', [$id]);   // the seller's watchlist and its alerts (their Discord) stay theirs
+        db_q('DELETE FROM kv WHERE k = ?', ['alerts:' . $id]);
+        wl_log("login: character $id is on a different EVE account than before; unlinked it from its old login");
     }
     // a login asking for fewer permissions (a board login, say) keeps what the pilot granted before
     $had = array_filter(explode(' ', (string)($prev['scopes'] ?? '')));

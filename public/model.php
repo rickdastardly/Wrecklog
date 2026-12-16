@@ -8,6 +8,9 @@ $dir = WL_ROOT . '/data/models';
 $file = "$dir/$id.glb";
 $miss = "$dir/$id.none";
 if (!is_file($file)) {
+    // only types this site has seen (ships, structures, anything on a killmail): a script walking made-up ids would
+    // otherwise send three requests to GitHub for each and leave a file behind for each in data/models
+    if (!db_val('SELECT 1 FROM types WHERE id = ?', [$id])) { http_response_code(404); exit; }
     if (is_file($miss) && filemtime($miss) > time() - 7 * 86400) { http_response_code(404); exit; }
     $src = rtrim((string)cfg('model_source'), '/') . '/';
     $got = null;

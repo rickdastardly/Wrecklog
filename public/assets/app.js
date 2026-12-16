@@ -1846,7 +1846,7 @@ function hpPips(k) {
 function notesHTML(k) {
   if (!k.notes.length) return ME ? '' : `<div class="pn" style="margin-top:14px"><div class="ph">Notes</div><div class="note"><p class="sub" style="margin:0 0 10px">Log in and start a board to keep private notes on kills, for yourself or your corp.</p>${ssoBtn()}</div></div>`;
   return `<div class="pn" style="margin-top:14px"><div class="ph">Notes<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500" id="nwho"></span></div><div class="note">
-   ${k.notes.length > 1 ? `<div class="ntabs" role="tablist">${k.notes.map((n, i) => `<button class="btn" data-nb="${i}" aria-pressed="${i === 0}">${n.label}</button>`).join('')}</div>` : ''}
+   ${k.notes.length > 1 ? `<div class="ntabs" role="tablist">${k.notes.map((n, i) => `<button class="btn" data-nb="${i}" aria-pressed="${i === 0}">${esc(n.label)}</button>`).join('')}</div>` : ''}
    <div class="tags" id="ntags" style="margin:0 0 10px"></div><textarea id="ntext" placeholder="What happened? Who baited, what we'd do differently…" aria-label="Note for this kill"></textarea><div class="sub" id="nsaved" style="margin-top:6px"></div></div></div>`;
 }
 function drawComments(kid, list) {
