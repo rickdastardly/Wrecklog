@@ -887,6 +887,12 @@ sso_login('narrow');
 $after = db_one('SELECT scopes, refresh FROM users WHERE character_id = 825291091');
 ok($after['scopes'] === $before['scopes'] && $after['refresh'] === $before['refresh'], 'a board login asking only for roles keeps the killmail permissions granted before');
 sso_login('good');
+// a character sold to another player: the buyer must not land on the seller's login
+link_alt(db_one('SELECT * FROM users WHERE character_id = 825291091'), 90000005);
+ok((int)db_val('SELECT main_id FROM users WHERE character_id = 90000005') === 825291091, 'an alt is linked to its main');
+$sold = sso_login('sold');
+ok($sold && !$sold['main_id'] && $sold['owner_hash'] === 'buyer-account', 'a sold character logging in is no longer linked to the seller\'s main');
+sso_login('other');
 
 echo "Site admin locked to one character\n";
 $GLOBALS['WL_CFG']['owner_id'] = 825291091;

@@ -40,6 +40,7 @@ function need_admin(?array $u): void {
 function int_arg(string $k): int { return max(0, (int)($_GET[$k] ?? 0)); }
 
 $a = $_GET['a'] ?? '';
+if (!is_string($a)) $a = '';   // ?a[]=x: an unknown request, not a type error on a board's address
 $GLOBALS['WL_WHAT'] = 'api:' . (is_string($a) ? substr(preg_replace('/\W/', '', $a), 0, 24) : '');
 register_shutdown_function(fn() => req_log('api:' . (is_string($a) ? $a : '')));   // timings for Site admin › Server
 $u = current_user();
