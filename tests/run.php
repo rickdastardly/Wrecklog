@@ -203,6 +203,8 @@ $ic = intel('corporation', 98665672, true);
 ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record and alliance history');
 ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['groups']) && !isset($ic['weapons']) && !in_array(98665672, array_column($ic['shoots']['groups'], 'id'), true) && !in_array(98665672, array_column($ic['killedBy']['groups'], 'id'), true),
     "a corp's Intel says who they shoot most and who kills them most, never counting their own pilots (" . count($ic['shoots']['pilots']) . ' pilots shot, ' . count($ic['killedBy']['pilots']) . ' killers)');
+db_q("DELETE FROM kv WHERE k = 'allymem:99003214'");
+ok((ally_members_now(99003214)['members'] ?? 0) === 126 && !is_file(WL_ROOT . '/data/run/allymem-99003214.lock'), "the page header's own request counts an alliance never counted, and lets go of its lock");
 db_q("DELETE FROM kv WHERE k = 'allymem:99003214'"); @unlink(warm_dir() . '/allymem-99003214.want');
 $ia = intel('alliance', 99003214, false);
 ok(!isset($ia['record']['members']) && is_file(warm_dir() . '/allymem-99003214.want') && kv_get('allymem:99003214') === null, "an alliance's Intel never counts its members itself: it leaves that to the warm job (hundreds of ESI calls held up every Intel behind it)");
