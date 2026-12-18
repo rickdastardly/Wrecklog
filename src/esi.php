@@ -160,6 +160,8 @@ function ally_members_now(int $id): ?array {
     } finally { flock($lock, LOCK_UN); fclose($lock); @unlink("$dir/allymem-$id.lock"); }
 }
 function ally_members_count(int $id): ?array {
+    // DOTLAN counts every member corp each day: one page to read, where ESI needs a request per corporation
+    if ($r = ally_members_dotlan($id)) { kv_set("allymem:$id", $r); return $r; }
     $corps = esi('GET', "/alliances/$id/corporations");
     if (!is_array($corps)) return null;
     $corps = array_values(array_unique(array_map('intval', $corps)));
@@ -177,9 +179,18 @@ function ally_members_count(int $id): ?array {
             else $missing++;
         }
     });
-    $r = ['at' => time(), 'members' => $sum, 'corps' => count($corps), 'missing' => $missing];
+    $r = ['at' => time(), 'members' => $sum, 'corps' => count($corps), 'missing' => $missing, 'src' => 'esi'];
     kv_set("allymem:$id", $r);
     return $r;
+}
+/** An alliance's pilots and corporations from its DOTLAN page (evemaps.dotlan.net/alliance/<id>), or null if that fails. */
+function ally_members_dotlan(int $id): ?array {
+    $r = http_req('GET', "https://evemaps.dotlan.net/alliance/$id", ['Accept: text/html'], null, 15);
+    if ($r['status'] === 200 && preg_match('~<b>Members</b>\s*</td>\s*<td>\s*([\d,.]+)\s*</td>~i', $r['body'], $m)
+        && preg_match('~<b>Corporations</b>\s*</td>\s*<td>\s*([\d,.]+)\s*</td>~i', $r['body'], $c))
+        return ['at' => time(), 'members' => (int)preg_replace('/\D/', '', $m[1]), 'corps' => (int)preg_replace('/\D/', '', $c[1]), 'missing' => 0, 'src' => 'dotlan'];
+    wl_log("dotlan alliance $id: HTTP {$r['status']}" . ($r['status'] === 200 ? ' (no member count on the page)' : '') . ', adding up ESI instead');
+    return null;
 }
 /**
  * GET several ESI paths, a few at a time: [key => decoded answer, or null]. When ESI says to slow down (its error

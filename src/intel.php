@@ -62,7 +62,7 @@ function intel(string $kind, int $id, bool $private): array {
             $out['record'] = ['founded' => isset($d['date_founded']) ? strtotime($d['date_founded']) : null, 'executor' => ent_ref($nm, $d['executor_corporation_id'] ?? 0), 'corps' => is_array($corps) ? count($corps) : null];
             // counted by the warm job on its own: an alliance with hundreds of corps is hundreds of ESI calls, and
             // counting them here held up every Intel and Top list waiting behind this one (1.63.3)
-            if ($am = ally_members($id, false)) $out['record'] += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0];
+            if ($am = ally_members($id, false)) $out['record'] = ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']] + $out['record'];
         }
         if (is_array($corps) && $corps) {
             $nm = names_map(array_slice($corps, 0, 200));
