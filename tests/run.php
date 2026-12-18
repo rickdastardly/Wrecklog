@@ -203,6 +203,8 @@ $ic = intel('corporation', 98665672, true);
 ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record and alliance history');
 ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['groups']) && !isset($ic['weapons']) && !in_array(98665672, array_column($ic['shoots']['groups'], 'id'), true) && !in_array(98665672, array_column($ic['killedBy']['groups'], 'id'), true),
     "a corp's Intel says who they shoot most and who kills them most, never counting their own pilots (" . count($ic['shoots']['pilots']) . ' pilots shot, ' . count($ic['killedBy']['pilots']) . ' killers)');
+db_q("DELETE FROM kv WHERE k = 'allymem:99003214'");
+ok((ally_members_now(99003214)['members'] ?? 0) === 1914 && !is_file(WL_ROOT . '/data/run/allymem-99003214.lock'), "the page header's own request counts an alliance never counted, and lets go of its lock");
 db_q("DELETE FROM kv WHERE k = 'allymem:99003214'"); @unlink(warm_dir() . '/allymem-99003214.want');
 $ia = intel('alliance', 99003214, false);
 ok(!isset($ia['record']['members']) && is_file(warm_dir() . '/allymem-99003214.want') && kv_get('allymem:99003214') === null, "an alliance's Intel never counts its members itself: it leaves that to the warm job (hundreds of ESI calls held up every Intel behind it)");
@@ -607,6 +609,16 @@ $r = upd_apply($target);
 ok($r['ok'] && is_file("$target/NEWFILE.md") && str_contains(file_get_contents("$target/public/assets/app.css"), 'v-a'), "applied: {$r['changed']} files changed");
 ok(file_get_contents("$target/src/config.php") === '<?php // my settings' && file_get_contents("$target/data/keep.txt") === 'my data', 'settings and data untouched');
 ok(upd_installed($target)['sha'] === $sha1, 'installed commit recorded');
+// a check that asked GitHub before the install finished saved "available" with the old installed commit: the banner must
+// still go by what is installed now, not by that saved answer
+$s = kv_get('update'); $s['available'] = true; $s['head']['sha'] = $sha1; kv_set('update', $s);
+ok(!upd_available(kv_get('update'), $target) && !upd_check(false, $target)['available'], 'no update offered once the newest commit is installed, whatever an earlier check saved');
+// files left in use: offered again until their one automatic retry, then no longer announced as an update
+$s['last'] = ['ok' => true, 'at' => time(), 'sha' => $sha1, 'stuck' => ['public/index.php']]; kv_set('update', $s); kv_set('upd_retry', null);
+ok(upd_available(kv_get('update'), $target), 'files that were in use are offered again before their retry');
+kv_set('upd_retry', $sha1);
+ok(!upd_available(kv_get('update'), $target), 'and not announced as an update for ever after it');
+$s['last'] = null; kv_set('update', $s); kv_set('upd_retry', null);
 file_put_contents("$gh/head", $sha2);
 $c = upd_check(true, $target);
 ok($c['available'] && $c['ahead'] === 2 && count($c['commits']) === 2 && $c['commits'][0]['msg'] === 'First change' && $c['rebuild'], 'check lists the 2 changes since the last update, oldest first, and flags a Docker rebuild');
@@ -879,6 +891,12 @@ sso_login('narrow');
 $after = db_one('SELECT scopes, refresh FROM users WHERE character_id = 825291091');
 ok($after['scopes'] === $before['scopes'] && $after['refresh'] === $before['refresh'], 'a board login asking only for roles keeps the killmail permissions granted before');
 sso_login('good');
+// a character sold to another player: the buyer must not land on the seller's login
+link_alt(db_one('SELECT * FROM users WHERE character_id = 825291091'), 90000005);
+ok((int)db_val('SELECT main_id FROM users WHERE character_id = 90000005') === 825291091, 'an alt is linked to its main');
+$sold = sso_login('sold');
+ok($sold && !$sold['main_id'] && $sold['owner_hash'] === 'buyer-account', 'a sold character logging in is no longer linked to the seller\'s main');
+sso_login('other');
 
 echo "Site admin locked to one character\n";
 $GLOBALS['WL_CFG']['owner_id'] = 825291091;

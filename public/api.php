@@ -40,6 +40,7 @@ function need_admin(?array $u): void {
 function int_arg(string $k): int { return max(0, (int)($_GET[$k] ?? 0)); }
 
 $a = $_GET['a'] ?? '';
+if (!is_string($a)) $a = '';   // ?a[]=x: an unknown request, not a type error on a board's address
 $GLOBALS['WL_WHAT'] = 'api:' . (is_string($a) ? substr(preg_replace('/\W/', '', $a), 0, 24) : '');
 register_shutdown_function(fn() => req_log('api:' . (is_string($a) ? $a : '')));   // timings for Site admin › Server
 $u = current_user();
@@ -58,7 +59,7 @@ if ($SITE) {
 }
 // Reads may be GET; anything that changes something must be a POST with the page's token, so a link or a picture
 // on another site can never make a logged-in visitor do it.
-const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
+const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'members', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
     'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters', 'admin_side'];
@@ -98,7 +99,7 @@ try {
             $vb = viewer_boards($u);
             out(['user' => $u ? ['id' => (int)$u['character_id'], 'name' => $u['name'], 'corp' => ent_ref(names_map([$u['corp_id']]), $u['corp_id']), 'ally' => $u['ally_id'] ? ent_ref(names_map([$u['ally_id']]), $u['ally_id']) : null,
                 'scopes' => array_values(array_filter(explode(' ', (string)$u['scopes']))), 'synced' => (int)$u['last_sync'], 'director' => user_is_director($u), 'sync' => !empty($u['refresh']), 'admin' => !empty($u['is_admin']), 'alts' => count(account_ids($u)) - 1, 'waiting' => !empty($u['is_admin']) ? (int)db_val("SELECT COUNT(*) FROM sites WHERE status = 'pending'") : 0,
-                'update' => !empty($u['is_admin']) && ($us = kv_get('update')) ? ['available' => !empty($us['available']), 'ahead' => $us['ahead'] ?? null, 'requested' => !empty($us['requested']) || !empty($us['running']), 'to' => preg_match('/^(\d+\.\d+\.\d+)/', (string)($us['head']['msg'] ?? ''), $vm) ? $vm[1] : null] : null,
+                'update' => !empty($u['is_admin']) && ($us = kv_get('update')) ? ['available' => upd_available($us), 'ahead' => $us['ahead'] ?? null, 'requested' => !empty($us['requested']) || !empty($us['running']), 'to' => preg_match('/^(\d+\.\d+\.\d+)/', (string)($us['head']['msg'] ?? ''), $vm) ? $vm[1] : null] : null,
                 'corps' => array_map(fn($c) => ent_ref(names_map([$c]), $c), array_values(array_filter(account_corps($u), fn($c) => $c >= 98000000 && board_get('corp', $c))))] : null,
                 'boards' => ['char' => (bool)$vb['char'], 'corp' => (bool)$vb['corp']], 'version' => $u && site_admin_ok($u) ? WL_VERSION : '', 'commit' => $u && site_admin_ok($u) ? substr((string)(upd_installed()['sha'] ?? ''), 0, 7) : '',
                 // (the exact version is the site admin's business)
@@ -145,6 +146,13 @@ try {
             $p = entity_page($k, $id, $u);
             if (!$p) fail('Nobody by that id.', 404);
             out($p);
+
+        case 'members':
+            // an alliance's member count for its page header, counted now if it never has been (the page asks again while pending)
+            $id = int_arg('id');
+            if (($_GET['kind'] ?? '') !== 'alliance' || !$id) fail('Unknown kind.');
+            $am = ally_members_now($id);
+            out($am ? ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps'], 'membersSrc' => $am['src'] ?? 'esi', 'membersAt' => $am['at']] : ['pending' => true]);
 
         case 'intel':
             $k = kind_arg(); $id = int_arg('id');

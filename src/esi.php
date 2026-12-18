@@ -143,6 +143,22 @@ function ally_members(int $id, bool $wait = true): ?array {
     }
     return $c ?: null;
 }
+/**
+ * For the page header's own request: an alliance never counted is counted right here, by one request at a time per
+ * alliance (the rest get null and ask again), rather than waiting for the warm job, which may be busy with a big
+ * panel for minutes. A count that is only old is shown as it is and the warm job counts again (ally_members).
+ */
+function ally_members_now(int $id): ?array {
+    $c = ally_members($id);
+    if ($c) return $c;
+    $dir = WL_ROOT . '/data/run'; if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $lock = @fopen("$dir/allymem-$id.lock", 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) return null;
+    try {
+        @set_time_limit(120); ignore_user_abort(true);
+        return kv_get("allymem:$id") ?: ally_members_count($id);
+    } finally { flock($lock, LOCK_UN); fclose($lock); @unlink("$dir/allymem-$id.lock"); }
+}
 function ally_members_count(int $id): ?array {
     // DOTLAN counts every member corp each day: one page to read, where ESI needs a request per corporation
     if ($r = ally_members_dotlan($id)) { kv_set("allymem:$id", $r); return $r; }
