@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.63.11';
+const WL_VERSION = '1.63.13';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
