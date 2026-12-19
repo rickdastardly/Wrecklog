@@ -13,7 +13,7 @@
      Effects: frames of EVE University's in-game captures (wiki.eveuniversity.org/Visual_effects, CC BY-SA; the game's
      visuals are CCP's), keyed onto black and kept in fx/ beside this file. */
   var APPBASE = ((document.currentScript && document.currentScript.src) || '').replace(/[^\/]*$/, '');
-  var TYPEID = { 'Covetor': 17476, 'Hulk': 22544, 'Mackinaw': 22548, 'Procurer': 17480, 'Retriever': 17478, 'Skiff': 22546, 'Apocalypse': 642, 'Apocalypse Navy Issue': 17726, 'Arazu': 11969, 'Ashimmu': 17922, 'Augoror Navy Issue': 29337, 'Barghest': 33820, 'Basilisk': 11985, 'Bhaalgorn': 17920, 'Damavik': 47269, 'Enforcer': 44995, 'Exequror Navy Issue': 29344, 'Falcon': 11957, 'Federation Navy Comet': 17841, 'Garmur': 33816, 'Gila': 17715, 'Guardian': 11987, 'Hound': 12034, 'Imperial Navy Slicer': 17703, 'Ishtar': 12005, 'Kikimora': 49710, 'Leshak': 47271, 'Machariel': 17738, 'Manticore': 12032, 'Marshal': 44996, 'Megathron': 641, 'Megathron Navy Issue': 17728, 'Nemesis': 11377, 'Nestor': 33472, 'Odysseus': 89607, 'Omen Navy Issue': 17709, 'Orca': 28606, 'Pacifier': 44993, 'Paladin': 28659, 'Panther': 22440, 'Pilgrim': 11965, 'Pioneer': 89240, 'Porpoise': 42244, 'Purifier': 12038, 'Rapier': 11963, 'Rattlesnake': 17918, 'Raven': 638, 'Redeemer': 22428, 'Revenant': 3514, 'Rodiva': 49712, 'Sin': 22430, 'Skybreaker': 54731, 'Stormbringer': 54732, 'Succubus': 17924, 'Tempest': 639, 'Tengu': 29984, 'Thunderchild': 54733, 'Vargur': 28665, 'Vedmak': 47270, 'Vendetta': 42125, 'Vexor Navy Issue': 17843, 'Vindicator': 17740, 'Widow': 22436, 'Worm': 17930 };
+  var TYPEID = { 'Covetor': 17476, 'Hulk': 22544, 'Mackinaw': 22548, 'Procurer': 17480, 'Retriever': 17478, 'Skiff': 22546, 'Apocalypse': 642, 'Apocalypse Navy Issue': 17726, 'Arazu': 11969, 'Ashimmu': 17922, 'Augoror Navy Issue': 29337, 'Barghest': 33820, 'Basilisk': 11985, 'Bhaalgorn': 17920, 'Brutix Navy Issue': 33151, 'Damavik': 47269, 'Enforcer': 44995, 'Exequror Navy Issue': 29344, 'Falcon': 11957, 'Federation Navy Comet': 17841, 'Garmur': 33816, 'Gila': 17715, 'Guardian': 11987, 'Hound': 12034, 'Imperial Navy Slicer': 17703, 'Ishtar': 12005, 'Kikimora': 49710, 'Leshak': 47271, 'Machariel': 17738, 'Manticore': 12032, 'Marshal': 44996, 'Megathron': 641, 'Megathron Navy Issue': 17728, 'Nemesis': 11377, 'Nestor': 33472, 'Odysseus': 89607, 'Omen Navy Issue': 17709, 'Orca': 28606, 'Pacifier': 44993, 'Paladin': 28659, 'Panther': 22440, 'Pilgrim': 11965, 'Pioneer': 89240, 'Porpoise': 42244, 'Purifier': 12038, 'Rapier': 11963, 'Rattlesnake': 17918, 'Raven': 638, 'Redeemer': 22428, 'Revenant': 3514, 'Rodiva': 49712, 'Sin': 22430, 'Skybreaker': 54731, 'Stormbringer': 54732, 'Succubus': 17924, 'Tempest': 639, 'Tengu': 29984, 'Thunderchild': 54733, 'Vargur': 28665, 'Vedmak': 47270, 'Vendetta': 42125, 'Vexor Navy Issue': 17843, 'Vindicator': 17740, 'Widow': 22436, 'Worm': 17930 };
   var REND = {}, RQ = [], rBusy = false;
   function rend(nm, sz) {
     var id = TYPEID[nm]; if (!id) return null;
@@ -339,9 +339,9 @@
         sun: [.27, .43, '205,235,255', 1.0],
         engines: [[.585, .639, 1], [.608, .657, 1], [.631, .668, .9], [.646, .695, .9], [.69, .448, .7], [.71, .445, .6], [.15, .37, .8], [.17, .385, .7], [.272, .431, .9]],
         engine: '140,230,255', greens: [[.24, .122], [.28, .096], [.345, .143], [.41, .163], [.158, .323], [.72, .55], [.66, .6], [.77, .6]], fx: 'serpentis',
-        /* Serpentis against the Federation Navy, heading right. The Vendetta supercarrier (top left) launches fighters
-           and remote-repairs the Vindicator; the Vindicator (right) fires blasters from its forward hardpoints and webs its
-           target (it is web-bonused); the Daredevil frigates close in with blasters and dampen enemy sensors (Serpentis'
+        /* Serpentis against the Federation Navy, heading right. The Vindicator battleship (top left) launches its drones
+           and remote-repairs the Brutix Navy Issue; the Brutix Navy Issue (right) fires blasters from its forward hardpoints
+           and webs its target; the Daredevil frigates close in with blasters and dampen enemy sensors (Serpentis'
            EWAR of choice); light drones spray plasma. The Federation Navy (Megathron and Vexor Navy Issues, Federation Navy
            Comets, an Exequror Navy Issue repairing them) answers with railguns and blasters on Serpentis armour. */
         battle: function () {
@@ -354,13 +354,13 @@
               { name: 'Federation Navy Comet', who: 'Federation Navy', race: 'gallente', cls: 'frigate', w: 'bolt', col: '120,255,170', core: '235,255,240', burst: 2, gap: [1100, 2000] },
               { name: 'Exequror Navy Issue', who: 'Federation Navy', race: 'gallente', cls: 'cruiser', logi: 'armor', col: '130,255,180', plus: '190,255,210' }
             ],
-            tags: [{ p: [.77, .55], name: 'Vindicator', who: 'Serpentis', r: 40 }, { p: [.44, .20], name: 'Vendetta', who: 'Serpentis supercarrier', r: 60 }],
+            tags: [{ p: [.77, .55], name: 'Brutix Navy Issue', who: 'Serpentis', r: 40 }, { p: [.44, .20], name: 'Vindicator', who: 'Serpentis', r: 60 }],
             reps: { kind: 'armor', col: '190,255,150', at: [[.72, .62, 1.6], [.80, .58, 1.3], [.30, .25, 2], [.51, .45, .9], [.44, .60, .9]] },
             groups: [
             { w: 'bolt', from: vin, gap: [300, 800], col: '170,255,90', core: '245,255,225', burst: 4 },
             { w: 'web', from: [[.80, .585], [.82, .64]], gap: [2800, 4600], col: '190,255,120', dur: [2600, 4000] },
             { w: 'bolt', from: dare, gap: [600, 1300], col: '190,255,110', core: '245,255,230', burst: 3 },
-            { w: 'drones', fighter: true, glyph: { race: 'serpentis', cls: 'fighter', name: 'Fighters', who: 'Vendetta' }, bay: [[.28, .43], [.22, .40]], n: 6, r: .05, gun: 'bolt', rof: [600, 1100], col: '190,255,140', core: '245,255,230' },
+            { w: 'drones', bay: [[.28, .43], [.22, .40]], n: 6, r: .045, gun: 'bolt', rof: [600, 1100], col: '190,255,140', core: '245,255,230' },
             { w: 'drones', bay: [[.70, .62]], n: 5, r: .035, gun: 'bolt', rof: [500, 1000], col: '190,255,120', core: '245,255,230' },
             { w: 'damp', from: dare, gap: [2200, 3600], col: '190,140,255', dur: [2200, 3400] },
             { w: 'rep', from: [[.30, .30]], to: [[.72, .60], [.78, .62]], fixed: true, kind: 'armor', gap: [3200, 5200], col: '170,255,120', core: '240,255,225', plus: '210,255,170', dur: [3000, 4500] }
