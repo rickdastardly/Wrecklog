@@ -73,7 +73,38 @@ function keep_alive(string $self): void {
         $ago = (int)kv_get(KEEP_JOBS[$name]['kv'], 0);
         keep_start($name, $ago ? 'had not run for ' . max(1, intdiv(time() - $ago, 60)) . ' min' : 'had never run');
     }
+    try { keep_tasks(); } catch (Throwable $e) { wl_log('checking the scheduled tasks: ' . $e->getMessage()); }
     try { keep_updates(); } catch (Throwable $e) { wl_log('finishing the update: ' . $e->getMessage()); }
+}
+
+/** The Task Scheduler tasks windows\setup.ps1 makes for the jobs. */
+const KEEP_TASKS = ['Wrecklog feed', 'Wrecklog history', 'Wrecklog sync'];
+/**
+ * Windows: a job task that's turned off (Disabled in Task Scheduler) is turned back on. With all three off nothing
+ * started the jobs any more, so none was there to start the others, and the site stopped taking in kills for days.
+ * Checked every 10 minutes; a task is only turned on when it was seen off at two checks in a row, so one turned off
+ * for a moment (the backup steps in WINDOWS-SERVER.md) isn't turned on under someone's hands by a run still going.
+ * Run as SYSTEM (the scheduled jobs) this works; started from a page it may not be allowed, and the log says so.
+ */
+function keep_tasks(?callable $run = null): array {
+    if ($run === null && (PHP_OS_FAMILY !== 'Windows' || !cfg('keep_tasks', true))) return [];
+    $run ??= 'keep_cmd';
+    if ((int)kv_get('keep_tasks_at', 0) > time() - 600) return [];
+    kv_set('keep_tasks_at', time());
+    $seen = (array)kv_get('keep_tasks_off', []); $now = []; $done = [];
+    foreach (KEEP_TASKS as $name) {
+        [$rc, $o] = $run(['schtasks', '/Query', '/TN', $name, '/XML']);
+        // the task's XML has <Enabled>false</Enabled> under <Settings> when it's off (the same in every language)
+        if ($rc !== 0 || !preg_match('~<Settings>.*?<Enabled>\s*false\s*</Enabled>~is', str_replace("\0", '', implode("\n", $o)))) continue;   // (it may come as UTF-16)
+        if (empty($seen[$name])) { $now[$name] = time(); continue; }
+        [$rc, $o] = $run(['schtasks', '/Change', '/TN', $name, '/ENABLE']);
+        $done[$name] = $rc === 0;
+        srv_note($rc === 0 ? "Task Scheduler: \"$name\" was turned off; turned it back on"
+            : "Task Scheduler: \"$name\" is turned off and could not be turned back on from here (" . trim(implode(' ', $o)) . '). In an Administrator PowerShell: Get-ScheduledTask "Wrecklog*" | Enable-ScheduledTask');
+        if ($rc !== 0) $now[$name] = (int)$seen[$name];
+    }
+    kv_set('keep_tasks_off', $now);
+    return $done;
 }
 
 /** The command that runs windows\setup.ps1 with no questions, as a one-off scheduled task. */
