@@ -594,6 +594,11 @@ $mk = function (string $sha, callable $edit) use ($root, $gh, $tmp) {
     exec('rm -rf ' . escapeshellarg("$w/data") . ' ' . escapeshellarg("$w/tests/fixtures/_gh")); @unlink("$w/src/config.php");
     $edit($w);
     file_put_contents("$w/src/config.php", '<?php // SHOULD NEVER BE COPIED');
+    // and its file list as GitHub's trees API gives it (each file's git id), with the site in a folder of the repo
+    $tree = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($w, FilesystemIterator::SKIP_DOTS)) as $f)
+        $tree[] = ['path' => 'site/' . substr($f->getPathname(), strlen($w) + 1), 'type' => 'blob', 'sha' => sha1('blob ' . $f->getSize() . "\0" . file_get_contents($f->getPathname()))];
+    file_put_contents("$gh/$sha.tree.json", json_encode(['sha' => $sha, 'tree' => array_merge([['path' => 'site', 'type' => 'tree', 'sha' => 'x'], ['path' => 'README.md', 'type' => 'blob', 'sha' => 'not-the-site']], $tree), 'truncated' => false]));
     exec('tar -czf ' . escapeshellarg("$gh/$sha.tar.gz") . ' -C ' . escapeshellarg(dirname($w)) . ' ' . escapeshellarg(basename($w)));
 };
 $sha1 = str_repeat('a', 40); $sha2 = str_repeat('b', 40);
@@ -635,6 +640,24 @@ ok(str_contains($ujs, "api('admin_update_status')") && str_contains($ujs, "const
 $s = kv_get('update'); $s['head']['sha'] = $sha1; $s['requested'] = time(); kv_set('update', $s);
 upd_run_pending($target);
 ok(upd_installed($target)['sha'] === $sha2 && empty(kv_get('update')['requested']), 'Update now installs the newest commit, even when the last check is out of date');
+// updated by hand (the PowerShell steps copy the files, data\installed.json still names the commit before): the files
+// here are the newest commit's, so that's recorded as installed and no update is offered
+$ij = json_decode(file_get_contents("$target/data/installed.json"), true);
+file_put_contents("$target/data/installed.json", json_encode(['sha' => $sha1] + $ij)); @unlink("$target/data/manifest.json"); kv_set('upd_tree', null);
+$c = upd_check(true, $target);
+ok(empty($c['error']) && !$c['available'] && upd_installed($target)['sha'] === $sha2 && upd_installed($target)['by'] === 'files' && in_array('public/index.php', json_decode((string)@file_get_contents("$target/data/manifest.json"), true) ?: [], true),
+    'after updating by hand, a site whose files are the newest commit\'s is recorded as installed: no update banner');
+file_put_contents("$target/data/installed.json", json_encode(['sha' => $sha1] + $ij));
+@unlink("$target/data/run/upd-adopt");
+ok(!upd_available(kv_get('update'), $target) && upd_installed($target)['sha'] === $sha2, 'the banner works that out too, from the file list the last check kept');
+file_put_contents("$target/data/installed.json", json_encode(['sha' => $sha1] + $ij));
+ok(upd_available(kv_get('update'), $target), 'but only once a minute from pages');
+$keepCss = file_get_contents("$target/public/assets/app.css"); file_put_contents("$target/public/assets/app.css", "/* changed here */\n", FILE_APPEND);
+@unlink("$target/data/run/upd-adopt");
+ok(upd_available(kv_get('update'), $target) && upd_check(true, $target)['available'] && upd_installed($target)['sha'] === $sha1, 'a file that differs from the newest commit\'s: the update is still offered');
+file_put_contents("$target/public/assets/app.css", $keepCss);
+file_put_contents("$target/data/installed.json", json_encode(['sha' => $sha2] + $ij));
+@unlink("$gh/$sha2.tree.json"); kv_set('upd_tree', null);   // below: GitHub can't compare, and the file list isn't there either
 // the branch's history was rewritten: GitHub can't compare the installed commit with the new one, but the update is still offered
 $ij = json_decode(file_get_contents("$target/data/installed.json"), true); file_put_contents("$target/data/installed.json", json_encode(['sha' => str_repeat('e', 40)] + $ij));
 $c = upd_check(true, $target);

@@ -49,6 +49,12 @@ function upd_check(bool $force = false, ?string $root = null): array {
         $head = upd_gh("/repos/$repo/commits/" . rawurlencode($br));
         $s['head'] = ['sha' => $head['sha'], 'date' => strtotime($head['commit']['committer']['date'] ?? 'now'), 'msg' => strtok((string)($head['commit']['message'] ?? ''), "\n")];
         $inst = upd_installed($root);
+        // installed by hand (the PowerShell or zip steps don't write data/installed.json): if the files here are the
+        // newest commit's, that is what's installed, and nothing is offered
+        if ($inst['sha'] !== $head['sha']) {
+            try { upd_tree_fetch($repo, (string)$head['sha']); } catch (Throwable $e) { wl_log('update: could not list the newest files (' . $e->getMessage() . ')'); }
+            if (upd_adopt($root, (string)$head['sha'], $repo)) $inst = upd_installed($root);
+        }
         $s['ahead'] = null; $s['commits'] = []; $s['rebuild'] = false; $s['setup'] = false; $s['noCompare'] = false;
         if ($inst['sha'] && $inst['sha'] !== $head['sha']) {
             // the list of changes is only for show: if GitHub can't compare (the installed commit is gone, as after the
@@ -89,9 +95,66 @@ function upd_available(array $s, ?string $root = null): bool {
     $head = (string)($s['head']['sha'] ?? '');
     if ($head === '') return false;
     $inst = upd_installed($root);
+    if ((!$inst['sha'] || $inst['sha'] !== $head) && upd_adopt_soon($root, $head)) $inst = upd_installed($root);
     if (!$inst['sha'] || $inst['sha'] !== $head) return true;
     $last = $s['last'] ?? null;
     return !empty($last['ok']) && !empty($last['stuck']) && ($last['sha'] ?? '') === $inst['sha'] && kv_get('upd_retry') !== $inst['sha'];
+}
+/** git's id for a file's content: the "sha" GitHub's file lists (trees) give each file. null if it can't be read. */
+function upd_blob_sha(string $file): ?string {
+    $c = @file_get_contents($file);
+    return $c === false ? null : sha1('blob ' . strlen($c) . "\0" . $c);
+}
+/** The newest commit's files and their ids, from GitHub (one request), kept in kv for upd_adopt. */
+function upd_tree_fetch(string $repo, string $sha): void {
+    if ((((array)kv_get('upd_tree', []))['sha'] ?? '') === $sha) return;
+    $t = upd_gh("/repos/$repo/git/trees/$sha?recursive=1");
+    if (!is_array($t) || !empty($t['truncated'])) return;
+    $all = [];
+    foreach ($t['tree'] ?? [] as $e) if (($e['type'] ?? '') === 'blob' && isset($e['path'], $e['sha'])) $all[(string)$e['path']] = (string)$e['sha'];
+    // the site may sit in a folder of the repo (as upd_apply allows): the folder holding src/bootstrap.php and public/index.php
+    $pre = null;
+    foreach (array_keys($all) as $f) if (preg_match('~^(.*?)src/bootstrap\.php$~', $f, $m) && isset($all[$m[1] . 'public/index.php'])) { $pre = $m[1]; break; }
+    if ($pre === null) return;
+    $files = [];
+    foreach ($all as $f => $id) if (str_starts_with($f, $pre)) $files[substr($f, strlen($pre))] = $id;
+    kv_set('upd_tree', ['sha' => $sha, 'files' => $files]);
+}
+/**
+ * Are the files here exactly the newest commit's? Then record it as installed (data/installed.json, and the file list
+ * the next update uses to remove files that go). After updating with the PowerShell steps or a zip, installed.json
+ * still named the commit before, and the update banner stayed up on a site that was up to date.
+ */
+function upd_adopt(?string $root = null, ?string $sha = null, ?string $repo = null): bool {
+    $root ??= WL_ROOT;
+    $t = kv_get('upd_tree');
+    $sha ??= (string)($t['sha'] ?? '');
+    if ($sha === '' || !is_array($t) || ($t['sha'] ?? '') !== $sha || empty($t['files'])) return false;
+    $inst = upd_installed($root);
+    if ($inst['sha'] === $sha) return true;
+    $n = 0;
+    foreach ($t['files'] as $rel => $id) {
+        if (upd_protected((string)$rel)) continue;
+        if (upd_blob_sha("$root/$rel") !== $id) return false;
+        $n++;
+    }
+    if (!$n) return false;
+    if (!is_dir("$root/data")) @mkdir("$root/data", 0775, true);
+    if (@file_put_contents("$root/data/installed.json", json_encode(['sha' => $sha, 'at' => time(), 'from' => $inst['sha'], 'repo' => $repo ?? upd_repo(), 'by' => 'files'])) === false) return false;
+    @file_put_contents("$root/data/manifest.json", json_encode(array_values(array_filter(array_map('strval', array_keys($t['files'])), fn($f) => !upd_protected($f)))));
+    wl_log('update: the files here are ' . substr($sha, 0, 7) . " ($n files, installed by hand): recorded as installed");
+    return true;
+}
+/** upd_adopt from a page (the banner): at most once a minute, timed by a file so pages don't write the database. */
+function upd_adopt_soon(?string $root, string $sha): bool {
+    $root ??= WL_ROOT;
+    $t = kv_get('upd_tree');
+    if (!is_array($t) || ($t['sha'] ?? '') !== $sha) return false;
+    $f = "$root/data/run/upd-adopt";
+    if (@filemtime($f) > time() - 60) return false;
+    if (!is_dir(dirname($f))) @mkdir(dirname($f), 0775, true);
+    @touch($f);
+    return upd_adopt($root, $sha);
 }
 function upd_status_extra(): array {
     $i = upd_installed();
