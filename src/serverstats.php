@@ -261,10 +261,35 @@ function job_spawn(array $cmd, string $errLog): bool {
     // (bash closes any number; a plain sh only understands 3 to 9, which still covers a job's own lock in most cases)
     if (PHP_OS_FAMILY !== 'Windows' && ($sh = is_file('/bin/bash') ? '/bin/bash' : (is_file('/bin/sh') ? '/bin/sh' : null)))
         $cmd = array_merge([$sh, '-c', 'for f in /proc/self/fd/* /dev/fd/*; do n=${f##*/}; case $n in ' . ($sh === '/bin/bash' ? '""|*[!0-9]*|0|1|2) ;; *)' : '[3-9])') . ' eval "exec $n>&-" 2>/dev/null ;; esac; done; exec "$@"', 'sh'], $cmd);
-    $p = @proc_open($cmd, [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $errLog, 'a']], $pipes, WL_ROOT);
+    $p = @proc_open($cmd, [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $errLog, 'a']], $pipes, WL_ROOT, job_env((string)$cmd[0]));
     if (!is_resource($p)) return false;
     unset($p);   // left to run; it ends by itself
     return true;
+}
+/**
+ * The environment for a job started from here. Elsewhere than Windows: this process's own (null). On Windows a job
+ * started from a page (Run now in Site admin) got IIS's FastCGI environment, which can lack SystemRoot and PHP's
+ * folder on PATH: the new php.exe then stopped at once with "Unable to start curl module", and Run now did nothing.
+ * So: this process's variables without the web request's own, with SystemRoot, windir, TEMP and PHP's folder made sure of.
+ */
+function job_env(string $php): ?array {
+    if (PHP_OS_FAMILY !== 'Windows') return null;
+    $env = [];
+    foreach ((array)getenv() as $k => $v)
+        if (is_string($k) && !preg_match('/^(HTTP_|REQUEST_|SCRIPT_|SERVER_|REMOTE_|CONTENT_|AUTH_|CERT_|APPL_|INSTANCE_|FCGI_|_FCGI_|PHP_FCGI_|HTTPS|QUERY_STRING$|GATEWAY_INTERFACE$|PATH_INFO$|PATH_TRANSLATED$|ORIG_PATH_INFO$|DOCUMENT_ROOT$|URL$|UNENCODED_URL$|LOCAL_ADDR$|LOGON_USER$|PHP_SELF$)/i', $k)) $env[$k] = (string)$v;
+    $get = function (string $name) use ($env) { foreach ($env as $k => $v) if (strcasecmp($k, $name) === 0 && $v !== '') return $v; return null; };
+    $set = function (string $name, string $v) use (&$env) { foreach (array_keys($env) as $k) if (strcasecmp($k, $name) === 0) unset($env[$k]); $env[$name] = $v; };
+    $root = $get('SystemRoot') ?? $get('windir') ?? 'C:\\Windows';
+    $set('SystemRoot', $root); $set('windir', $root);
+    if (!$get('SystemDrive')) $set('SystemDrive', substr($root, 0, 2));
+    if (!$get('ComSpec')) $set('ComSpec', $root . '\\System32\\cmd.exe');
+    $tmp = $get('TEMP') ?? $get('TMP') ?? sys_get_temp_dir();
+    $set('TEMP', $tmp); $set('TMP', $tmp);
+    $dir = dirname($php);
+    $path = (string)($get('PATH') ?? '');
+    $base = "$root\\System32;$root;$root\\System32\\WindowsPowerShell\\v1.0";
+    $set('PATH', $dir . ';' . ($path !== '' ? $path : $base));
+    return $env;
 }
 function job_alive(int $pid): bool {
     if ($pid <= 0) return false;

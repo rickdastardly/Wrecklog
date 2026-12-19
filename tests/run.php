@@ -1630,6 +1630,27 @@ ok($cmd[0] === 'schtasks' && in_array('SYSTEM', $cmd, true) && str_contains(end(
     'after an update that changes setup.ps1, Windows runs it again unattended as SYSTEM (a one-off task, its command short enough for schtasks)');
 [$krc, $ko] = keep_cmd([PHP_BINARY, '-r', 'echo $argv[1]; exit(3);', 'a "quoted" arg']);
 ok($krc === 3 && $ko === ['a "quoted" arg'], 'commands are run without a shell, each argument as it is, with their exit code and output');
+// Windows: the three job tasks found Disabled in Task Scheduler are turned back on (all three off stopped the site for days)
+$tq = []; $off = ['Wrecklog feed' => true, 'Wrecklog sync' => true];
+$fake = function (array $c) use (&$tq, &$off) {
+    $tq[] = implode(' ', $c);
+    if ($c[1] === '/Query') return [0, ['<?xml version="1.0" encoding="UTF-16"?>', '<Task><Settings>', '<Enabled>' . (!empty($off[$c[3]]) ? 'false' : 'true') . '</Enabled>', '</Settings></Task>']];
+    if ($c[1] === '/Change') { unset($off[$c[3]]); return [0, ['SUCCESS']]; }
+    return [1, []];
+};
+kv_set('keep_tasks_at', 0); kv_set('keep_tasks_off', []);
+ok(keep_tasks($fake) === [] && count($tq) === 3 && !preg_grep('~/Change~', $tq), 'a task seen turned off once is left as it is (it may be off on purpose for a moment)');
+ok(keep_tasks($fake) === [], 'and nothing is asked again within 10 minutes');
+kv_set('keep_tasks_at', time() - 601); $tq = [];
+ok(keep_tasks($fake) === ['Wrecklog feed' => true, 'Wrecklog sync' => true] && !$off && count(preg_grep('~/Change /TN Wrecklog (feed|sync) /ENABLE~', $tq)) === 2,
+    'a task still turned off 10 minutes later is turned back on, and only those');
+kv_set('keep_tasks_at', time() - 601);
+ok(keep_tasks($fake) === [] && kv_get('keep_tasks_off') === [], 'tasks that are on are left alone');
+ok(keep_tasks() === [] || PHP_OS_FAMILY === 'Windows', 'elsewhere than Windows there is nothing to check');
+ok(job_env('/usr/bin/php') === null || PHP_OS_FAMILY === 'Windows', 'elsewhere than Windows a job started from here gets this process\'s environment');
+$sj = file_get_contents("$root/src/serverstats.php");
+ok(str_contains($sj, "WL_ROOT, job_env((string)\$cmd[0]))") && str_contains($sj, "\$set('SystemRoot', \$root)") && str_contains($sj, "\$set('PATH', \$dir . ';'"),
+    'on Windows a job started from a page (Run now) gets SystemRoot and PHP\'s folder on PATH (without them php.exe stopped with "Unable to start curl module")');
 $us = kv_get('update', []);
 kv_set('update', ['head' => ['sha' => str_repeat('b', 40)], 'last' => ['ok' => true, 'at' => time() - 300, 'sha' => str_repeat('b', 40), 'stuck' => ['cron/feed.php'], 'setup' => false]]);
 kv_set('upd_retry', null);
