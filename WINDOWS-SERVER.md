@@ -96,6 +96,7 @@ Once the setup has run, nothing needs starting from PowerShell:
 
 - The three tasks start the jobs every minute (the sync every 15), end a run that hangs (feed after 15 minutes, sync after an hour, history after two) and try again when a start fails.
 - If a task stops starting its job anyway, the other jobs notice and start it themselves within a few minutes. The server log in Site admin › Log says when.
+- If a task gets turned off (Disabled in Task Scheduler), the jobs turn it back on once it has been off for 10 minutes, and the server log says so. While the site is stopped as well (the backup steps below), nothing runs, so nothing is turned back on under you.
 - Site admin › Server › Jobs has **Run now** on a job that's late, and **Stop** on one that's stuck.
 - Site admin › History import › **Import faster** speeds up the history import, instead of `php.exe cron\history.php 3600`.
 
