@@ -229,8 +229,20 @@ function job_start(string $name): void {
     $f = job_dir() . "/$name.json"; $pid = getmypid();
     // host: in Docker the web and jobs containers each number their processes from 1, so a process id only means
     // something to the container that wrote it (gethostname() is the container's id)
-    @file_put_contents($f, json_encode(['pid' => $pid, 'start' => time(), 'host' => (string)gethostname()]));
-    register_shutdown_function(function () use ($f, $pid) { $j = json_decode((string)@file_get_contents($f), true); if ((int)($j['pid'] ?? 0) === $pid) @unlink($f); });
+    // written whole, then put in place: Site admin never reads half a file (an empty one counted as a job that had ended)
+    $tmp = "$f.$pid.tmp";
+    if (@file_put_contents($tmp, json_encode(['pid' => $pid, 'start' => time(), 'host' => (string)gethostname()])) !== false) @rename($tmp, $f) || @unlink($tmp);
+    register_shutdown_function(function () use ($f, $pid, $name) {
+        // a job that died of a PHP error (out of memory, out of time) said so only on its console, which goes nowhere
+        $e = error_get_last();
+        if ($e && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR], true))
+            wl_log("$name job stopped by an error: {$e['message']} @ " . basename($e['file']) . ":{$e['line']}");
+        $j = json_decode((string)@file_get_contents($f), true); if ((int)($j['pid'] ?? 0) === $pid) @unlink($f);
+    });
+    // and one that ended on an exception (a busy database, say): in the log, where Site admin shows it
+    set_exception_handler(function (Throwable $e) use ($name) {
+        wl_log("$name job stopped: " . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
+    });
     try { job_stops(); } catch (Throwable $e) {}
 }
 /** The lock each job holds while it runs (src/jobs/<name>.php takes it first thing). */
@@ -299,7 +311,8 @@ function job_alive(int $pid): bool {
 function job_kill(int $pid): bool {
     if ($pid <= 0 || $pid === getmypid()) return false;
     if (PHP_OS_FAMILY === 'Windows') { $o = []; $rc = 1; @exec('taskkill /PID ' . $pid . ' /T /F 2>&1', $o, $rc); return $rc === 0; }
-    return function_exists('posix_kill') ? @posix_kill($pid, 9) : (bool)@exec('kill -9 ' . $pid);
+    if (function_exists('posix_kill')) return @posix_kill($pid, 9);
+    $o = []; $rc = 1; @exec('kill -9 ' . $pid . ' 2>&1', $o, $rc); return $rc === 0;   // (exec's own answer is the last line printed: none when it worked)
 }
 /** Running jobs. A record whose job no longer holds its lock was left by a process that was ended from outside (or by a
  *  restart): it's cleared, so a stale one never shows as "running for 11h" with a process id that now belongs to another. */
@@ -320,7 +333,9 @@ function job_stop_request(string $name): void {
 }
 /** Jobs that end themselves well inside their limit: one still going at twice it is stuck (on Linux set_time_limit()
  *  counts only CPU time, so a job waiting on the disk or the database is never timed out), and is ended. */
-const JOB_WATCHDOG = ['sync', 'warm', 'front'];
+// the backup too, at twice its 6 hours: one ran for 11 hours. (Not the feed, which may be installing an update, nor the
+// history import, whose downtime runs last an hour on purpose.)
+const JOB_WATCHDOG = ['sync', 'warm', 'front', 'backup'];
 /** Carry out stop requests (any job, as it starts), and end stuck jobs. */
 function job_stops(): void {
     foreach (glob(job_dir() . '/stop-*') ?: [] as $sf) {

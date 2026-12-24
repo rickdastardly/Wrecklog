@@ -26,6 +26,7 @@ function sso_token(array $form): ?array {
         'Content-Type: application/x-www-form-urlencoded',
         'Host: login.eveonline.com',
     ], http_build_query($form));
+    $GLOBALS['WL_SSO_STATUS'] = $r['status'];   // (sso_access_for tells a refused token from EVE being down)
     if ($r['status'] !== 200) { wl_log("SSO token {$r['status']} " . substr($r['body'], 0, 200)); return null; }
     return json_decode($r['body'], true);
 }
@@ -141,6 +142,10 @@ function sso_access_for(array $user): ?string {
     if (!$rt) return null;
     $t = sso_token(['grant_type' => 'refresh_token', 'refresh_token' => $rt]);
     if (!$t || empty($t['access_token'])) {
+        // only a token EVE refused (400 invalid_grant, 401) is thrown away. A timeout or an outage at EVE's end (0, 5xx)
+        // used to clear every pilot's token on the next sync, so their private killmails stopped until they logged in again
+        $st = (int)($GLOBALS['WL_SSO_STATUS'] ?? 0);
+        if ($st !== 400 && $st !== 401) return null;
         db_q('UPDATE users SET refresh = NULL WHERE character_id = ?', [$user['character_id']]);
         wl_log("refresh token for {$user['character_id']} no longer works; cleared");
         return null;
