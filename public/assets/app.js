@@ -74,7 +74,7 @@ const HOSTED = document.body.dataset.site ? JSON.parse(document.body.dataset.sit
    history pull empties it. */
 const API_TTL = {front: 15, since: 60, my_week: 60, kill: 60, entity: 30, intel: 60, entity_kills: 30, months: 120, leaderboard: 60, entity_tops: 60, summary: 120, facts: 120,
   calendar: 120, statbox: 60, campaigns: 30, campaign: 30, camp_kills: 30, wars: 60, war: 60, war_kills: 60, entity_wars: 60, compare: 60, trophies: 120,
-  ranks: 60, battles: 30, battle: 30, where: 60, report: 120, search: 60, item: 120, fits: 120};
+  ranks: 60, battles: 30, battle: 30, where: 60, report: 120, wrapped: 300, search: 60, item: 120, fits: 120};
 const apiCache = new Map();
 const APIV = (() => { try { return new URL(document.currentScript.src).searchParams.get('v') || ''; } catch (e) { return ''; } })();
 async function api(a, p = {}) {
@@ -886,6 +886,74 @@ async function viewReport(kind, id, period) {
   $('#rshare').onclick = async () => { const u = location.href; passLink(u, $('#rshare')); };
 }
 
+/* ---------- Wrapped: a pilot's year as cards to tap through (src/wrapped.php works it out) ---------- */
+// from December the year that's ending; before that, the last full one
+const wrapYear = () => { const d = new Date(); return d.getUTCFullYear() - (d.getUTCMonth() === 11 ? 0 : 1); };
+const WRAP_ROLE = {tackler: 'You hold them down so everyone else can shoot.', bomber: 'They never saw you coming.', hunter: 'You find them, and the fight follows.',
+  'capital pilot': 'You bring the big guns.', 'battleship pilot': 'Slow to arrive, hard to ignore.', 'frigate pilot': 'Small, fast and in the way.',
+  'cruiser pilot': 'The backbone of any fight.', brawler: 'Whatever the hull, you show up.'};
+async function viewWrapped(id, year) {
+  main().innerHTML = '<div class="skel" role="status">Wrapping up the year…</div>';
+  const w = await api('wrapped', {id, y: year}), k = w.kills;
+  const day = t => new Date(t * 1000).toLocaleDateString(LOC, {day: 'numeric', month: 'long', timeZone: 'UTC'});
+  const mon = (i, how) => new Date(Date.UTC(2024, i, 1)).toLocaleDateString(LOC, {month: how, timeZone: 'UTC'});
+  const lab = (t, c = '') => `<p class="wlab ${c}">${t}</p>`;
+  const row = (a, b, raw = '') => `<div><dt>${a}</dt><dd${raw}>${b}</dd></div>`, nt = ' translate="no"';
+  const rows = (...x) => `<dl class="wrows">${x.filter(Boolean).join('')}</dl>`;
+  const card = (cls, body) => `<section class="wc ${cls}" tabindex="-1" hidden>${body}</section>`;
+  const hull = (s, body) => card('hull', `<img class="wship" src="${pic.render(s.id, 512)}" alt="${esc(s.name)}"><div class="wb">${body}</div>`);
+  const mx = Math.max(1, ...w.months), top = w.months.indexOf(mx), up = k - w.prev;
+  const style = w.style ? `<span>${w.style.size}</span> <span>${w.style.role}</span>` : '';
+  const person = (t, x, line) => x ? `<div><span class="wlab">${t}</span><a class="wn" translate="no" href="#/${catKind(x.cat)}/${x.id}">${esc(x.name)}</a><span>${line}</span></div>` : '';
+  const people = person('Flew with you most', w.mate, w.mate && `On ${n0(w.mate.n)} of your kills`) + person('You shot most', w.foe, w.foe && `${n0(w.foe.n)} ships destroyed`)
+    + person('Shot you most', w.nemesis, w.nemesis && `On ${n0(w.nemesis.n)} of your ${n0(w.losses)} losses`);
+  const ship = w.ships[0], cell = (v, t, c = '') => `<div><b class="${c}"${nt}>${v}</b><span>${t}</span></div>`;
+  const cards = [
+    card('space low', `${lab(`${esc(SITE)} Wrapped`)}<h1><span class="wy">${w.year}</span> <span class="wp" translate="no">${esc(w.name)}</span></h1>
+      <p>${k + w.losses ? (w.done ? 'A year in New Eden, wreck by wreck.' : 'The year so far, wreck by wreck.') : 'No kills or losses stored for this year.'}</p>`),
+    k && card('', `${lab('You were on')}<h2 class="w1">${n0(k)}<br><span>${k === 1 ? 'kill' : 'kills'}</span></h2>
+      ${w.prev ? `<p>${up > 0 ? `${n0(up)} more than in ${w.year - 1}.` : up < 0 ? `${n0(-up)} fewer than in ${w.year - 1}.` : `The same as in ${w.year - 1}.`}</p>` : ''}<p>Best month: ${mon(top, 'long')}</p>
+      <div class="wbars" role="img" aria-label="Kills per month">${w.months.map((n, i) => `<div class="${i === top ? 'on' : ''}"><b>${n || ''}</b><i style="--h:${(n / mx).toFixed(3)}"></i><span${nt}>${mon(i, 'narrow')}</span></div>`).join('')}</div>`),
+    k && card('', `${lab('You destroyed', 'g')}<h2 class="w1 g"${nt}>${isk(w.isk)}</h2><p>ISK, against ${isk(w.lisk)} lost.</p>
+      ${w.eff == null ? '' : `<div class="weff"><i style="width:${w.eff}%"></i></div><p class="wsp"><span>${w.eff}% efficiency</span><span>${n0(w.losses)} ${w.losses === 1 ? 'loss' : 'losses'}</span></p>`}
+      ${w.rank ? `<p>#${w.rank} of all pilots by ISK destroyed this year.</p>` : ''}`),
+    ship && hull(ship, `${lab('Your ship of the year')}<h2 class="w2"${nt}>${esc(ship.name)}</h2><p>${w.read < k ? `You flew it on ${n0(ship.n)} of your last ${n0(w.read)} kills.` : `You flew it on ${n0(ship.n)} of your ${n0(k)} kills.`}</p>
+      ${rows(...w.ships.slice(1).map(s => row(esc(s.name), n0(s.n))))}`),
+    w.best && hull(w.best.ship, `${lab('Your biggest kill', 'g')}<h2 class="w2 g"${nt}>${isk(w.best.value)} ISK</h2>
+      <p><a href="#/kill/${w.best.id}"${nt}>${esc(w.best.ship.name)}</a> · <span${nt}>${esc(w.best.sys)}</span> · <span${nt}>${day(w.best.t)}</span></p>
+      ${rows(row('Pilots on it', n0(w.best.n)), row('Your damage', w.best.dmg + '%'), row('Final blow', w.best.fb ? 'Yours' : 'Not this time'))}`),
+    w.worst && hull(w.worst.ship, `${lab('The one that hurt', 'l')}<h2 class="w2 l"${nt}>${isk(w.worst.value)} ISK</h2>
+      <p><a href="#/kill/${w.worst.id}"${nt}>${esc(w.worst.ship.name)}</a> · <span${nt}>${esc(w.worst.sys)}</span> · <span${nt}>${day(w.worst.t)}</span></p>
+      ${rows(row('Pilots who shot you', n0(w.worst.n)), row('Losses this year', n0(w.losses)))}`),
+    w.system && card('', `${lab('You hunted in')}<h2 class="w1 wnm"${nt}>${esc(w.system.name)}</h2><p>${n0(w.system.n)} of your kills happened there.</p>
+      ${rows(row('Systems with a kill', n0(w.systems)), w.region && row('Favourite region', esc(w.region), nt), w.space && row('Mostly in', w.space), row('Busiest hour', String(w.hour).padStart(2, '0') + ':00 EVE', nt), row('Busiest day', day(w.day.t), nt))}`),
+    people && card('', `<h2 class="w3">The people in your year</h2><div class="wppl">${people}</div>`),
+    w.style && card('crimson low', `${lab(`Your ${w.year} style`)}<h2 class="w2 wsty">${style}</h2><p>${WRAP_ROLE[w.style.role]}</p>
+      ${rows(row('Average gang', n0(w.gang)), row('Solo kills', n0(w.solo)), row('Final blows', n0(w.fb)))}`),
+    k + w.losses && card('space', `<div class="wsum"><div class="wsh">${lab(`${esc(SITE)} Wrapped ${w.year}`)}<h2 class="w3" translate="no">${esc(w.name)}</h2>${style ? `<p>${style}</p>` : ''}</div>
+      <div class="wsg">${cell(n0(k), 'Kills')}${cell(isk(w.isk), 'ISK destroyed', 'g')}${cell(w.eff == null ? '–' : w.eff + '%', 'Efficiency')}${cell(n0(w.solo), 'Solo kills')}${ship ? cell(esc(ship.name), 'Top ship') : ''}${w.system ? cell(esc(w.system.name), 'Top system') : ''}</div></div>
+      <button class="btn pri" type="button" id="wshare">Copy link</button><button class="btn" type="button" id="wagain">Watch again</button>`)].filter(Boolean);
+  main().innerHTML = `<div class="wrp" id="wrp"><div class="wstage">
+    <div class="wsegs" aria-hidden="true">${cards.map(() => '<i></i>').join('')}</div>
+    <div class="wtop"><b translate="no">${esc(SITE)}</b><a class="btn" href="#/character/${id}">Close</a></div>
+    ${cards.join('')}
+    <div class="wnav"><button class="btn" type="button" id="wprev" aria-label="Previous card">‹</button><span class="num" id="wat"></span><button class="btn" type="button" id="wnext" aria-label="Next card">›</button></div></div></div>`;
+  const box = $('#wrp'), all = $$('.wc', box), segs = $$('.wsegs i', box); let at = -1;
+  const show = i => {
+    i = Math.max(0, Math.min(all.length - 1, i)); if (i === at) return;
+    const first = at < 0; at = i;
+    all.forEach((c, n) => c.hidden = n !== i); segs.forEach((s, n) => s.classList.toggle('on', n <= i));
+    $('#wat').textContent = `${i + 1} / ${all.length}`; $('#wprev').disabled = i === 0; $('#wnext').disabled = i === all.length - 1;
+    if (!first) all[i].focus({preventScroll: true});   // screen readers read the new card, and the arrow keys keep working
+  };
+  $('#wprev').onclick = () => show(at - 1); $('#wnext').onclick = () => show(at + 1);
+  if ($('#wagain')) { $('#wagain').onclick = () => show(0); $('#wshare').onclick = e => passLink(shareUrl('wrapped', `#/wrapped/${id}/${w.year}`), e.target); }
+  // a tap on the left third goes back, anywhere else goes on; links and buttons do their own thing
+  $('.wstage', box).onclick = e => { if (e.target.closest('a, button') || String(getSelection())) return; const r = e.currentTarget.getBoundingClientRect(); show(at + (e.clientX - r.left < r.width / 3 ? -1 : 1)); };
+  box.onkeydown = e => { const d = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (d) { e.preventDefault(); show(at + d); } else if (e.key === 'Escape') goTo(`#/character/${id}`); };
+  show(0); box.querySelector('h1').tabIndex = -1; box.querySelector('h1').focus({preventScroll: true});
+}
+
 /** The page offering a killboard: host your own from GitHub, or get NAME.domain here. */
 async function viewGetKb() {
   main().innerHTML = '<div class="skel" role="status">Loading…</div>';
@@ -1234,7 +1302,7 @@ async function viewEntity(kind, id, tab) {
     <div class="ehm"><div class="sub">${KLBL[kind]}${e.ticker ? ` [${esc(e.ticker)}]` : ''}<span id="emem">${memLine(e)}</span> ${vis}</div><h1>${esc(e.name)}</h1>
      <div class="aff">${e.corp ? `<a href="#/corporation/${e.corp.id}">${im(pic.corporation(e.corp.id, 64), 32)}${esc(e.corp.name)}</a>` : ''}${e.ally ? `<a href="#/alliance/${e.ally.id}">${im(pic.alliance(e.ally.id, 64), 32)}${esc(e.ally.name)}</a>` : ''}</div>
      ${b && b.blurb ? `<p style="margin:10px 0 0;max-width:70ch">${esc(b.blurb)}</p>` : ''}
-     <div class="etools">${ME ? `<button class="btn${e.watching ? ' pri' : ''}" id="watchb" type="button" aria-pressed="${!!e.watching}">${e.watching ? 'Watching' : 'Watch'}</button>` : ''}<button class="btn" type="button" id="elink">Copy link</button><a class="btn" href="#/compare?e=${kind}:${id}">Compare</a><a class="btn" href="${repHref(kind, id, thisMonth())}">Report</a><a class="btn" href="rss.php?kind=${kind}&id=${id}" title="RSS feed of their kills and losses">RSS</a><span class="ext"><a href="https://zkillboard.com/${kind}/${id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/${kind}/${id}" rel="noopener">EVE-KILL</a>${kind === 'character' ? `<a href="https://evewho.com/character/${id}" rel="noopener">EVEWho</a>` : ''}</span></div><div class="facts" id="facts"></div><div id="cal" class="hcal"></div></div>
+     <div class="etools">${ME ? `<button class="btn${e.watching ? ' pri' : ''}" id="watchb" type="button" aria-pressed="${!!e.watching}">${e.watching ? 'Watching' : 'Watch'}</button>` : ''}<button class="btn" type="button" id="elink">Copy link</button><a class="btn" href="#/compare?e=${kind}:${id}">Compare</a><a class="btn" href="${repHref(kind, id, thisMonth())}">Report</a>${kind === 'character' ? `<a class="btn" href="#/wrapped/${id}/${wrapYear()}">Wrapped</a>` : ''}<a class="btn" href="rss.php?kind=${kind}&id=${id}" title="RSS feed of their kills and losses">RSS</a><span class="ext"><a href="https://zkillboard.com/${kind}/${id}/" rel="noopener">zKillboard</a><a href="https://eve-kill.com/${kind}/${id}" rel="noopener">EVE-KILL</a>${kind === 'character' ? `<a href="https://evewho.com/character/${id}" rel="noopener">EVEWho</a>` : ''}</span></div><div class="facts" id="facts"></div><div id="cal" class="hcal"></div></div>
     <div class="est"><div class="esg"><div><b class="num" style="color:var(--killt)">${n0(st.k)}</b><span>Ships destroyed</span></div><div><b class="num" style="color:var(--losst)">${n0(st.l)}</b><span>Ships lost</span></div><div><b class="num" style="color:var(--gold)">${isk(st.ik)}</b><span>ISK destroyed</span></div><div><b class="num">${isk(st.il)}</b><span>ISK lost</span></div><div><b class="num">${n0(st.solo)}</b><span>Solo kills</span></div><div><b class="num">${eff.toFixed(1)}%</b><span>ISK efficiency</span></div></div>
      <div class="effb" title="ISK efficiency ${eff.toFixed(1)}%"><i style="width:${eff}%"></i></div>
      <p class="sub">${st.src}${z ? ` · ${n0(e.local.kills + e.local.losses)} stored here` : ''}${z && z.dangerRatio != null ? ` · ${z.dangerRatio}% dangerous, ${z.gangRatio}% in gangs` : ''}</p></div></section>`}
@@ -2786,6 +2854,7 @@ async function routeGo() {
     else if (v === 'add') viewAdd(q);
     else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin(p[1] || ''));
     else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { goTo('#/', true); return; } }
+    else if (v === 'wrapped') { if (!/^\d{1,12}$/.test(p[1] || '')) { goTo('#/', true); return; } await viewWrapped(+p[1], +p[2] || wrapYear()); }
     else if (v === 'getkb') { if (HOSTED) { location.href = HOSTED.main + '/#/getkb'; return; } await viewGetKb(); }
     else if (v === 'watch') await viewWatch();
     else if (v === 'search') await viewSearch(q);
