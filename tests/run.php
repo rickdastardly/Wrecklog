@@ -213,23 +213,25 @@ ok($ic['record']['members'] === 42 && $ic['historyCount'] === 2, 'corp record an
 ok(isset($ic['shoots']['pilots'], $ic['killedBy']['pilots'], $ic['killedBy']['groups']) && !isset($ic['weapons']) && !in_array(98665672, array_column($ic['shoots']['groups'], 'id'), true) && !in_array(98665672, array_column($ic['killedBy']['groups'], 'id'), true),
     "a corp's Intel says who they shoot most and who kills them most, never counting their own pilots (" . count($ic['shoots']['pilots']) . ' pilots shot, ' . count($ic['killedBy']['pilots']) . ' killers)');
 db_q("DELETE FROM kv WHERE k = 'allymem:99003214'");
-ok((ally_members_now(99003214)['members'] ?? 0) === 126 && !is_file(WL_ROOT . '/data/run/allymem-99003214.lock'), "the page header's own request counts an alliance never counted, and lets go of its lock");
+ok((ally_members_now(99003214)['members'] ?? 0) === 1914 && !is_file(WL_ROOT . '/data/run/allymem-99003214.lock'), "the page header's own request counts an alliance never counted, and lets go of its lock");
 db_q("DELETE FROM kv WHERE k = 'allymem:99003214'"); @unlink(warm_dir() . '/allymem-99003214.want');
 $ia = intel('alliance', 99003214, false);
 ok(!isset($ia['record']['members']) && is_file(warm_dir() . '/allymem-99003214.want') && kv_get('allymem:99003214') === null, "an alliance's Intel never counts its members itself: it leaves that to the warm job (hundreds of ESI calls held up every Intel behind it)");
 warm_one('allymem-99003214'); @unlink(warm_dir() . '/allymem-99003214.want');
 $ia = intel('alliance', 99003214, false);
 ok(isset($ia['shoots'], $ia['killedBy']) && !in_array(99003214, array_column($ia['shoots']['groups'], 'id'), true) && !in_array(99003214, array_column($ia['killedBy']['groups'], 'id'), true), "an alliance's Intel says who they shoot and who kills them, outside the alliance");
-ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 3, 'alliance member corps');
-ok($ia['record']['members'] === 126 && empty($ia['record']['membersPartial']), "an alliance's members are its corporations' added up ({$ia['record']['members']})");
+ok(count($ia['corps']) === 3 && $ia['record']['corps'] === 27, 'alliance member corps: the list from ESI, the count from DOTLAN');
+ok($ia['record']['members'] === 1914 && empty($ia['record']['membersPartial']), "an alliance's members come from DOTLAN ({$ia['record']['members']})");
 $ea = entity_page('alliance', 99003214, null);
-ok($ea['members'] === 126 && $ea['corps'] === 3 && $ea['membersPartial'] === false, 'and the alliance page says so at the top');
+ok($ea['members'] === 1914 && $ea['corps'] === 27 && $ea['membersPartial'] === false && $ea['membersSrc'] === 'dotlan', 'and the alliance page says so at the top');
 kv_set('corpinfo:98100003', ['members' => 40, 'ceo' => 825291091, 'at' => time() - 7200]);
 ok(corp_members(98100003) === 42 && kv_get('corpinfo:98100003')['at'] > time() - 60, "a corp's member count over an hour old is asked of ESI again");
 kv_set('allymem:99003214', ['at' => time() - 4 * 3600, 'members' => 1, 'corps' => 1, 'missing' => 0]);
-ok(ally_members(99003214)['members'] === 126, "and an alliance's count over three hours old is counted again");
+ok(ally_members(99003214)['members'] === 1914, "and an alliance's count over three hours old is counted again");
+$a4 = ally_members_count(99100004);
+ok($a4['src'] === 'esi' && $a4['members'] === 126 && $a4['corps'] === 3, "when DOTLAN has no page, an alliance's corporations are added up from ESI (" . json_encode($a4) . ')');
 db_q("DELETE FROM kv WHERE k = 'allymem:99003214'");
-ok(warm_one('allymem-99003214') && (kv_get('allymem:99003214')['members'] ?? 0) === 126, 'the warm job counts an alliance a page asked about');
+ok(warm_one('allymem-99003214') && (kv_get('allymem:99003214')['members'] ?? 0) === 1914, 'the warm job counts an alliance a page asked about');
 @mkdir(warm_dir(), 0775, true); @touch(warm_dir() . '/intel-alliance-1-0-0.want'); touch(warm_dir() . '/intel-alliance-1-0-0.want', time() - 600); @touch(warm_dir() . '/allymem-99003214.want');
 $ww = warm_wanted(); $wa = array_search('allymem-99003214', $ww, true); $wi = array_search('intel-alliance-1-0-0', $ww, true);
 $wm = array_map(fn($w) => (int)!preg_match('/^(ally|corp)mem-/', $w), $ww);
@@ -1079,6 +1081,42 @@ ok($sp['theme'] === 'concord' && str_contains($sp['look']['style'], 'jove-veil')
 try { site_save($sb, $u, ['custom' => ['pa' => '#eeeeee']]); ok(false, 'board custom colours are checked too'); } catch (RuntimeException $e) { ok(true, 'board custom colours are checked by the same rules'); }
 db_q("DELETE FROM kv WHERE k = 'main_look'");
 
+echo "Wrapped\n";
+// a year of its own, so the mails other checks add and remove don't matter: three kills with a wingmate and two losses
+$wy = (int)gmdate('Y') - 1; $wAt = fn(int $m, int $d, int $h) => gmdate('Y-m-d\TH:i:s\Z', gmmktime($h, 5, 0, $m, $d, $wy));
+$wKm = fn(int $kid, string $t, array $v, array $att) => ['killmail_id' => $kid, 'killmail_time' => $t, 'solar_system_id' => 30002813, 'victim' => $v + ['ship_type_id' => 587, 'damage_taken' => 100, 'items' => []], 'attackers' => $att];
+$wA = fn(int $c, int $ship, int $dmg, bool $fb) => ['character_id' => $c, 'corporation_id' => 98665672, 'ship_type_id' => $ship, 'weapon_type_id' => 2913, 'damage_done' => $dmg, 'final_blow' => $fb, 'security_status' => 0];
+$wV = ['character_id' => 90000777, 'corporation_id' => 98999992]; $wMe = ['character_id' => 90000555, 'corporation_id' => 98665672, 'ship_type_id' => 29990];
+db_upsert('names', ['id' => 90000555, 'cat' => 'character', 'name' => 'Wrapped Pilot', 'corp_id' => 98665672, 'updated' => time() + 86400], ['id']);
+foreach ([90000556 => ['character', 'Wing Mate'], 90000777 => ['character', 'Old Foe'], 98999992 => ['corporation', 'Foe Corp']] as $wi => [$wc, $wn]) db_upsert('names', ['id' => $wi, 'cat' => $wc, 'name' => $wn, 'updated' => time() + 86400], ['id']);
+db_upsert('systems', ['id' => 30002813, 'name' => 'Tama', 'sec' => .3, 'region_id' => 10000033, 'region' => 'The Citadel'], ['id']);
+$wM = fn(float $v, array $x = []) => $x + ['value' => $v, 'fitted' => $v, 'dropped' => 0, 'destroyed' => $v, 'points' => 1, 'solo' => 0, 'npc' => 0, 'public' => 1, 'src' => 'zkb', 'keep' => 1];
+$wIds = range(700000001, 700000008);
+km_put($wKm($wIds[0], $wAt(3, 4, 20), $wV, [$wA(90000555, 29990, 75, true), $wA(90000556, 587, 25, false)]), $wM(5e8));
+km_put($wKm($wIds[1], $wAt(3, 4, 20), $wV, [$wA(90000555, 29990, 10, false), $wA(90000556, 587, 90, true)]), $wM(1e8));
+km_put($wKm($wIds[2], $wAt(7, 9, 11), $wV, [$wA(90000555, 587, 100, true)]), $wM(1e8, ['solo' => 1]));
+km_put($wKm($wIds[3], $wAt(5, 1, 9), $wMe, [$wA(90000777, 587, 100, true)]), $wM(3e8));
+km_put($wKm($wIds[4], $wAt(5, 2, 9), $wMe, [$wA(90000777, 587, 100, true)]), $wM(0));
+km_put($wKm($wIds[5], $wAt(8, 1, 9), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11, ['public' => 0]));   // a private mail
+km_put($wKm($wIds[6], $wAt(8, 1, 9), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11, ['npc' => 1]));
+km_put($wKm($wIds[7], gmdate('Y-m-d\TH:i:s\Z', gmmktime(0, 0, 0, 1, 1, $wy) - 1), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11));   // a second too early
+stat_flush();
+$w = wrapped_build(90000555, $wy);
+ok($w['kills'] === 3 && $w['losses'] === 2 && $w['isk'] == 7e8 && $w['lisk'] == 3e8 && $w['eff'] == 70.0 && $w['solo'] === 1 && $w['fb'] === 2 && $w['prev'] === 1, 'a year adds up: public kills only, no NPC kills, and the year before counted apart');
+ok($w['months'][2] === 2 && $w['months'][6] === 1 && array_sum($w['months']) === 3 && $w['hour'] === 20 && $w['day']['n'] === 2, 'month by month, the busiest hour and day');
+ok($w['ships'][0]['id'] === 29990 && $w['ships'][0]['n'] === 2 && $w['best']['id'] === $wIds[0] && $w['best']['dmg'] == 75.0 && $w['best']['fb'] && $w['worst']['id'] === $wIds[3], 'ship of the year, the biggest kill with their share of the damage, and the worst loss');
+ok($w['mate']['name'] === 'Wing Mate' && $w['mate']['n'] === 2 && $w['foe']['cat'] === 'corporation' && $w['foe']['n'] === 3 && $w['nemesis']['name'] === 'Old Foe' && $w['nemesis']['n'] === 2, 'wingmate, rival and nemesis');
+ok($w['system']['name'] === 'Tama' && $w['system']['n'] === 3 && $w['region'] === 'The Citadel' && $w['space'] === 'Low-sec' && $w['rank'] >= 1 && $w['style']['size'] === 'Small-gang' && $w['done'], 'where they hunted, their place and their style');
+$wBad = 0; foreach ([2006, (int)gmdate('Y') + 1] as $y) { try { wrapped_build(90000555, $y); } catch (RuntimeException $e) { $wBad++; } }
+$wE = wrapped_build(90000555, 2010);
+ok($wBad === 2 && $wE['kills'] === 0 && $wE['style'] === null && $wE['best'] === null, 'years to come are refused, and an empty year is an empty Wrapped');
+$wS = share_meta("/wrapped/90000555/$wy");
+ok($wS['title'] === "Wrapped Pilot: $wy Wrapped" && str_contains($wS['desc'], '3 kills · 700.00m ISK destroyed') && $wS['big'], 'a shared Wrapped previews with its headline numbers');
+$wJs = file_get_contents("$root/public/assets/app.js");
+ok(!array_diff(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], array_filter(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], fn($r) => preg_match('/WRAP_ROLE = \{[^}]*' . $r . "'?:/", $wJs))) && str_contains($wJs, "v === 'wrapped'"), 'the page has a line for every style');
+ok(str_contains($wJs, '${wrapBanner()}') && str_contains($wJs, "if (new Date().getUTCMonth() !== 11) return '';") && str_contains($wJs, "p[1] === 'me'"), 'the home page leads to Wrapped in December only, and a login goes on to your own');
+kill_delete($wIds); db_q("DELETE FROM kv WHERE k LIKE 'wrap%'");
+
 echo "Reports\n";
 $mon = gmdate('Y-m');
 $rp = report_build('corporation', 98665672, $mon);
@@ -1282,7 +1320,7 @@ $ph = fn($s) => (function ($m) { sort($m); return implode(',', $m); })(preg_matc
 $badPh = [];
 foreach ($dicts as $l => $d) foreach ((array)$d as $en => $t) if ($ph($en) !== $ph($t) || trim($t) === '') $badPh[] = "$l: $en";
 ok(!$badPh, 'every translation keeps its {0} placeholders and is not empty' . ($badPh ? ': ' . $badPh[0] : ''));
-$src = $js . $ix . file_get_contents("$root/src/boardadmin.php") . file_get_contents("$root/src/looks.php");   // board settings labels come from these
+$src = $js . $ix . file_get_contents("$root/src/boardadmin.php") . file_get_contents("$root/src/looks.php") . file_get_contents("$root/src/wrapped.php");   // board settings labels come from these
 $plain = array_filter($base, fn($k) => !str_contains($k, '{'));
 $found = count(array_filter($plain, fn($k) => str_contains($src, $k)));
 ok($found / max(1, count($plain)) > 0.98, "the dictionaries match the page's own wording ($found of " . count($plain) . ' found)');

@@ -28,7 +28,7 @@ Plain PHP 8.1+, no Composer, no build step. SQLite by default, MySQL/MariaDB if 
 - **Intel tab** on every pilot, corp and alliance page:
   - pilots: age, security status, corporation history, last seen (ship and system), how they fight (average gang size, solo, small gang, blob), when they're active (a weekday by hour heat map and their busiest four hours), ships flown, regions and their busiest systems, who they fly with most (pilots, and the corps and alliances outside their own), who they shoot most (corps and alliances with the ISK, pilots, ships), the weapons they use, final blows and their share of the damage, who kills them most and in what, the ships they lose, and their last six months in figures (kills, losses, ISK both ways, efficiency, solo kills)
   - corps: founding date, members (as ESI gives them, checked hourly), CEO, tax rate, active pilots and alliance history
-  - alliances: founding date, members (every member corporation's pilots added up, counted again every 3 hours), executor and member corporations
+  - alliances: founding date, members and number of corporations (read from DOTLAN, or added up from ESI when DOTLAN can't be read; checked again every 3 hours), executor and member corporations
   - corps and alliances: who they fly with, the other alliances and corps on their kills (outside their own) with how often and how many pilots
 - **Watchlist.** Press **Watch** on anyone. Their kills are kept for good, their history is pulled in, and the Watchlist page shows when each was last seen, kills and losses this week, and a combined activity feed. Each pilot's watchlist is private.
 - **Personal boards.** Start one from your own pilot page. Wrecklog pulls your history from zKillboard, then keeps it current from zKillboard's live feed.
@@ -362,6 +362,7 @@ Checks of SQLite-only machinery (the write-ahead log, `VACUUM INTO` backups, the
 | `src/fitsave.php` | Save a kill's fit into the pilot's fittings in EVE |
 | `src/scan.php` | Scan: local chat and D-Scan, with shareable links |
 | `src/push.php` | Notifications on phones and computers (web push, sent by Wrecklog itself) |
+| `src/wrapped.php` | Wrapped: a pilot's year as cards |
 | `src/reports.php` | Monthly reports and the hall of fame, and the monthly Discord report |
 | `public/handoff.php`, `public/logo.php` | Board logins (one-time ticket); board logos |
 | `src/update.php` | Updates from GitHub |
@@ -513,6 +514,16 @@ Every pilot, corporation, alliance and hosted board has a monthly report: press 
 Past months are worked out once and kept; the current month refreshes every ten minutes. Each report has its own link, so you can paste it anywhere.
 
 Hosted boards can also post the report to their Discord channel: tick **Monthly report** under their admin panel › Discord. It goes out in the first days of each month, covering the month just finished.
+
+## Wrapped
+
+Every pilot has a Wrapped: their year as a set of cards to tap through, made for phones. Press **Wrapped** on a pilot's page. From 1 December it opens the year that's ending, and before that the last full one; any year works by its address (`#/wrapped/PILOT_ID/2026`). Through December the home page has a banner too, which goes by itself when the new year starts (EVE time): your own Wrapped when you're logged in, or a search for any pilot.
+
+- **The cards:** kills month by month against the year before, ISK destroyed and lost, ship of the year, biggest kill, worst loss, favourite system and busiest day, who they flew with and shot most (and who shot them), their style, and a summary to share. A card with nothing to say is left out.
+- **Public kills only,** as on the pilot's page, so anyone can open and share one. A link pasted into Discord or Slack shows the headline numbers and the ship.
+- **Counts cover every kill of the year.** Ships flown and wingmates are read from the newest 6,000, and the card says so when a pilot has more.
+
+A finished year is worked out once and kept; the running one refreshes every hour.
 
 ## Backups
 

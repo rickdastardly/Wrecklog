@@ -52,6 +52,16 @@ function share_meta(string $path): array {
                     . ($s['isk']['eff'] !== null ? " · {$s['isk']['eff']}% efficiency" : '') . ($s['ships']['rd'] ? " · ranked #{$s['ships']['rd']} by kills" : '') . ". On $site.";
                 $image = $what === 'character' ? "$img/characters/$id/portrait?size=256" : "$img/{$what}s/$id/logo?size=256";
             }
+        } elseif ($what === 'wrapped' && $id) {
+            $y = (int)($parts[2] ?? gmdate('Y'));
+            $w = wrapped_build($id, $y);
+            $title = "{$w['name']}: $y Wrapped";
+            $bits = [number_format($w['kills']) . ' kills', isk_text($w['isk']) . ' ISK destroyed'];
+            if ($w['ships']) $bits[] = 'ship of the year: ' . $w['ships'][0]['name'];
+            if (isset($w['system'])) $bits[] = 'hunted in ' . $w['system']['name'];
+            $desc = implode(' · ', $bits) . ". On $site.";
+            $image = $w['ships'] ? "$img/types/{$w['ships'][0]['id']}/render?size=512" : "$img/characters/$id/portrait?size=256";
+            $big = (bool)$w['ships'];
         } elseif ($what === 'battle') {
             $swap = array_filter(array_map('intval', explode(',', (string)($q['swap'] ?? ''))));
             $b = ($parts[1] ?? '') === 'custom' ? battle_custom(explode(',', (string)($q['sys'] ?? '')), (int)($q['from'] ?? 0), (int)($q['to'] ?? 0), null, null, null, $swap)

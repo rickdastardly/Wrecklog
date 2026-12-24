@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const WL_ROOT = __DIR__ . '/..';
-const WL_VERSION = '1.63.15';
+const WL_VERSION = '1.64.0';
 
 $cfgFile = getenv('WRECKLOG_CONFIG') ?: __DIR__ . '/config.php';
 if (!is_file($cfgFile)) {
@@ -42,6 +42,7 @@ require __DIR__ . '/boardadmin.php';
 require __DIR__ . '/looks.php';
 require __DIR__ . '/supporters.php';
 require __DIR__ . '/reports.php';
+require __DIR__ . '/wrapped.php';
 require __DIR__ . '/push.php';
 require __DIR__ . '/scan.php';
 require __DIR__ . '/fitsave.php';

@@ -61,14 +61,14 @@ if ($SITE) {
 // on another site can never make a logged-in visitor do it.
 const API_READS = ['downtime', 'me', 'front', 'since', 'my_week', 'admin_live', 'feed', 'entity', 'intel', 'members', 'pull', 'entity_kills', 'account', 'months', 'leaderboard', 'entity_tops',
     'summary', 'facts', 'calendar', 'entity_day', 'statbox', 'campaigns', 'campaign', 'camp_kills', 'wars', 'war', 'war_kills', 'entity_wars', 'compare',
-    'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
+    'trophies', 'ranks', 'kill', 'battles', 'battle', 'where', 'report', 'wrapped', 'search', 'item', 'fits', 'alerts', 'scan_get', 'push_key', 'push_get',
     'watchlist', 'watch_feed', 'admin', 'admin_server', 'admin_update_status', 'get_kb', 'site_slug', 'admin_sites', 'b_admin', 'admin_look', 'admin_supporters', 'admin_side'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !in_array($a, API_READS, true)) fail('Use POST.', 405);
 $EDGE = edge_ttl($a, $u, $V, $BADMIN);   // Cloudflare's cache: see edge_ttl()
 db_page_live();
 // the reads that scan many kills (Intel, comparisons, battles, rankings, search): a person clicking around stays far
 // below this; a script pulling them in a loop is told to slow down instead of keeping the database busy for everyone
-const API_HEAVY = ['intel', 'compare', 'battle', 'battles', 'where', 'report', 'search', 'item', 'fits', 'summary', 'leaderboard', 'entity_tops',
+const API_HEAVY = ['intel', 'compare', 'battle', 'battles', 'where', 'report', 'wrapped', 'search', 'item', 'fits', 'summary', 'leaderboard', 'entity_tops',
     'entity_kills', 'calendar', 'facts', 'ranks', 'trophies', 'war_kills', 'camp_kills', 'months', 'entity_day'];
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && in_array($a, API_HEAVY, true) && !rate_ok('read', $u ? 'u' . $u['character_id'] : 'ip' . client_ip(), $u ? 240 : 90))
     fail('That is a lot of pages in a minute. Wait a moment and try again.', 429);
@@ -152,7 +152,7 @@ try {
             $id = int_arg('id');
             if (($_GET['kind'] ?? '') !== 'alliance' || !$id) fail('Unknown kind.');
             $am = ally_members_now($id);
-            out($am ? ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']] : ['pending' => true]);
+            out($am ? ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps'], 'membersSrc' => $am['src'] ?? 'esi', 'membersAt' => $am['at']] : ['pending' => true]);
 
         case 'intel':
             $k = kind_arg(); $id = int_arg('id');
@@ -321,6 +321,9 @@ try {
             if ($k === 'account') fail('Reports are for pilots, corps and alliances.');
             $per = (string)($_GET['p'] ?? '');
             out(report_build($k, $id, $per === '' ? gmdate('Y-m') : $per));
+
+        case 'wrapped':
+            out(wrapped_build(int_arg('id'), int_arg('y') ?: (int)gmdate('Y')));
 
         case 'search':
             out(['results' => search((string)($_GET['q'] ?? ''), !empty($_GET['full']))]);

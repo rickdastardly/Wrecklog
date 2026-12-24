@@ -23,6 +23,12 @@ return function (string $method, string $url, ?string $body, array $headers = []
 
     // CCP's client files, for the hull hardpoints: one build, its app index, a resource index listing two hulls, and a
     // small hull file with three turret locators (and a property list before them, as real files have)
+    // DOTLAN's alliance page (the table at its top, as the real one has it): one alliance it knows, the rest 404
+    if ($host === 'evemaps.dotlan.net') {
+        if ($path !== '/alliance/99003214') return ['__status' => 404];
+        return "<html><body><h2>Alliance</h2><table class=\"tablelist\">\n<tr class=\"tlr0\">\n  <td><b>Ticker</b></td>\n  <td>TEST</td>\n</tr>\n"
+            . "<tr class=\"tlr0\">\n      <td><b>Members</b></td>\n      <td>1914</td>\n    </tr>\n    <tr class=\"tlr1\">\n      <td><b>Corporations</b></td>\n      <td>27</td>\n    </tr>\n</table></body></html>";
+    }
     if ($host === 'binaries.eveonline.com') {
         if ($path === '/eveclient_TQ.json') return ['build' => '3123456', 'protected' => false];
         if ($path === '/eveonline_3123456.txt') return "app:/bin64/exefile.exe,aa/aa11_exefile,0,1,1\napp:/resfileindex.txt,c7/c7d3_resfileindex,0,1,1\n";

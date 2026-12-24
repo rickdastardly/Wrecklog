@@ -44,7 +44,7 @@ if ($hs && isset($hs['missing'])) {
 // them here as ?_r=kill/123; anything that isn't one of the site's pages is a plain 404. <base> below keeps every
 // relative address in the page (assets/, api.php) pointing at the site's folder, whatever page the address names.
 const APP_ROUTES = ['kill', 'kills', 'character', 'corporation', 'alliance', 'ranks', 'add', 'admin', 'battle', 'battles', 'campaign', 'campaigns',
-    'compare', 'corp', 'getkb', 'item', 'me', 'region', 'report', 'scan', 'search', 'ship', 'system', 'war', 'wars', 'watch'];
+    'compare', 'corp', 'getkb', 'item', 'me', 'region', 'report', 'scan', 'search', 'ship', 'system', 'war', 'wars', 'watch', 'wrapped'];
 $route = '/';
 if (isset($_GET['_r'])) {
     $r = trim((string)$_GET['_r'], '/');

@@ -355,6 +355,7 @@ function hist_day_done(array $s, string $day, int $n, bool $redo): array {
         // finished months' reports are kept for a month: these have new kills now
         db_q("DELETE FROM kv WHERE k LIKE ?", ['report:%:' . substr($day, 0, 7)]);
         db_q("DELETE FROM kv WHERE k LIKE ?", ['report:%:all']);
+        db_q("DELETE FROM kv WHERE k LIKE ?", ['wrapped:%:' . substr($day, 0, 4)]);
     }
     return $s;
 }
