@@ -43,6 +43,13 @@ ok($u && (int)$u['character_id'] === 825291091, 'login verifies the signed JWT a
 ok($u && $u['is_admin'] == 1, 'first user is site admin');
 ok(unseal($u['refresh']) === 'refresh-825291091', 'refresh token stored encrypted and readable');
 ok(sso_verify('a.b.c') === null, 'garbage token rejected');
+$sdown = sso_access_for(['character_id' => 1, 'refresh' => seal('down-1')]); $srev = sso_access_for(['character_id' => 1, 'refresh' => seal('revoked-1')]);
+db_q('UPDATE users SET refresh = ? WHERE character_id = ?', [seal('down-825291091'), 825291091]);
+sso_access_for(db_one('SELECT * FROM users WHERE character_id = 825291091')); $kept = db_val('SELECT refresh FROM users WHERE character_id = 825291091') !== null;
+db_q('UPDATE users SET refresh = ? WHERE character_id = ?', [seal('revoked-825291091'), 825291091]);
+sso_access_for(db_one('SELECT * FROM users WHERE character_id = 825291091')); $cleared = db_val('SELECT refresh FROM users WHERE character_id = 825291091') === null;
+db_q('UPDATE users SET refresh = ? WHERE character_id = ?', [$u['refresh'], 825291091]);
+ok($sdown === null && $srev === null && $kept && $cleared, 'a pilot\'s token is kept while EVE\'s login is down, and thrown away only when EVE refuses it');
 $bad = sso_token(['grant_type' => 'authorization_code', 'code' => 'good'])['access_token'];
 $p = explode('.', $bad); $c = json_decode(b64url($p[1]), true); $c['name'] = 'Forged';
 ok(sso_verify($p[0] . '.' . rtrim(strtr(base64_encode(json_encode($c)), '+/', '-_'), '=') . '.' . $p[2]) === null, 'tampered token rejected');
@@ -1608,6 +1615,14 @@ for ($i = 0; $i < 50 && !job_locked('sync'); $i++) usleep(100000);
 file_put_contents(job_dir() . '/sync.json', json_encode(['pid' => $jpid, 'start' => time() - 2 * JOB_LIMIT['sync'] - 60, 'host' => gethostname()]));
 job_stops(); usleep(300000);
 ok(!proc_get_status($jp)['running'] && !isset(job_running()['sync']), 'a sync stuck for twice its limit is ended by the next job to start');
+@proc_close($jp);
+// the same for a backup past 12 hours (one ran for 11), and a warm job a page started is ended by the next one a page starts
+$jp = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); sleep(60);', job_lock_file('backup')], [], $jpipes); $jpid = proc_get_status($jp)['pid'];
+for ($i = 0; $i < 50 && !job_locked('backup'); $i++) usleep(100000);
+file_put_contents(job_dir() . '/backup.json', json_encode(['pid' => $jpid, 'start' => time() - 2 * JOB_LIMIT['backup'] - 60, 'host' => gethostname()]));
+job_stops(); usleep(300000);
+ok(!proc_get_status($jp)['running'] && !isset(job_running()['backup']) && str_contains(file_get_contents("$root/src/jobs/warm.php"), "try { job_stops(); }")
+    && !preg_match("/lock', 'c'\\)/", implode('', array_map('file_get_contents', glob("$root/src/jobs/*.php")))), 'a backup stuck past 12 hours is ended too, and job locks are never handed to processes a job starts');
 @proc_close($jp);
 // a job started by another job doesn't keep that job's lock (the backup used to keep sync.lock for hours: no syncs meanwhile)
 if (PHP_OS_FAMILY !== 'Windows') {

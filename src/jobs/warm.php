@@ -3,7 +3,8 @@
 // background, so the next visitor gets the fresh one and nobody waits. One at a time.
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = fopen(WL_ROOT . '/data/warm.lock', 'c');
+try { job_stops(); } catch (Throwable $e) {}   // a stuck warm job started by a page (the site's own container with Docker, where no other job starts) is ended by the next one a page starts
+$lock = fopen(WL_ROOT . '/data/warm.lock', 'ce');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 job_start('warm');   // Site admin › Server shows it running, and can stop it
 @set_time_limit(300);

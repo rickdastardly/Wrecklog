@@ -78,7 +78,8 @@ function backup_run(): array {
             }
             $chk = new PDO('sqlite:' . "$to/database.sqlite");
             if ((string)$chk->query('PRAGMA quick_check')->fetchColumn() !== 'ok') throw new RuntimeException('The copy of the database failed its check.');
-            $r['kills'] = (int)$chk->query('SELECT COUNT(*) FROM killmails')->fetchColumn();
+            // (it counted the killmails in the copy as well: on a full history that read all 96 million rows again, an
+            // hour or more on spinning disks, for a number nothing showed)
             $chk = null;
         } else $r['note'] = 'MySQL: back the database up with mysqldump. Settings and uploads were copied.';
         foreach ([(getenv('WRECKLOG_CONFIG') ?: WL_ROOT . '/src/config.php') => 'config.php', WL_ROOT . '/.env' => '.env', WL_ROOT . '/data/installed.json' => 'installed.json'] as $from => $as)
