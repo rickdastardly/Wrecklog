@@ -152,7 +152,7 @@ try {
             $id = int_arg('id');
             if (($_GET['kind'] ?? '') !== 'alliance' || !$id) fail('Unknown kind.');
             $am = ally_members_now($id);
-            out($am ? ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']] : ['pending' => true]);
+            out($am ? ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps'], 'membersSrc' => $am['src'] ?? 'esi', 'membersAt' => $am['at']] : ['pending' => true]);
 
         case 'intel':
             $k = kind_arg(); $id = int_arg('id');

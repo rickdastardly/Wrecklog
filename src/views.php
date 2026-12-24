@@ -230,7 +230,7 @@ function entity_page(string $kind, int $id, ?array $u): ?array {
     if ($kind === 'corporation') $out['members'] = corp_members($id);
     if ($kind === 'alliance') {
         $am = ally_members($id);
-        if ($am) $out += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps']];
+        if ($am) $out += ['members' => $am['members'], 'membersPartial' => $am['missing'] > 0, 'corps' => $am['corps'], 'membersSrc' => $am['src'] ?? 'esi', 'membersAt' => $am['at']];
         // not counted yet (the warm job is on it): zKillboard's figure until then
         elseif (isset($out['zkb']['memberCount'])) $out += ['members' => (int)$out['zkb']['memberCount'], 'membersPartial' => false, 'membersApprox' => true, 'corps' => $out['zkb']['corpCount'] ?? null];
     }
