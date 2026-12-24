@@ -1106,7 +1106,8 @@ ok(wrapped_build(90000555, $wy)['rank'] === null && kv_get("wraprank:$wy") === n
 wrapped_ranks_run();
 $w = wrapped_build(90000555, $wy);
 ok($w['kills'] === 3 && $w['losses'] === 2 && $w['isk'] == 7e8 && $w['lisk'] == 3e8 && $w['eff'] == 70.0 && $w['solo'] === 1 && $w['fb'] === 2 && $w['prev'] === 1, 'a year adds up: public kills only, no NPC kills, and the year before counted apart');
-ok($w['months'][2] === 2 && $w['months'][6] === 1 && array_sum($w['months']) === 3 && $w['hour'] === 20 && $w['day']['n'] === 2, 'month by month, the busiest hour and day');
+ok($w['months'][2] === 2 && $w['months'][6] === 1 && array_sum($w['months']) === 3 && $w['hour'] === 20 && $w['day']['n'] === 2 && $w['active'] === 2 && $w['streak'] === 1, 'month by month, the busiest hour and day, days with a kill and days in a row');
+ok(!array_diff(['Solo', 'Small-gang', 'Fleet', 'Big-fleet'], array_filter(['Solo', 'Small-gang', 'Fleet', 'Big-fleet'], fn($r) => preg_match('/WRAP_SIZE = \{[^}]*\b' . $r . "'?:/", file_get_contents("$root/public/assets/app.js")))), 'and a line for every size of gang');
 ok($w['ships'][0]['id'] === 29990 && $w['ships'][0]['n'] === 2 && $w['best']['id'] === $wIds[0] && $w['best']['dmg'] == 75.0 && $w['best']['fb'] && $w['worst']['id'] === $wIds[3], 'ship of the year, the biggest kill with their share of the damage, and the worst loss');
 ok($w['mate']['name'] === 'Wing Mate' && $w['mate']['n'] === 2 && $w['foe']['cat'] === 'corporation' && $w['foe']['n'] === 3 && $w['nemesis']['name'] === 'Old Foe' && $w['nemesis']['n'] === 2, 'wingmate, rival and nemesis');
 ok($w['system']['name'] === 'Tama' && $w['system']['n'] === 3 && $w['region'] === 'The Citadel' && $w['space'] === 'Low-sec' && $w['rank'] >= 1 && $w['style']['size'] === 'Small-gang' && $w['done'], 'where they hunted, their place and their style');
@@ -1118,9 +1119,26 @@ $wS = share_meta("/wrapped/90000555/$wy");
 ok($wS['title'] === "Wrapped Pilot: $wy Wrapped" && str_contains($wS['desc'], '3 kills · 700.00m ISK destroyed') && $wS['big'], 'a shared Wrapped previews with its headline numbers');
 $wJs = file_get_contents("$root/public/assets/app.js");
 ok(!array_diff(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], array_filter(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], fn($r) => preg_match('/WRAP_ROLE = \{[^}]*' . $r . "'?:/", $wJs))) && str_contains($wJs, "v === 'wrapped'"), 'the page has a line for every style');
-ok(str_contains($wJs, '${wrapBanner()}') && str_contains($wJs, "if (new Date().getUTCMonth() !== 11) return '';") && str_contains($wJs, "p[1] === 'me'"), 'the home page leads to Wrapped in December only, and a login goes on to your own');
+ok(str_contains($wJs, '${wrapBanner(d)}') && str_contains($wJs, "if (new Date().getUTCMonth() !== 11) return '';") && str_contains($wJs, "p[1] === 'me'"), 'the home page leads to Wrapped in December only, and a login goes on to your own');
+// all of EVE's year: worked out as it ends, on the front page for the first week of the next
+$wT = fn(int $y, int $m, int $d, int $h = 0) => gmmktime($h, 10, 0, $m, $d, $y); $wn = $wy + 1;
+ok([eve_wrapped_year($wT($wy, 12, 19, 23)), eve_wrapped_year($wT($wy, 12, 20)), eve_wrapped_year($wT($wn, 1, 7, 23)), eve_wrapped_year($wT($wn, 1, 8)), eve_wrapped_year($wT($wn, 10, 1))] === [null, $wy, $wy, null, null], "all of EVE's year is worked on from 20 December to 7 January");
+db_q("DELETE FROM kv WHERE k LIKE 'evewrap%'"); $wHt = kv_get('hist_totals');
+$wAll = fn(string $x = '') => (int)db_val("SELECT COUNT(*) FROM killmails WHERE t >= ? AND t < ?$x", [gmmktime(0, 0, 0, 1, 1, $wy), gmmktime(0, 0, 0, 1, 1, $wn)]);
+kv_set('hist_totals', ['at' => time(), 'd' => ["{$wy}0304" => (int)db_val('SELECT COUNT(*) FROM killmails WHERE t >= ? AND t < ?', [gmmktime(0, 0, 0, 3, 4, $wy), gmmktime(0, 0, 0, 3, 5, $wy)]) * 2, "{$wn}0101" => 999]]);
+$wD = eve_wrapped_run(microtime(true) + 60, $wT($wy, 12, 25));
+ok(!$wD && kv_get("evewrapm:$wy-11") && !kv_get("evewrapm:$wy-12") && !kv_get("evewrap:$wy") && eve_wrapped_banner($wT($wn, 1, 1)) === null, 'in December the finished months are read, and nothing shows before the year is whole');
+ok(eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1)) && !eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1, 1)), 'the year is finished once December is over, and not worked out again an hour later');
+$wv = eve_wrapped($wy);
+ok($wv['kills'] === $wAll(' AND public = 1 AND npc = 0') && array_sum($wv['months']) === $wv['kills'] && $wv['months'][2] >= 2 && $wv['cover'] == 50.0, "its kills are the year's public ones, and it knows how much of the year is stored ({$wv['kills']} kills, {$wv['cover']}%)");
+$wTop = db_one('SELECT id, value FROM killmails WHERE public = 1 AND npc = 0 AND t >= ? AND t < ? ORDER BY value DESC LIMIT 1', [gmmktime(0, 0, 0, 1, 1, $wy), gmmktime(0, 0, 0, 1, 1, $wn)]);
+ok($wv['best']['value'] == (float)$wTop['value'] && $wv['pilots'] >= 2 && $wv['pilot']['n'] >= 3 && $wv['system']['n'] >= 3 && $wv['flown'] && !array_intersect(array_column($wv['lost'], 'id'), [670, 33328]), 'the biggest kill, and the pilots, ships and places of the year');
+ok([eve_wrapped_banner($wT($wn, 1, 1)), eve_wrapped_banner($wT($wn, 1, 7, 23)), eve_wrapped_banner($wT($wn, 1, 8)), eve_wrapped_banner($wT($wy, 12, 31))] === [$wy, $wy, null, null], 'the front page shows it for one week, 1 to 7 January');
 $wS = share_meta('/wrapped');
 ok(str_ends_with($wS['title'], ' Wrapped') && share_meta("/wrapped/me/$wy")['title'] === "$wy Wrapped" && str_contains($wS['desc'], 'Log in to see yours') && str_contains($wJs, "if (!p[1] || p[1] === 'me')") && preg_match('~^#/[\w/\-]*$~', '#/wrapped'), "one address opens each pilot's own Wrapped, after a login when they need one");
+$wS = share_meta("/wrapped/eve/$wy"); $wBad = false; try { eve_wrapped(2010); } catch (RuntimeException $e) { $wBad = true; }
+ok($wBad && $wS['title'] === "All of EVE: $wy Wrapped" && str_contains($wS['desc'], number_format($wv['kills']) . ' kills'), 'its link previews, and a year never worked out says so');
+db_q("DELETE FROM kv WHERE k LIKE 'evewrap%'"); $wHt ? kv_set('hist_totals', $wHt) : db_q("DELETE FROM kv WHERE k = 'hist_totals'");
 kill_delete($wIds); db_q("DELETE FROM kv WHERE k LIKE 'wrap%'");
 
 echo "Reports\n";

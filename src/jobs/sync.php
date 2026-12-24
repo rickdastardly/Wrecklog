@@ -50,6 +50,8 @@ if (((kv_get('km_total')['at'] ?? 0) < time() - 6 * 3600) || empty(kv_get('km_to
 if (!dt_import() && stat_ready()['ready'] && (int)kv_get('stat_rank_at', 0) < time() - 6 * 3600) { $t = microtime(true); $n = stat_rank_build(); wl_log(sprintf('sync: ranks rebuilt (%d rows) in %.0f s', $n, microtime(true) - $t)); }
 // the year's top pilots for Wrapped (wrapped.php), so no page adds them up
 if (!dt_import() && stat_ready()['ready']) wrapped_ranks_run();
+// all of EVE's year, for the front page in the first week of January: a month at a time from 20 December (wrapped.php)
+if (!dt_import() && stat_ready()['ready'] && eve_wrapped_run(microtime(true) + 60)) wl_log("sync: all of EVE's Wrapped is up to date");
 if (kv_get('vacuum') && db_is_sqlite()) { kv_set('vacuum', false); db()->exec('VACUUM'); wl_log('sync: database compacted'); }
 if ($pruned) wl_log("sync: pruned $pruned old kills");
 
