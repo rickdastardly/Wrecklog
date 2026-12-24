@@ -1,15 +1,28 @@
 <?php
 /* Wrapped: a pilot's calendar year (EVE time) as a set of cards to tap through. Public kills only, as on their page.
-   A finished year is kept for a month (a day while it's fresh, as late mails still come in); the running one for an hour. */
+   A finished year is kept for a month (a day while it's fresh, as late mails still come in); the running one for six hours. */
 
-/** How many of the year's newest kills are opened to read who flew what with whom. The counts themselves cover every kill. */
-const WRAP_READ = 6000;
+/**
+ * How many of the year's mails are opened, on each side, to see who flew what with whom. Opening one means reading and
+ * unpacking the 32 it is stored with, so 6,000 of them (as 1.64.0 did) kept a busy pilot waiting. The mails are spread
+ * evenly over the year; with more than this, ships and wingmates are shares, a few percent either way. The counts
+ * themselves cover every mail.
+ */
+const WRAP_READ = 500;
+/** Up to $n of these, spread evenly from first to last. */
+function wrapped_spread(array $l, int $n = WRAP_READ): array {
+    $c = count($l); if ($c <= $n) return $l;
+    $out = []; for ($i = 0; $i < $n; $i++) $out[] = $l[intdiv($i * $c, $n)];
+    return $out;
+}
 
 function wrapped_build(int $id, int $year): array {
     if ($year < 2007 || $year > (int)gmdate('Y')) throw new RuntimeException('Pick a year like ' . gmdate('Y') . '.');
     $s = gmmktime(0, 0, 0, 1, 1, $year); $e = gmmktime(0, 0, 0, 1, 1, $year + 1);
-    $ttl = $e > time() ? 3600 : ($e > time() - 30 * 86400 ? 86400 : 30 * 86400);
-    return kv_cached("wrapped:$id:$year", $ttl, fn() => wrapped_make($id, $year, $s, $e));
+    $ttl = $e > time() ? 6 * 3600 : ($e > time() - 30 * 86400 ? 86400 : 30 * 86400);
+    $d = kv_cached("wrapped:$id:$year", $ttl, fn() => wrapped_make($id, $year, $s, $e));
+    $d['rank'] = $d['kills'] ? wrapped_rank($id, $year) : null;   // read each time: the sync job keeps the ranking apart
+    return $d;
 }
 
 function wrapped_make(int $id, int $year, int $s, int $e): array {
@@ -42,8 +55,8 @@ function wrapped_make(int $id, int $year, int $s, int $e): array {
     $n = count($kills);
     $out += ['isk' => $isk, 'lisk' => $lisk, 'eff' => $isk + $lisk > 0 ? round($isk / ($isk + $lisk) * 100, 1) : null,
         'solo' => $solo, 'fb' => $fb, 'gang' => $n ? (int)round($att / $n) : null, 'months' => $months];
-    $out['prev'] = count($rows('kills', gmmktime(0, 0, 0, 1, 1, $year - 1), $s, 'k.id'));
-    $out['rank'] = $n ? wrapped_rank($id, $year) : null;
+    // the year before is one number, so it comes from the monthly totals, not from every mail again
+    $out['prev'] = (int)db_val('SELECT COALESCE(SUM(k), 0) FROM stat WHERE eid = ? AND kind = ? AND p BETWEEN ? AND ?', [$id, STAT_CHAR, ($year - 1) * 12, $year * 12 - 1]);
     if ($n) {
         arsort($hours); arsort($days);
         $d = array_key_first($days);
@@ -64,28 +77,25 @@ function wrapped_make(int $id, int $year, int $s, int $e): array {
     arsort($regs); arsort($space);
     $out['systems'] = count($sys); $out['region'] = array_key_first($regs); $out['space'] = array_key_first($space);
 
-    /* who and what: from each mail's attackers, a few hundred mails at a time */
+    /* who and what: from the attackers on up to WRAP_READ mails of each side */
     $ships = []; $mates = []; $killers = [];
-    $read = array_map(fn($k) => (int)$k['id'], array_slice($kills, 0, WRAP_READ));
-    foreach (array_chunk($read, 500) as $chunk) {
-        $seen = [];
-        foreach (att_rows($chunk) as $a) {
-            $p = (int)$a['char_id']; if (!$p || isset($seen[$a['kill_id'] . ':' . $p])) continue;
-            $seen[$a['kill_id'] . ':' . $p] = 1;
-            if ($p !== $id) $mates[$p] = ($mates[$p] ?? 0) + 1;
-            elseif ($x = (int)$a['ship_type_id']) $ships[$x] = ($ships[$x] ?? 0) + 1;
-        }
+    $ids = fn(array $l) => array_map(fn($k) => (int)$k['id'], wrapped_spread($l));
+    $read = $ids($kills); $lread = $ids($losses);
+    $seen = [];
+    foreach (att_rows($read) as $a) {
+        $p = (int)$a['char_id']; if (!$p || isset($seen[$a['kill_id'] . ':' . $p])) continue;
+        $seen[$a['kill_id'] . ':' . $p] = 1;
+        if ($p !== $id) $mates[$p] = ($mates[$p] ?? 0) + 1;
+        elseif ($x = (int)$a['ship_type_id']) $ships[$x] = ($ships[$x] ?? 0) + 1;
     }
-    foreach (array_chunk(array_map(fn($k) => (int)$k['id'], array_slice($losses, 0, WRAP_READ)), 500) as $chunk) {
-        $seen = [];
-        foreach (att_rows($chunk) as $a) {
-            $p = (int)$a['char_id']; if (!$p || $p === $id || isset($seen[$a['kill_id'] . ':' . $p])) continue;
-            $seen[$a['kill_id'] . ':' . $p] = 1; $killers[$p] = ($killers[$p] ?? 0) + 1;
-        }
+    $seen = [];
+    foreach (att_rows($lread) as $a) {
+        $p = (int)$a['char_id']; if (!$p || $p === $id || isset($seen[$a['kill_id'] . ':' . $p])) continue;
+        $seen[$a['kill_id'] . ':' . $p] = 1; $killers[$p] = ($killers[$p] ?? 0) + 1;
     }
     arsort($ships); arsort($mates); arsort($killers); arsort($foes);
     unset($ships[670], $ships[33328]);   // a capsule is not a ship of the year
-    $out['read'] = count($read);
+    $out['read'] = count($read); $out['lread'] = count($lread);
     $tm = types_map(array_merge(array_keys($ships), array_column(array_filter([$best, $worst]), 'ship_type_id')));
     $out['ships'] = array_map(fn($t, $c) => ['id' => $t, 'name' => $tm[$t]['n'] ?? '', 'n' => $c], array_keys(array_slice($ships, 0, 3, true)), array_slice($ships, 0, 3, true));
     // once is chance: it takes two to be a wingmate, a rival or a nemesis
@@ -113,12 +123,24 @@ function wrapped_make(int $id, int $year, int $s, int $e): array {
     return $out;
 }
 
-/** Place among all pilots by ISK destroyed that year, or null outside the top 100. */
+/**
+ * Place among all pilots by ISK destroyed that year, or null outside the top 100. This year's and last year's lists add up
+ * every pilot's months, so the sync job makes them (wrapped_ranks_run) and a page only reads what's there.
+ */
 function wrapped_rank(int $id, int $year): ?int {
-    $top = kv_cached("wraprank:$year", $year < (int)gmdate('Y') ? 30 * 86400 : 6 * 3600, fn() => array_map('intval', array_column(
-        db_all('SELECT eid, SUM(ki) x FROM stat WHERE p BETWEEN ? AND ? AND kind = ? GROUP BY eid HAVING SUM(ki) > 0 ORDER BY SUM(ki) DESC LIMIT 100', [$year * 12, $year * 12 + 11, STAT_CHAR]), 'eid')));
+    $top = $year >= (int)gmdate('Y') - 1 ? (kv_get("wraprank:$year")['d'] ?? []) : kv_cached("wraprank:$year", 30 * 86400, fn() => wrapped_top($year));
     $i = array_search($id, $top, true);
     return $i === false ? null : $i + 1;
+}
+function wrapped_top(int $year): array {
+    return array_map('intval', array_column(db_all('SELECT eid, SUM(ki) x FROM stat WHERE p BETWEEN ? AND ? AND kind = ? GROUP BY eid HAVING SUM(ki) > 0 ORDER BY SUM(ki) DESC LIMIT 100',
+        [$year * 12, $year * 12 + 11, STAT_CHAR]), 'eid'));
+}
+/** From the sync job: this year's list every six hours; last year's too in January, while late mails come in, then once a month. */
+function wrapped_ranks_run(): void {
+    $y = (int)gmdate('Y');
+    foreach ([$y => 6 * 3600, $y - 1 => gmdate('n') === '1' ? 6 * 3600 : 30 * 86400] as $year => $ttl)
+        if ((kv_get("wraprank:$year")['at'] ?? 0) < time() - $ttl) kv_set("wraprank:$year", ['at' => time(), 'd' => wrapped_top($year)]);
 }
 
 /** Their style in two parts: how many they fly with, and what they fly most (by hull group, over every kill read). */

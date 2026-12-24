@@ -896,6 +896,13 @@ function wrapBanner() {
   return `<section class="wban" aria-label="${y} Wrapped"><div><b class="wbt">${y} Wrapped</b><p>${me ? 'Your year in kills, losses and ships.' : "Any pilot's year in kills, losses and ships. Search for one, then press Wrapped on their page."}</p></div>
    <div class="wbb">${me ? `<a class="btn pri" href="#/wrapped/${me.id}/${y}">See yours</a>` : HOSTED ? `<a class="btn pri" href="${boardLogin(own)}">Log in to see yours</a>` : SSO ? `<a class="btn pri" href="login.php?next=${encodeURIComponent(own)}">Log in to see yours</a>` : ''}<button class="btn" type="button" id="wfind">Find a pilot</button></div></section>`;
 }
+/** The address to pass around (/wrapped): a pilot who's logged in goes on to their own year, anyone else logs in here first and lands on it. */
+function wrapLogin(y) {
+  main().innerHTML = `<div class="wrap"><section class="gate pn"><h1>${y} Wrapped</h1><p>Your year in kills, losses and ships.</p>
+    <p>${HOSTED ? `<a class="btn pri" href="${boardLogin(HASH())}">Log in with EVE Online</a>` : ssoBtn()}</p>
+    <p class="sub">Log in and your own Wrapped opens.</p></section></div>`;
+  document.title = `${y} Wrapped · ${SITE}`;
+}
 const WRAP_ROLE = {tackler: 'You hold them down so everyone else can shoot.', bomber: 'They never saw you coming.', hunter: 'You find them, and the fight follows.',
   'capital pilot': 'You bring the big guns.', 'battleship pilot': 'Slow to arrive, hard to ignore.', 'frigate pilot': 'Small, fast and in the way.',
   'cruiser pilot': 'The backbone of any fight.', brawler: 'Whatever the hull, you show up.'};
@@ -909,11 +916,12 @@ async function viewWrapped(id, year) {
   const rows = (...x) => `<dl class="wrows">${x.filter(Boolean).join('')}</dl>`;
   const card = (cls, body) => `<section class="wc ${cls}" tabindex="-1" hidden>${body}</section>`;
   const hull = (s, body) => card('hull', `<img class="wship" src="${pic.render(s.id, 512)}" alt="${esc(s.name)}"><div class="wb">${body}</div>`);
+  const pct = (n, of) => Math.max(1, Math.round(n / of * 100)) + '%';   // more mails than were opened: a share, not a count
   const mx = Math.max(1, ...w.months), top = w.months.indexOf(mx), up = k - w.prev;
   const style = w.style ? `<span>${w.style.size}</span> <span>${w.style.role}</span>` : '';
   const person = (t, x, line) => x ? `<div><span class="wlab">${t}</span><a class="wn" translate="no" href="#/${catKind(x.cat)}/${x.id}">${esc(x.name)}</a><span>${line}</span></div>` : '';
-  const people = person('Flew with you most', w.mate, w.mate && `On ${n0(w.mate.n)} of your kills`) + person('You shot most', w.foe, w.foe && `${n0(w.foe.n)} ships destroyed`)
-    + person('Shot you most', w.nemesis, w.nemesis && `On ${n0(w.nemesis.n)} of your ${n0(w.losses)} losses`);
+  const people = person('Flew with you most', w.mate, w.mate && (w.read < k ? `On about ${pct(w.mate.n, w.read)} of your kills` : `On ${n0(w.mate.n)} of your kills`)) + person('You shot most', w.foe, w.foe && `${n0(w.foe.n)} ships destroyed`)
+    + person('Shot you most', w.nemesis, w.nemesis && (w.lread < w.losses ? `On about ${pct(w.nemesis.n, w.lread)} of your losses` : `On ${n0(w.nemesis.n)} of your ${n0(w.losses)} losses`));
   const ship = w.ships[0], cell = (v, t, c = '') => `<div><b class="${c}"${nt}>${v}</b><span>${t}</span></div>`;
   const cards = [
     card('space low', `${lab(`${esc(SITE)} Wrapped`)}<h1><span class="wy">${w.year}</span> <span class="wp" translate="no">${esc(w.name)}</span></h1>
@@ -924,8 +932,8 @@ async function viewWrapped(id, year) {
     k && card('', `${lab('You destroyed', 'g')}<h2 class="w1 g"${nt}>${isk(w.isk)}</h2><p>ISK, against ${isk(w.lisk)} lost.</p>
       ${w.eff == null ? '' : `<div class="weff"><i style="width:${w.eff}%"></i></div><p class="wsp"><span>${w.eff}% efficiency</span><span>${n0(w.losses)} ${w.losses === 1 ? 'loss' : 'losses'}</span></p>`}
       ${w.rank ? `<p>#${w.rank} of all pilots by ISK destroyed this year.</p>` : ''}`),
-    ship && hull(ship, `${lab('Your ship of the year')}<h2 class="w2"${nt}>${esc(ship.name)}</h2><p>${w.read < k ? `You flew it on ${n0(ship.n)} of your last ${n0(w.read)} kills.` : `You flew it on ${n0(ship.n)} of your ${n0(k)} kills.`}</p>
-      ${rows(...w.ships.slice(1).map(s => row(esc(s.name), n0(s.n))))}`),
+    ship && hull(ship, `${lab('Your ship of the year')}<h2 class="w2"${nt}>${esc(ship.name)}</h2><p>${w.read < k ? `You flew it on about ${pct(ship.n, w.read)} of your kills.` : `You flew it on ${n0(ship.n)} of your ${n0(k)} kills.`}</p>
+      ${rows(...w.ships.slice(1).map(s => row(esc(s.name), w.read < k ? pct(s.n, w.read) : n0(s.n))))}`),
     w.best && hull(w.best.ship, `${lab('Your biggest kill', 'g')}<h2 class="w2 g"${nt}>${isk(w.best.value)} ISK</h2>
       <p><a href="#/kill/${w.best.id}"${nt}>${esc(w.best.ship.name)}</a> · <span${nt}>${esc(w.best.sys)}</span> · <span${nt}>${day(w.best.t)}</span></p>
       ${rows(row('Pilots on it', n0(w.best.n)), row('Your damage', w.best.dmg + '%'), row('Final blow', w.best.fb ? 'Yours' : 'Not this time'))}`),
@@ -2863,7 +2871,7 @@ async function routeGo() {
     else if (v === 'add') viewAdd(q);
     else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin(p[1] || ''));
     else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { goTo('#/', true); return; } }
-    else if (v === 'wrapped') { if (p[1] === 'me') { const me = ME || BME; goTo(me ? `#/wrapped/${me.id}/${+p[2] || wrapYear()}` : '#/', true); return; } if (!/^\d{1,12}$/.test(p[1] || '')) { goTo('#/', true); return; } await viewWrapped(+p[1], +p[2] || wrapYear()); }
+    else if (v === 'wrapped') { if (!p[1] || p[1] === 'me') { const me = ME || BME; if (me) goTo(`#/wrapped/${me.id}/${+p[2] || wrapYear()}`, true); else wrapLogin(+p[2] || wrapYear()); return; } if (!/^\d{1,12}$/.test(p[1] || '')) { goTo('#/', true); return; } await viewWrapped(+p[1], +p[2] || wrapYear()); }
     else if (v === 'getkb') { if (HOSTED) { location.href = HOSTED.main + '/#/getkb'; return; } await viewGetKb(); }
     else if (v === 'watch') await viewWatch();
     else if (v === 'search') await viewSearch(q);

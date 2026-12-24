@@ -1101,12 +1101,16 @@ km_put($wKm($wIds[5], $wAt(8, 1, 9), $wV, [$wA(90000555, 587, 100, true)]), $wM(
 km_put($wKm($wIds[6], $wAt(8, 1, 9), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11, ['npc' => 1]));
 km_put($wKm($wIds[7], gmdate('Y-m-d\TH:i:s\Z', gmmktime(0, 0, 0, 1, 1, $wy) - 1), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11));   // a second too early
 stat_flush();
+db_q('DELETE FROM kv WHERE k = ?', ["wraprank:$wy"]);
+ok(wrapped_build(90000555, $wy)['rank'] === null && kv_get("wraprank:$wy") === null, 'a page never adds up the ranking itself: no place until the sync job has');
+wrapped_ranks_run();
 $w = wrapped_build(90000555, $wy);
 ok($w['kills'] === 3 && $w['losses'] === 2 && $w['isk'] == 7e8 && $w['lisk'] == 3e8 && $w['eff'] == 70.0 && $w['solo'] === 1 && $w['fb'] === 2 && $w['prev'] === 1, 'a year adds up: public kills only, no NPC kills, and the year before counted apart');
 ok($w['months'][2] === 2 && $w['months'][6] === 1 && array_sum($w['months']) === 3 && $w['hour'] === 20 && $w['day']['n'] === 2, 'month by month, the busiest hour and day');
 ok($w['ships'][0]['id'] === 29990 && $w['ships'][0]['n'] === 2 && $w['best']['id'] === $wIds[0] && $w['best']['dmg'] == 75.0 && $w['best']['fb'] && $w['worst']['id'] === $wIds[3], 'ship of the year, the biggest kill with their share of the damage, and the worst loss');
 ok($w['mate']['name'] === 'Wing Mate' && $w['mate']['n'] === 2 && $w['foe']['cat'] === 'corporation' && $w['foe']['n'] === 3 && $w['nemesis']['name'] === 'Old Foe' && $w['nemesis']['n'] === 2, 'wingmate, rival and nemesis');
 ok($w['system']['name'] === 'Tama' && $w['system']['n'] === 3 && $w['region'] === 'The Citadel' && $w['space'] === 'Low-sec' && $w['rank'] >= 1 && $w['style']['size'] === 'Small-gang' && $w['done'], 'where they hunted, their place and their style');
+ok(wrapped_spread(range(0, 9), 5) === [0, 2, 4, 6, 8] && wrapped_spread([1, 2], 5) === [1, 2] && count(array_unique(wrapped_spread(range(1, 1203)))) === WRAP_READ, 'a busy pilot has a fixed number of mails opened, spread over the year');
 $wBad = 0; foreach ([2006, (int)gmdate('Y') + 1] as $y) { try { wrapped_build(90000555, $y); } catch (RuntimeException $e) { $wBad++; } }
 $wE = wrapped_build(90000555, 2010);
 ok($wBad === 2 && $wE['kills'] === 0 && $wE['style'] === null && $wE['best'] === null, 'years to come are refused, and an empty year is an empty Wrapped');
@@ -1115,6 +1119,8 @@ ok($wS['title'] === "Wrapped Pilot: $wy Wrapped" && str_contains($wS['desc'], '3
 $wJs = file_get_contents("$root/public/assets/app.js");
 ok(!array_diff(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], array_filter(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], fn($r) => preg_match('/WRAP_ROLE = \{[^}]*' . $r . "'?:/", $wJs))) && str_contains($wJs, "v === 'wrapped'"), 'the page has a line for every style');
 ok(str_contains($wJs, '${wrapBanner()}') && str_contains($wJs, "if (new Date().getUTCMonth() !== 11) return '';") && str_contains($wJs, "p[1] === 'me'"), 'the home page leads to Wrapped in December only, and a login goes on to your own');
+$wS = share_meta('/wrapped');
+ok(str_ends_with($wS['title'], ' Wrapped') && share_meta("/wrapped/me/$wy")['title'] === "$wy Wrapped" && str_contains($wS['desc'], 'Log in to see yours') && str_contains($wJs, "if (!p[1] || p[1] === 'me')") && preg_match('~^#/[\w/\-]*$~', '#/wrapped'), "one address opens each pilot's own Wrapped, after a login when they need one");
 kill_delete($wIds); db_q("DELETE FROM kv WHERE k LIKE 'wrap%'");
 
 echo "Reports\n";
