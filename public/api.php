@@ -125,7 +125,7 @@ try {
 
         case 'front':
             // the sidebar's links are read each time, so a change in Site admin shows at once
-            out($SITE ? site_front($SITE) : front($u) + ['side' => side_public()]);
+            out($SITE ? site_front($SITE) : front($u) + ['side' => side_public()] + ['eveWrap' => eve_wrapped_banner()]);
 
         case 'since':
             if ($SITE) out(null);
@@ -323,6 +323,7 @@ try {
             out(report_build($k, $id, $per === '' ? gmdate('Y-m') : $per));
 
         case 'wrapped':
+            if (($_GET['id'] ?? '') === 'eve') out(eve_wrapped(int_arg('y')));
             out(wrapped_build(int_arg('id'), int_arg('y') ?: (int)gmdate('Y')));
 
         case 'search':

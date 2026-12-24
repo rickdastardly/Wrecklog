@@ -362,7 +362,7 @@ Checks of SQLite-only machinery (the write-ahead log, `VACUUM INTO` backups, the
 | `src/fitsave.php` | Save a kill's fit into the pilot's fittings in EVE |
 | `src/scan.php` | Scan: local chat and D-Scan, with shareable links |
 | `src/push.php` | Notifications on phones and computers (web push, sent by Wrecklog itself) |
-| `src/wrapped.php` | Wrapped: a pilot's year as cards |
+| `src/wrapped.php` | Wrapped: a pilot's year as cards, and all of EVE's |
 | `src/reports.php` | Monthly reports and the hall of fame, and the monthly Discord report |
 | `public/handoff.php`, `public/logo.php` | Board logins (one-time ticket); board logos |
 | `src/update.php` | Updates from GitHub |
@@ -521,11 +521,13 @@ Every pilot has a Wrapped: their year as a set of cards to tap through, made for
 
 **One link for everyone:** `/wrapped` (or `/#/wrapped` without clean addresses) opens your own Wrapped when you're logged in. If you aren't, it asks you to log in and then opens it.
 
-- **The cards:** kills month by month against the year before, ISK destroyed and lost, ship of the year, biggest kill, worst loss, favourite system and busiest day, who they flew with and shot most (and who shot them), their style, and a summary to share. A card with nothing to say is left out.
+- **The cards:** how many ships they saw die, month by month and against the year before; the ISK bill; a question (which ship did you fly the most?) and its answer; somebody's worst day; a memorial for their own worst loss; the system they basically live in; the hour not to meet them; the people in their year; who they were (a name for what they fly most, such as The Fishhook for tacklers); and a summary to share. A card with nothing to say is left out. The words are in `viewWrapped` and `WRAP_ROLE` in `app.js`, translated in `assets/i18n`.
 - **Public kills only,** as on the pilot's page, so anyone can open and share one. A link pasted into Discord or Slack shows the headline numbers and the ship.
 - **Counts cover every kill of the year.** To see who flew what with whom, up to 500 mails spread over the year are opened, so for a pilot with more those cards give shares ("about 40% of your kills").
 
 A finished year is worked out once and kept; the running one refreshes every six hours.
+
+**All of EVE.** When the year is over, the home page swaps to the whole of New Eden's Wrapped for one week, 1 to 7 January (EVE time), and then takes it down by itself. Its address (`#/wrapped/eve/2026`) keeps working after that. The sync job gets it ready from 20 December, a month of killmails at a time, and finishes it once December is over; the banner waits until it's ready. It covers the public kills this site has stored. If EVE Ref counts more for the year than are stored here, the first and last cards say what share the site holds.
 
 ## Backups
 

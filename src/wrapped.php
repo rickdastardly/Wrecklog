@@ -20,7 +20,7 @@ function wrapped_build(int $id, int $year): array {
     if ($year < 2007 || $year > (int)gmdate('Y')) throw new RuntimeException('Pick a year like ' . gmdate('Y') . '.');
     $s = gmmktime(0, 0, 0, 1, 1, $year); $e = gmmktime(0, 0, 0, 1, 1, $year + 1);
     $ttl = $e > time() ? 6 * 3600 : ($e > time() - 30 * 86400 ? 86400 : 30 * 86400);
-    $d = kv_cached("wrapped:$id:$year", $ttl, fn() => wrapped_make($id, $year, $s, $e));
+    $d = kv_cached("wrapped:2:$id:$year", $ttl, fn() => wrapped_make($id, $year, $s, $e));
     $d['rank'] = $d['kills'] ? wrapped_rank($id, $year) : null;   // read each time: the sync job keeps the ranking apart
     return $d;
 }
@@ -58,6 +58,10 @@ function wrapped_make(int $id, int $year, int $s, int $e): array {
     // the year before is one number, so it comes from the monthly totals, not from every mail again
     $out['prev'] = (int)db_val('SELECT COALESCE(SUM(k), 0) FROM stat WHERE eid = ? AND kind = ? AND p BETWEEN ? AND ?', [$id, STAT_CHAR, ($year - 1) * 12, $year * 12 - 1]);
     if ($n) {
+        // days in a row with a kill
+        ksort($days); $run = 0; $long = 0; $last = null;
+        foreach ($days as $d => $c) { $run = $last === $d - 1 ? $run + 1 : 1; $long = max($long, $run); $last = $d; }
+        $out['active'] = count($days); $out['streak'] = $long;
         arsort($hours); arsort($days);
         $d = array_key_first($days);
         $out['hour'] = array_key_first($hours); $out['day'] = ['t' => $d * 86400, 'n' => $days[$d]];
@@ -70,8 +74,7 @@ function wrapped_make(int $id, int $year, int $s, int $e): array {
         $y = system_info($sid); if (!$y) continue;
         if (!isset($out['system'])) $out['system'] = ['id' => $sid, 'name' => $y['name'], 'n' => $c];
         if ($y['region'] !== '') $regs[$y['region']] = ($regs[$y['region']] ?? 0) + $c;
-        $sec = (float)$y['sec'];
-        $z = $sid >= 31000000 && $sid < 32000000 ? 'W-space' : ($sec >= .45 ? 'High-sec' : ($sec > 0 ? 'Low-sec' : 'Null-sec'));
+        $z = wrapped_space($sid, (float)$y['sec']);
         $space[$z] = ($space[$z] ?? 0) + $c;
     }
     arsort($regs); arsort($space);
@@ -159,4 +162,114 @@ function wrapped_style(array $ships, array $tm, array $o): array {
     }
     arsort($role);
     return ['size' => $size, 'role' => array_key_first($role) ?? 'brawler'];
+}
+
+/* ---------- all of EVE: the year in New Eden, on the front page for the first week of January ----------
+   Millions of mails, so nothing here is worked out while a page waits: the sync job reads the year a month at a time
+   (from 20 December, so only December is left when the new year starts) and keeps the finished answer in kv. */
+const EVE_WRAP_DAYS = 7;   // days of January the front page shows it
+
+/** The year to get ready or keep fresh now, or null outside 20 December to 7 January (EVE time). */
+function eve_wrapped_year(?int $now = null): ?int {
+    $now ??= time(); $y = (int)gmdate('Y', $now); $md = (int)gmdate('nd', $now);
+    return $md >= 1220 ? $y : ($md <= 100 + EVE_WRAP_DAYS ? $y - 1 : null);
+}
+/** The year the front page links to: only in the first week of January, and only once it's worked out. */
+function eve_wrapped_banner(?int $now = null): ?int {
+    $now ??= time();
+    if ((int)gmdate('nd', $now) > 100 + EVE_WRAP_DAYS) return null;
+    $y = (int)gmdate('Y', $now) - 1;
+    return kv_get("evewrap:$y") ? $y : null;
+}
+function eve_wrapped(int $year): array {
+    if (!$d = kv_get("evewrap:$year")) throw new RuntimeException("All of EVE's $year Wrapped isn't ready yet.");
+    return $d;
+}
+
+/** From the sync job: months not read yet, one at a time until $until, then the year. True when the year was worked out. */
+function eve_wrapped_run(float $until, ?int $now = null): bool {
+    $now ??= time();
+    if (!$year = eve_wrapped_year($now)) return false;
+    $new = false;
+    for ($m = 1; $m <= 12; $m++) {
+        $a = gmmktime(0, 0, 0, $m, 1, $year); $b = gmmktime(0, 0, 0, $m + 1, 1, $year);
+        if ($b > $now) return false;   // this month isn't over
+        $key = sprintf('evewrapm:%04d-%02d', $year, $m);
+        $have = kv_get($key);
+        // the last days of the year go on filling in for a while; an older month is read again only when the import adds to it
+        if ($have && ($m < 12 || $have['at'] > $now - 43200)) continue;
+        if (microtime(true) >= $until) return false;
+        db_ckpt_wait();
+        kv_set($key, ['at' => $now] + eve_wrapped_month($a, $b));
+        $new = true;
+    }
+    if (!$new && kv_get("evewrap:$year")) return false;
+    kv_set("evewrap:$year", eve_wrapped_make($year));
+    return true;
+}
+
+/** One month of killmails: by the hour, and the most valuable. 'all' counts every mail stored, to compare with EVE Ref's count. */
+function eve_wrapped_month(int $a, int $b): array {
+    $days = []; $hours = array_fill(0, 24, 0); $solo = 0;
+    foreach (db_all('SELECT (k.t - (k.t % 3600)) h, COUNT(*) c, SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN 1 ELSE 0 END) n,
+        SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN k.value ELSE 0 END) isk, SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN k.solo ELSE 0 END) solo
+        FROM killmails k WHERE k.t >= ? AND k.t < ? GROUP BY (k.t - (k.t % 3600))', [$a, $b]) as $r) {
+        $d = gmdate('Ymd', (int)$r['h']);
+        $days[$d] ??= [0, 0.0, 0];
+        $days[$d][0] += (int)$r['n']; $days[$d][1] += (float)$r['isk']; $days[$d][2] += (int)$r['c'];
+        $hours[intdiv((int)$r['h'] % 86400, 3600)] += (int)$r['n']; $solo += (int)$r['solo'];
+    }
+    $best = km_best('public = 1 AND npc = 0 AND t >= ? AND t < ?', [$a, $b], 'value DESC', 1, true)[0] ?? null;
+    return ['days' => $days, 'hours' => $hours, 'solo' => $solo, 'best' => $best ? array_intersect_key($best, array_flip(['id', 't', 'value', 'n_att', 'system_id', 'ship_type_id'])) : null];
+}
+
+function eve_wrapped_make(int $year): array {
+    $months = []; $days = []; $hours = array_fill(0, 24, 0); $solo = 0; $best = null;
+    for ($m = 1; $m <= 12; $m++) {
+        $x = kv_get(sprintf('evewrapm:%04d-%02d', $year, $m));
+        $months[] = array_sum(array_column($x['days'], 0)); $days += $x['days']; $solo += $x['solo'];
+        foreach ($x['hours'] as $h => $n) $hours[$h] += $n;
+        if ($x['best'] && (!$best || (float)$x['best']['value'] > (float)$best['value'])) $best = $x['best'];
+    }
+    $out = ['eve' => true, 'year' => $year, 'at' => time(), 'kills' => array_sum($months), 'isk' => array_sum(array_column($days, 1)), 'solo' => $solo, 'months' => $months];
+    // how much of the year is here: day by day against EVE Ref's own count of public killmails
+    $want = 0; $got = 0;
+    foreach (hist_totals() as $d => $n) if (str_starts_with((string)$d, (string)$year)) { $want += (int)$n; $got += min((int)$n, $days[$d][2] ?? 0); }
+    $out['cover'] = $want ? floor($got / $want * 1000) / 10 : null;
+    if ($days) {
+        uasort($days, fn($a, $b) => $b[0] <=> $a[0]); $d = (string)array_key_first($days);
+        $out['day'] = ['t' => (int)strtotime("$d 00:00:00 UTC"), 'n' => $days[$d][0], 'isk' => $days[$d][1]];
+        arsort($hours); $out['hour'] = array_key_first($hours);
+    }
+    // who, what and where: the monthly totals behind the rankings
+    $in = 'p BETWEEN ? AND ? AND kind = ?';
+    $sum = fn(int $kind, string $col, int $lim) => array_map(fn($r) => ['id' => (int)$r['eid'], 'n' => (int)$r['n']],
+        db_all("SELECT eid, SUM($col) n FROM stat WHERE $in GROUP BY eid HAVING SUM($col) > 0 ORDER BY SUM($col) DESC LIMIT $lim", [$year * 12, $year * 12 + 11, $kind]));
+    $out['pilots'] = (int)db_val("SELECT COUNT(DISTINCT eid) FROM stat WHERE $in AND k > 0", [$year * 12, $year * 12 + 11, STAT_CHAR]);
+    $notPod = fn(array $l) => array_slice(array_values(array_filter($l, fn($r) => !in_array($r['id'], [670, 33328], true))), 0, 3);
+    $flown = $notPod($sum(STAT_SHIP, 'k', 5)); $lost = $notPod($sum(STAT_SHIP, 'l', 5));
+    $who = ['pilot' => $sum(STAT_CHAR, 'k', 1)[0] ?? null, 'alliance' => $sum(STAT_ALLY, 'k', 1)[0] ?? null,
+        'corp' => array_values(array_filter($sum(STAT_CORP, 'k', 20), fn($r) => $r['id'] >= 98000000 || $r['id'] < 1000000))[0] ?? null];
+    $tm = types_map(array_merge(array_column($flown, 'id'), array_column($lost, 'id'), $best ? [(int)$best['ship_type_id']] : []));
+    $nm = names_map(array_column(array_filter($who), 'id'));
+    $named = fn(array $l) => array_map(fn($r) => $r + ['name' => $tm[$r['id']]['n'] ?? ''], $l);
+    $out['flown'] = $named($flown); $out['lost'] = $named($lost);
+    foreach ($who as $k => $r) $out[$k] = $r && ($nm[$r['id']] ?? '') !== '' ? $r + ['name' => $nm[$r['id']]] : null;
+    $regs = []; $space = [];
+    foreach ($sum(STAT_SYS, 'k', 10000) as $r) {
+        $y = system_info($r['id']); if (!$y) continue;
+        $out['system'] ??= $r + ['name' => $y['name']];
+        if ($y['region'] !== '') $regs[$y['region']] = ($regs[$y['region']] ?? 0) + $r['n'];
+        $z = wrapped_space($r['id'], (float)$y['sec']); $space[$z] = ($space[$z] ?? 0) + $r['n'];
+    }
+    arsort($regs); arsort($space);
+    $out['region'] = array_key_first($regs);
+    $out['space'] = array_map(fn($n) => (int)round($n / max(1, array_sum($space)) * 100), $space);
+    $y = $best ? system_info((int)$best['system_id']) : null;
+    $out['best'] = $best ? ['id' => (int)$best['id'], 't' => (int)$best['t'], 'value' => (float)$best['value'], 'n' => (int)$best['n_att'], 'sys' => $y['name'] ?? '?',
+        'ship' => ['id' => (int)$best['ship_type_id'], 'name' => $tm[(int)$best['ship_type_id']]['n'] ?? 'Unknown']] : null;
+    return $out;
+}
+function wrapped_space(int $sid, float $sec): string {
+    return $sid >= 31000000 && $sid < 32000000 ? 'W-space' : ($sec >= .45 ? 'High-sec' : ($sec > 0 ? 'Low-sec' : 'Null-sec'));
 }

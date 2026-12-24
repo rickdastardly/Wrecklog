@@ -356,6 +356,7 @@ function hist_day_done(array $s, string $day, int $n, bool $redo): array {
         db_q("DELETE FROM kv WHERE k LIKE ?", ['report:%:' . substr($day, 0, 7)]);
         db_q("DELETE FROM kv WHERE k LIKE ?", ['report:%:all']);
         db_q("DELETE FROM kv WHERE k LIKE ?", ['wrapped:%:' . substr($day, 0, 4)]);
+        db_q('DELETE FROM kv WHERE k = ?', ['evewrapm:' . substr($day, 0, 7)]);
     }
     return $s;
 }
