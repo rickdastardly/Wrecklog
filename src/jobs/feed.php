@@ -3,7 +3,7 @@
    Reads live kills (Wreckwire, from zKillboard's R2Z2; RedisQ as a fallback) for ~50 seconds, then fetches queued mails and backfills. */
 require __DIR__ . '/../bootstrap.php';
 if (PHP_SAPI !== 'cli') exit("Run from the command line.\n");
-$lock = fopen(WL_ROOT . '/data/feed.lock', 'c');
+$lock = fopen(WL_ROOT . '/data/feed.lock', 'ce');
 if (!flock($lock, LOCK_EX | LOCK_NB)) exit(0);
 /** Let go of the feed's lock, before starting other jobs (see the end of this file). */
 function feed_spawn_last($lock): void { flock($lock, LOCK_UN); fclose($lock); }
