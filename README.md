@@ -517,7 +517,7 @@ Hosted boards can also post the report to their Discord channel: tick **Monthly 
 
 ## Wrapped
 
-Every pilot has a Wrapped: their year as a set of cards to tap through, made for phones. Press **Wrapped** on a pilot's page. From 1 December it opens the year that's ending, and before that the last full one; any year works by its address (`#/wrapped/PILOT_ID/2026`).
+Every pilot has a Wrapped: their year as a set of cards to tap through, made for phones. Press **Wrapped** on a pilot's page. From 1 December it opens the year that's ending, and before that the last full one; any year works by its address (`#/wrapped/PILOT_ID/2026`). Through December the home page has a banner too, which goes by itself when the new year starts (EVE time): your own Wrapped when you're logged in, or a search for any pilot.
 
 - **The cards:** kills month by month against the year before, ISK destroyed and lost, ship of the year, biggest kill, worst loss, favourite system and busiest day, who they flew with and shot most (and who shot them), their style, and a summary to share. A card with nothing to say is left out.
 - **Public kills only,** as on the pilot's page, so anyone can open and share one. A link pasted into Discord or Slack shows the headline numbers and the ship.

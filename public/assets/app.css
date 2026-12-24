@@ -1503,3 +1503,5 @@ html:has(.wrp){overflow:hidden}
 .wsum{background:var(--bg);border:1px solid var(--ln2)}.wsh{padding:16px 18px;display:grid;gap:4px}.wsg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--ln2);border-top:1px solid var(--ln2)}
 .wsg div{background:var(--pa);padding:min(13px,1.6cqh) 14px}.wsg b{display:block;font:700 1.75rem/1.1 "Saira Semi Condensed",sans-serif;color:var(--hi);overflow-wrap:anywhere}.wsg b.g{color:var(--gold)}.wsg span{font-size:.9375rem;color:var(--dim)}
 .wc>.btn{min-height:48px;font-size:1.0625rem}
+.wban{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin:16px 0 0;padding:16px 18px;border:1px solid var(--ln2);background:linear-gradient(90deg,var(--bg) 20%,color-mix(in srgb,var(--bg) 45%,transparent)),url(bg/crimson-rift.jpg) 50% 40%/cover}
+.wban>div:first-child{flex:1 1 260px}.wban p{margin:4px 0 0;color:var(--ink)}.wbt{font:700 1.75rem/1.1 "Saira Semi Condensed",sans-serif;color:var(--hi)}.wbb{display:flex;gap:8px;flex-wrap:wrap}.wbb .btn{min-height:44px}

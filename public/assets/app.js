@@ -889,6 +889,13 @@ async function viewReport(kind, id, period) {
 /* ---------- Wrapped: a pilot's year as cards to tap through (src/wrapped.php works it out) ---------- */
 // from December the year that's ending; before that, the last full one
 const wrapYear = () => { const d = new Date(); return d.getUTCFullYear() - (d.getUTCMonth() === 11 ? 0 : 1); };
+/** The front page's way in, through December (EVE time), gone by itself when the new year starts: a pilot's own year, or a search (and a login) for everyone else. */
+function wrapBanner() {
+  const y = wrapYear(), me = ME || BME; if (new Date().getUTCMonth() !== 11) return '';
+  const own = `#/wrapped/me/${y}`;
+  return `<section class="wban" aria-label="${y} Wrapped"><div><b class="wbt">${y} Wrapped</b><p>${me ? 'Your year in kills, losses and ships.' : "Any pilot's year in kills, losses and ships. Search for one, then press Wrapped on their page."}</p></div>
+   <div class="wbb">${me ? `<a class="btn pri" href="#/wrapped/${me.id}/${y}">See yours</a>` : HOSTED ? `<a class="btn pri" href="${boardLogin(own)}">Log in to see yours</a>` : SSO ? `<a class="btn pri" href="login.php?next=${encodeURIComponent(own)}">Log in to see yours</a>` : ''}<button class="btn" type="button" id="wfind">Find a pilot</button></div></section>`;
+}
 const WRAP_ROLE = {tackler: 'You hold them down so everyone else can shoot.', bomber: 'They never saw you coming.', hunter: 'You find them, and the fight follows.',
   'capital pilot': 'You bring the big guns.', 'battleship pilot': 'Slow to arrive, hard to ignore.', 'frigate pilot': 'Small, fast and in the way.',
   'cruiser pilot': 'The backbone of any fight.', brawler: 'Whatever the hull, you show up.'};
@@ -1126,6 +1133,7 @@ async function viewFront() {
       return `<a class="trow tb" href="#/${k}/${r.id}" style="--w:${(r.n / rows[0].n * 100).toFixed(1)}%"><span class="r">${i + 1}</span>${img}<span class="nm">${esc(r.name)}${kind === 'system' ? ` <span class="sub">${esc(r.region)}</span>` : ''}</span><span class="c num">${n0(r.n)}</span></a>`;
     }).join('') : '<p class="empty">Nothing yet.</p>'}</div>`;
   main().innerHTML = `<div class="wrap">
+   ${wrapBanner()}
    ${HOSTED ? hostedHero(d) : frontHero(d)}
    ${!ME && !HOSTED ? `<div class="pn cta"><p><b style="color:var(--hi)">Your own killboard, and your corp's.</b> Log in with EVE Online, start a board, and ${esc(SITE)} pulls your history from zKillboard and keeps it current. Boards can be public or members-only, with private notes on every kill.</p>${ssoBtn()}</div>` : ''}
    ${(d.big.length || d.bigStruct.length) && secOn('biggest') ? `<section class="pn mv" aria-label="Most valuable kills"><div class="ph">${HOSTED ? 'Biggest kills' : 'Most valuable'}<span class="sub mvp">${d.days ? 'last ' + per : 'all stored'}</span><span class="sp"></span>
@@ -1140,6 +1148,7 @@ async function viewFront() {
      ${d.drops.length ? `<div class="pn"><div class="ph">Biggest drops<span class="sp"></span><span style="text-transform:none;letter-spacing:0;font-weight:500">${per}</span></div><p class="sub" style="margin:2px 12px 6px">Most ISK left in the wreck for the killers to loot, not the most expensive kills.</p>${d.drops.map((k, i) => `<a class="trow" href="#/kill/${k.id}" title="${isk(k.dropped)} dropped, out of ${isk(k.value)} destroyed and dropped in all"><span class="r">${i + 1}</span>${im(pic.icon(k.ship.id, 64), 32)}<span class="nm">${esc(k.ship.name)} <span class="sub">${esc(k.v.char?.name || k.v.corp?.name || '')}</span></span><span class="c num" style="color:var(--killt);text-align:right">${isk(k.dropped)} dropped<span class="sub" style="display:block;font-size:.85em">of ${isk(k.value)}</span></span></a>`).join('')}</div>` : ''}
      ${d.boards.length ? `<div class="pn"><div class="ph">Boards on ${esc(SITE)}</div>${d.boards.map(b => `<a class="trow" href="#/${b.kind}/${b.id}"><span></span>${im(pic[b.kind](b.id, 64), 32)}<span class="nm">${esc(b.name)}</span><span class="r">${b.kind === 'character' ? 'Pilot' : 'Corp'}</span></a>`).join('')}</div>` : ''}`}
     </div></div></div>`;
+  if ($('#wfind')) $('#wfind').onclick = () => openSearch();
   let mvEnds = () => {};
   const bigk = which => {
     const h = $('#bigk'); if (!h) return;
@@ -2854,7 +2863,7 @@ async function routeGo() {
     else if (v === 'add') viewAdd(q);
     else if (v === 'admin') await (HOSTED ? viewBoardAdmin(p[1]) : viewAdmin(p[1] || ''));
     else if (v === 'report') { if (['character', 'corporation', 'alliance'].includes(p[1])) await viewReport(p[1], +p[2], p[3] || thisMonth()); else if (HOSTED) await viewReport(null, 0, p[1] || thisMonth()); else { goTo('#/', true); return; } }
-    else if (v === 'wrapped') { if (!/^\d{1,12}$/.test(p[1] || '')) { goTo('#/', true); return; } await viewWrapped(+p[1], +p[2] || wrapYear()); }
+    else if (v === 'wrapped') { if (p[1] === 'me') { const me = ME || BME; goTo(me ? `#/wrapped/${me.id}/${+p[2] || wrapYear()}` : '#/', true); return; } if (!/^\d{1,12}$/.test(p[1] || '')) { goTo('#/', true); return; } await viewWrapped(+p[1], +p[2] || wrapYear()); }
     else if (v === 'getkb') { if (HOSTED) { location.href = HOSTED.main + '/#/getkb'; return; } await viewGetKb(); }
     else if (v === 'watch') await viewWatch();
     else if (v === 'search') await viewSearch(q);

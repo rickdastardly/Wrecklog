@@ -1112,6 +1112,7 @@ $wS = share_meta("/wrapped/90000555/$wy");
 ok($wS['title'] === "Wrapped Pilot: $wy Wrapped" && str_contains($wS['desc'], '3 kills · 700.00m ISK destroyed') && $wS['big'], 'a shared Wrapped previews with its headline numbers');
 $wJs = file_get_contents("$root/public/assets/app.js");
 ok(!array_diff(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], array_filter(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], fn($r) => preg_match('/WRAP_ROLE = \{[^}]*' . $r . "'?:/", $wJs))) && str_contains($wJs, "v === 'wrapped'"), 'the page has a line for every style');
+ok(str_contains($wJs, '${wrapBanner()}') && str_contains($wJs, "if (new Date().getUTCMonth() !== 11) return '';") && str_contains($wJs, "p[1] === 'me'"), 'the home page leads to Wrapped in December only, and a login goes on to your own');
 kill_delete($wIds); db_q("DELETE FROM kv WHERE k LIKE 'wrap%'");
 
 echo "Reports\n";
