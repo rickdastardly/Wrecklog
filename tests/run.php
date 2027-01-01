@@ -1082,40 +1082,43 @@ try { site_save($sb, $u, ['custom' => ['pa' => '#eeeeee']]); ok(false, 'board cu
 db_q("DELETE FROM kv WHERE k = 'main_look'");
 
 echo "Wrapped\n";
-// a year of its own, so the mails other checks add and remove don't matter: three kills with a wingmate and two losses
+// a year of its own, and pilots no fixture mail has (from January on, last year has those too), so the mails other checks add don't matter: three kills with a wingmate and two losses
 $wy = (int)gmdate('Y') - 1; $wAt = fn(int $m, int $d, int $h) => gmdate('Y-m-d\TH:i:s\Z', gmmktime($h, 5, 0, $m, $d, $wy));
 $wKm = fn(int $kid, string $t, array $v, array $att) => ['killmail_id' => $kid, 'killmail_time' => $t, 'solar_system_id' => 30002813, 'victim' => $v + ['ship_type_id' => 587, 'damage_taken' => 100, 'items' => []], 'attackers' => $att];
 $wA = fn(int $c, int $ship, int $dmg, bool $fb) => ['character_id' => $c, 'corporation_id' => 98665672, 'ship_type_id' => $ship, 'weapon_type_id' => 2913, 'damage_done' => $dmg, 'final_blow' => $fb, 'security_status' => 0];
-$wV = ['character_id' => 90000777, 'corporation_id' => 98999992]; $wMe = ['character_id' => 90000555, 'corporation_id' => 98665672, 'ship_type_id' => 29990];
-db_upsert('names', ['id' => 90000555, 'cat' => 'character', 'name' => 'Wrapped Pilot', 'corp_id' => 98665672, 'updated' => time() + 86400], ['id']);
-foreach ([90000556 => ['character', 'Wing Mate'], 90000777 => ['character', 'Old Foe'], 98999992 => ['corporation', 'Foe Corp']] as $wi => [$wc, $wn]) db_upsert('names', ['id' => $wi, 'cat' => $wc, 'name' => $wn, 'updated' => time() + 86400], ['id']);
+$wV = ['character_id' => 90900777, 'corporation_id' => 98999992]; $wMe = ['character_id' => 90900555, 'corporation_id' => 98665672, 'ship_type_id' => 29990];
+db_upsert('names', ['id' => 90900555, 'cat' => 'character', 'name' => 'Wrapped Pilot', 'corp_id' => 98665672, 'updated' => time() + 86400], ['id']);
+foreach ([90900556 => ['character', 'Wing Mate'], 90900777 => ['character', 'Old Foe'], 98999992 => ['corporation', 'Foe Corp']] as $wi => [$wc, $wn]) db_upsert('names', ['id' => $wi, 'cat' => $wc, 'name' => $wn, 'updated' => time() + 86400], ['id']);
 db_upsert('systems', ['id' => 30002813, 'name' => 'Tama', 'sec' => .3, 'region_id' => 10000033, 'region' => 'The Citadel'], ['id']);
 $wM = fn(float $v, array $x = []) => $x + ['value' => $v, 'fitted' => $v, 'dropped' => 0, 'destroyed' => $v, 'points' => 1, 'solo' => 0, 'npc' => 0, 'public' => 1, 'src' => 'zkb', 'keep' => 1];
 $wIds = range(700000001, 700000008);
-km_put($wKm($wIds[0], $wAt(3, 4, 20), $wV, [$wA(90000555, 29990, 75, true), $wA(90000556, 587, 25, false)]), $wM(5e8));
-km_put($wKm($wIds[1], $wAt(3, 4, 20), $wV, [$wA(90000555, 29990, 10, false), $wA(90000556, 587, 90, true)]), $wM(1e8));
-km_put($wKm($wIds[2], $wAt(7, 9, 11), $wV, [$wA(90000555, 587, 100, true)]), $wM(1e8, ['solo' => 1]));
-km_put($wKm($wIds[3], $wAt(5, 1, 9), $wMe, [$wA(90000777, 587, 100, true)]), $wM(3e8));
-km_put($wKm($wIds[4], $wAt(5, 2, 9), $wMe, [$wA(90000777, 587, 100, true)]), $wM(0));
-km_put($wKm($wIds[5], $wAt(8, 1, 9), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11, ['public' => 0]));   // a private mail
-km_put($wKm($wIds[6], $wAt(8, 1, 9), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11, ['npc' => 1]));
-km_put($wKm($wIds[7], gmdate('Y-m-d\TH:i:s\Z', gmmktime(0, 0, 0, 1, 1, $wy) - 1), $wV, [$wA(90000555, 587, 100, true)]), $wM(9e11));   // a second too early
+km_put($wKm($wIds[0], $wAt(3, 4, 20), $wV, [$wA(90900555, 29990, 75, true), $wA(90900556, 587, 25, false)]), $wM(5e8));
+km_put($wKm($wIds[1], $wAt(3, 4, 20), $wV, [$wA(90900555, 29990, 10, false), $wA(90900556, 587, 90, true)]), $wM(1e8));
+km_put($wKm($wIds[2], $wAt(7, 9, 11), $wV, [$wA(90900555, 587, 100, true)]), $wM(1e8, ['solo' => 1]));
+km_put($wKm($wIds[3], $wAt(5, 1, 9), $wMe, [$wA(90900777, 587, 100, true)]), $wM(3e8));
+km_put($wKm($wIds[4], $wAt(5, 2, 9), $wMe, [$wA(90900777, 587, 100, true)]), $wM(0));
+km_put($wKm($wIds[5], $wAt(8, 1, 9), $wV, [$wA(90900555, 587, 100, true)]), $wM(9e11, ['public' => 0]));   // a private mail
+km_put($wKm($wIds[6], $wAt(8, 1, 9), $wV, [$wA(90900555, 587, 100, true)]), $wM(9e11, ['npc' => 1]));
+km_put($wKm($wIds[7], gmdate('Y-m-d\TH:i:s\Z', gmmktime(0, 0, 0, 1, 1, $wy) - 1), $wV, [$wA(90900555, 587, 100, true)]), $wM(9e11));   // a second too early
 stat_flush();
 db_q('DELETE FROM kv WHERE k = ?', ["wraprank:$wy"]);
-ok(wrapped_build(90000555, $wy)['rank'] === null && kv_get("wraprank:$wy") === null, 'a page never adds up the ranking itself: no place until the sync job has');
+ok(wrapped_build(90900555, $wy)['rank'] === null && kv_get("wraprank:$wy") === null, 'a page never adds up the ranking itself: no place until the sync job has');
 wrapped_ranks_run();
-$w = wrapped_build(90000555, $wy);
+$wTop = (int)db_val('SELECT eid FROM stat WHERE p BETWEEN ? AND ? AND kind = ? GROUP BY eid ORDER BY SUM(ki) DESC LIMIT 1', [$wy * 12, $wy * 12 + 11, STAT_CHAR]);
+$wRk = kv_get("wraprank:$wy")['d']; ok($wRk && count($wRk) <= 100 && $wRk[0] === $wTop, "the year's ranking starts with the pilot who destroyed the most");
+kv_set("wraprank:$wy", ['at' => time(), 'd' => [$wTop, 90900555]]);   // (the fixtures' own pilots can fill the top 100)
+$w = wrapped_build(90900555, $wy);
 ok($w['kills'] === 3 && $w['losses'] === 2 && $w['isk'] == 7e8 && $w['lisk'] == 3e8 && $w['eff'] == 70.0 && $w['solo'] === 1 && $w['fb'] === 2 && $w['prev'] === 1, 'a year adds up: public kills only, no NPC kills, and the year before counted apart');
 ok($w['months'][2] === 2 && $w['months'][6] === 1 && array_sum($w['months']) === 3 && $w['hour'] === 20 && $w['day']['n'] === 2 && $w['active'] === 2 && $w['streak'] === 1, 'month by month, the busiest hour and day, days with a kill and days in a row');
 ok(!array_diff(['Solo', 'Small-gang', 'Fleet', 'Big-fleet'], array_filter(['Solo', 'Small-gang', 'Fleet', 'Big-fleet'], fn($r) => preg_match('/WRAP_SIZE = \{[^}]*\b' . $r . "'?:/", file_get_contents("$root/public/assets/app.js")))), 'and a line for every size of gang');
 ok($w['ships'][0]['id'] === 29990 && $w['ships'][0]['n'] === 2 && $w['best']['id'] === $wIds[0] && $w['best']['dmg'] == 75.0 && $w['best']['fb'] && $w['worst']['id'] === $wIds[3], 'ship of the year, the biggest kill with their share of the damage, and the worst loss');
 ok($w['mate']['name'] === 'Wing Mate' && $w['mate']['n'] === 2 && $w['foe']['cat'] === 'corporation' && $w['foe']['n'] === 3 && $w['nemesis']['name'] === 'Old Foe' && $w['nemesis']['n'] === 2, 'wingmate, rival and nemesis');
-ok($w['system']['name'] === 'Tama' && $w['system']['n'] === 3 && $w['region'] === 'The Citadel' && $w['space'] === 'Low-sec' && $w['rank'] >= 1 && $w['style']['size'] === 'Small-gang' && $w['done'], 'where they hunted, their place and their style');
+ok($w['system']['name'] === 'Tama' && $w['system']['n'] === 3 && $w['region'] === 'The Citadel' && $w['space'] === 'Low-sec' && $w['rank'] === 2 && $w['style']['size'] === 'Small-gang' && $w['done'], 'where they hunted, their place and their style');
 ok(wrapped_spread(range(0, 9), 5) === [0, 2, 4, 6, 8] && wrapped_spread([1, 2], 5) === [1, 2] && count(array_unique(wrapped_spread(range(1, 1203)))) === WRAP_READ, 'a busy pilot has a fixed number of mails opened, spread over the year');
-$wBad = 0; foreach ([2006, (int)gmdate('Y') + 1] as $y) { try { wrapped_build(90000555, $y); } catch (RuntimeException $e) { $wBad++; } }
-$wE = wrapped_build(90000555, 2010);
+$wBad = 0; foreach ([2006, (int)gmdate('Y') + 1] as $y) { try { wrapped_build(90900555, $y); } catch (RuntimeException $e) { $wBad++; } }
+$wE = wrapped_build(90900555, 2010);
 ok($wBad === 2 && $wE['kills'] === 0 && $wE['style'] === null && $wE['best'] === null, 'years to come are refused, and an empty year is an empty Wrapped');
-$wS = share_meta("/wrapped/90000555/$wy");
+$wS = share_meta("/wrapped/90900555/$wy");
 ok($wS['title'] === "Wrapped Pilot: $wy Wrapped" && str_contains($wS['desc'], '3 kills · 700.00m ISK destroyed') && $wS['big'], 'a shared Wrapped previews with its headline numbers');
 $wJs = file_get_contents("$root/public/assets/app.js");
 ok(!array_diff(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], array_filter(['tackler', 'bomber', 'hunter', 'capital pilot', 'battleship pilot', 'frigate pilot', 'cruiser pilot', 'brawler'], fn($r) => preg_match('/WRAP_ROLE = \{[^}]*' . $r . "'?:/", $wJs))) && str_contains($wJs, "v === 'wrapped'"), 'the page has a line for every style');
@@ -1128,14 +1131,25 @@ $wAll = fn(string $x = '') => (int)db_val("SELECT COUNT(*) FROM killmails WHERE 
 kv_set('hist_totals', ['at' => time(), 'd' => ["{$wy}0304" => (int)db_val('SELECT COUNT(*) FROM killmails WHERE t >= ? AND t < ?', [gmmktime(0, 0, 0, 3, 4, $wy), gmmktime(0, 0, 0, 3, 5, $wy)]) * 2, "{$wn}0101" => 999]]);
 $wD = eve_wrapped_run(microtime(true) + 60, $wT($wy, 12, 25));
 ok(!$wD && kv_get("evewrapm:$wy-11") && !kv_get("evewrapm:$wy-12") && !kv_get("evewrap:$wy") && eve_wrapped_banner($wT($wn, 1, 1)) === null, 'in December the finished months are read, and nothing shows before the year is whole');
-ok(eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1)) && !eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1, 1)), 'the year is finished once December is over, and not worked out again an hour later');
+ok(eve_wrapped_todo($wT($wn, 1, 1)) === [$wy, [12], true] && eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1)) && eve_wrapped_todo($wT($wn, 1, 1, 1)) === [$wy, [], false] && !eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1, 1)), 'the year is finished once December is over, and not worked out again an hour later');
 $wv = eve_wrapped($wy);
+ok($wv['solo'] === $wAll(' AND public = 1 AND npc = 0 AND solo = 1') && $wv['solo'] >= 1, "solo kills, from the pilots' totals, are the mails' own ({$wv['solo']})");
+db_q('DELETE FROM kv WHERE k = ?', ["evewrapm:$wy-03"]);   // as the history import does when it adds to a month
+$wTd = eve_wrapped_todo($wT($wn, 1, 1, 2));
+ok($wTd === [$wy, [3], true] && eve_wrapped_run(microtime(true) + 60, $wT($wn, 1, 1, 2)) && eve_wrapped($wy)['kills'] === $wv['kills'] && eve_wrapped_todo($wT($wn, 1, 1, 13))[1] === [12], 'a month the import added to is read again, and December twice a day');
+// its own job, started by the feed: with everything in sync's queue before it, a big database never got to it
+db_q("DELETE FROM kv WHERE k LIKE 'wraprank:%'"); $wDue = wrapped_due();
+shell_exec(PHP_BINARY . ' ' . escapeshellarg("$root/src/jobs/wrapped.php") . ' 2>&1');
+ok($wDue && !wrapped_due() && kv_get("wraprank:$wy") && kv_get("wraprank:$wn") && str_contains(file_get_contents("$root/src/jobs/feed.php"), "\nwrapped_start();") && in_array('wrapped', JOB_WATCHDOG, true), 'the year is worked out by a job of its own, which the feed starts when something is due');
 ok($wv['kills'] === $wAll(' AND public = 1 AND npc = 0') && array_sum($wv['months']) === $wv['kills'] && $wv['months'][2] >= 2 && $wv['cover'] == 50.0, "its kills are the year's public ones, and it knows how much of the year is stored ({$wv['kills']} kills, {$wv['cover']}%)");
 $wTop = db_one('SELECT id, value FROM killmails WHERE public = 1 AND npc = 0 AND t >= ? AND t < ? ORDER BY value DESC LIMIT 1', [gmmktime(0, 0, 0, 1, 1, $wy), gmmktime(0, 0, 0, 1, 1, $wn)]);
 ok($wv['best']['value'] == (float)$wTop['value'] && $wv['pilots'] >= 2 && $wv['pilot']['n'] >= 3 && $wv['system']['n'] >= 3 && $wv['flown'] && !array_intersect(array_column($wv['lost'], 'id'), [670, 33328]), 'the biggest kill, and the pilots, ships and places of the year');
 ok([eve_wrapped_banner($wT($wn, 1, 1)), eve_wrapped_banner($wT($wn, 1, 7, 23)), eve_wrapped_banner($wT($wn, 1, 8)), eve_wrapped_banner($wT($wy, 12, 31))] === [$wy, $wy, null, null], 'the front page shows it for one week, 1 to 7 January');
+$wEb = kv_get("evewrap:$wy"); db_q('DELETE FROM kv WHERE k = ?', ["evewrap:$wy"]);
 $wS = share_meta('/wrapped');
 ok(str_ends_with($wS['title'], ' Wrapped') && share_meta("/wrapped/me/$wy")['title'] === "$wy Wrapped" && str_contains($wS['desc'], 'Log in to see yours') && str_contains($wJs, "if (!p[1] || p[1] === 'me')") && preg_match('~^#/[\w/\-]*$~', '#/wrapped'), "one address opens each pilot's own Wrapped, after a login when they need one");
+kv_set("evewrap:$wy", $wEb);
+ok(share_meta('/wrapped')['title'] === (eve_wrapped_banner() ? "All of EVE: $wy Wrapped" : $wS['title']) && str_contains($wJs, 'if (!p[1] && wrapEveWeek())'), "1 to 7 January the plain address is all of EVE's year");
 $wS = share_meta("/wrapped/eve/$wy"); $wBad = false; try { eve_wrapped(2010); } catch (RuntimeException $e) { $wBad = true; }
 ok($wBad && $wS['title'] === "All of EVE: $wy Wrapped" && str_contains($wS['desc'], number_format($wv['kills']) . ' kills'), 'its link previews, and a year never worked out says so');
 db_q("DELETE FROM kv WHERE k LIKE 'evewrap%'"); $wHt ? kv_set('hist_totals', $wHt) : db_q("DELETE FROM kv WHERE k = 'hist_totals'");

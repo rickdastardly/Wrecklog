@@ -519,7 +519,7 @@ Hosted boards can also post the report to their Discord channel: tick **Monthly 
 
 Every pilot has a Wrapped: their year as a set of cards to tap through, made for phones. Press **Wrapped** on a pilot's page. From 1 December it opens the year that's ending, and before that the last full one; any year works by its address (`#/wrapped/PILOT_ID/2026`). Through December the home page has a banner too, which goes by itself when the new year starts (EVE time): your own Wrapped when you're logged in, or a search for any pilot.
 
-**One link for everyone:** `/wrapped` (or `/#/wrapped` without clean addresses) opens your own Wrapped when you're logged in. If you aren't, it asks you to log in and then opens it.
+**One link for everyone:** `/wrapped` (or `/#/wrapped` without clean addresses) opens your own Wrapped when you're logged in. If you aren't, it asks you to log in and then opens it. From 1 to 7 January it opens all of EVE's year instead, once that's ready; `/wrapped/me` is always your own.
 
 - **The cards:** how many ships they saw die, month by month and against the year before; the ISK bill; a question (which ship did you fly the most?) and its answer; somebody's worst day; a memorial for their own worst loss; the system they basically live in; the hour not to meet them; the people in their year; who they were (a name for what they fly most, such as The Fishhook for tacklers); and a summary to share. A card with nothing to say is left out. The words are in `viewWrapped` and `WRAP_ROLE` in `app.js`, translated in `assets/i18n`.
 - **Public kills only,** as on the pilot's page, so anyone can open and share one. A link pasted into Discord or Slack shows the headline numbers and the ship.
@@ -527,7 +527,7 @@ Every pilot has a Wrapped: their year as a set of cards to tap through, made for
 
 A finished year is worked out once and kept; the running one refreshes every six hours.
 
-**All of EVE.** When the year is over, the home page swaps to the whole of New Eden's Wrapped for one week, 1 to 7 January (EVE time), and then takes it down by itself. Its address (`#/wrapped/eve/2026`) keeps working after that. The sync job gets it ready from 20 December, a month of killmails at a time, and finishes it once December is over; the banner waits until it's ready. It covers the public kills this site has stored. If EVE Ref counts more for the year than are stored here, the first and last cards say what share the site holds.
+**All of EVE.** When the year is over, the home page swaps to the whole of New Eden's Wrapped for one week, 1 to 7 January (EVE time), and then takes it down by itself. Its address (`#/wrapped/eve/2026`) keeps working after that. A background job of its own (`src/jobs/wrapped.php`, started by the feed job) gets it ready from 20 December, a month of killmails at a time, and finishes it once December is over; the banner waits until it's ready. It covers the public kills this site has stored. If EVE Ref counts more for the year than are stored here, the first and last cards say what share the site holds.
 
 ## Backups
 

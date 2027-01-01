@@ -21,7 +21,7 @@ function wrapped_build(int $id, int $year): array {
     $s = gmmktime(0, 0, 0, 1, 1, $year); $e = gmmktime(0, 0, 0, 1, 1, $year + 1);
     $ttl = $e > time() ? 6 * 3600 : ($e > time() - 30 * 86400 ? 86400 : 30 * 86400);
     $d = kv_cached("wrapped:2:$id:$year", $ttl, fn() => wrapped_make($id, $year, $s, $e));
-    $d['rank'] = $d['kills'] ? wrapped_rank($id, $year) : null;   // read each time: the sync job keeps the ranking apart
+    $d['rank'] = $d['kills'] ? wrapped_rank($id, $year) : null;   // read each time: the wrapped job keeps the ranking apart
     return $d;
 }
 
@@ -128,7 +128,7 @@ function wrapped_make(int $id, int $year, int $s, int $e): array {
 
 /**
  * Place among all pilots by ISK destroyed that year, or null outside the top 100. This year's and last year's lists add up
- * every pilot's months, so the sync job makes them (wrapped_ranks_run) and a page only reads what's there.
+ * every pilot's months, so the wrapped job makes them (wrapped_ranks_run) and a page only reads what's there.
  */
 function wrapped_rank(int $id, int $year): ?int {
     $top = $year >= (int)gmdate('Y') - 1 ? (kv_get("wraprank:$year")['d'] ?? []) : kv_cached("wraprank:$year", 30 * 86400, fn() => wrapped_top($year));
@@ -136,13 +136,14 @@ function wrapped_rank(int $id, int $year): ?int {
     return $i === false ? null : $i + 1;
 }
 function wrapped_top(int $year): array {
-    return array_map('intval', array_column(db_all('SELECT eid, SUM(ki) x FROM stat WHERE p BETWEEN ? AND ? AND kind = ? GROUP BY eid HAVING SUM(ki) > 0 ORDER BY SUM(ki) DESC LIMIT 100',
-        [$year * 12, $year * 12 + 11, STAT_CHAR]), 'eid'));
+    return array_map('intval', array_column(db_all('SELECT eid, SUM(ki) x FROM stat WHERE ' . wrapped_months($year) . ' AND kind = ? GROUP BY eid HAVING SUM(ki) > 0 ORDER BY SUM(ki) DESC LIMIT 100', [STAT_CHAR]), 'eid'));
 }
-/** From the sync job: this year's list every six hours; last year's too in January, while late mails come in, then once a month. */
+/** A year's months in stat, one by one: its key is (p, kind, eid), and "p BETWEEN" read every kind's rows (items too) to find one. */
+function wrapped_months(int $year): string { return 'p IN (' . implode(', ', range($year * 12, $year * 12 + 11)) . ')'; }
+/** The lists to keep and for how long: this year's six hours; last year's too in January, while late mails come in, then a month. */
+function wrapped_rank_years(): array { $y = (int)gmdate('Y'); return [$y => 6 * 3600, $y - 1 => gmdate('n') === '1' ? 6 * 3600 : 30 * 86400]; }
 function wrapped_ranks_run(): void {
-    $y = (int)gmdate('Y');
-    foreach ([$y => 6 * 3600, $y - 1 => gmdate('n') === '1' ? 6 * 3600 : 30 * 86400] as $year => $ttl)
+    foreach (wrapped_rank_years() as $year => $ttl)
         if ((kv_get("wraprank:$year")['at'] ?? 0) < time() - $ttl) kv_set("wraprank:$year", ['at' => time(), 'd' => wrapped_top($year)]);
 }
 
@@ -165,7 +166,7 @@ function wrapped_style(array $ships, array $tm, array $o): array {
 }
 
 /* ---------- all of EVE: the year in New Eden, on the front page for the first week of January ----------
-   Millions of mails, so nothing here is worked out while a page waits: the sync job reads the year a month at a time
+   Millions of mails, so nothing here is worked out while a page waits: the wrapped job reads the year a month at a time
    (from 20 December, so only December is left when the new year starts) and keeps the finished answer in kv. */
 const EVE_WRAP_DAYS = 7;   // days of January the front page shows it
 
@@ -186,39 +187,77 @@ function eve_wrapped(int $year): array {
     return $d;
 }
 
-/** From the sync job: months not read yet, one at a time until $until, then the year. True when the year was worked out. */
+/**
+ * What's left to do for all of EVE's year: [year, months to read, work the year out?], or null outside 20 December to
+ * 7 January. December is read again every 12 hours, as its last days go on filling in for a while; an older month
+ * only when the import has added to it (it forgets the month, hist_day_done).
+ */
+function eve_wrapped_todo(?int $now = null): ?array {
+    $now ??= time();
+    if (!$year = eve_wrapped_year($now)) return null;
+    $read = []; $newest = 0;
+    for ($m = 1; $m <= 12; $m++) {
+        if (gmmktime(0, 0, 0, $m + 1, 1, $year) > $now) return [$year, $read, false];   // this month isn't over
+        $at = (int)(kv_get(sprintf('evewrapm:%04d-%02d', $year, $m))['at'] ?? 0);
+        if (!$at || ($m === 12 && $at <= $now - 43200)) $read[] = $m;
+        $newest = max($newest, $at);
+    }
+    $y = kv_get("evewrap:$year");
+    return [$year, $read, $read || !$y || (int)$y['at'] < $newest];
+}
+/** From the wrapped job: the months to read, one at a time until $until, then the year. True when the year was worked out. */
 function eve_wrapped_run(float $until, ?int $now = null): bool {
     $now ??= time();
-    if (!$year = eve_wrapped_year($now)) return false;
-    $new = false;
-    for ($m = 1; $m <= 12; $m++) {
-        $a = gmmktime(0, 0, 0, $m, 1, $year); $b = gmmktime(0, 0, 0, $m + 1, 1, $year);
-        if ($b > $now) return false;   // this month isn't over
-        $key = sprintf('evewrapm:%04d-%02d', $year, $m);
-        $have = kv_get($key);
-        // the last days of the year go on filling in for a while; an older month is read again only when the import adds to it
-        if ($have && ($m < 12 || $have['at'] > $now - 43200)) continue;
-        if (microtime(true) >= $until) return false;
+    if (!$todo = eve_wrapped_todo($now)) return false;
+    [$year, $read, $make] = $todo;
+    foreach ($read as $m) {
+        if (microtime(true) >= $until || upd_busy()) return false;   // the months read so far are kept: the next run goes on from here
         db_ckpt_wait();
-        kv_set($key, ['at' => $now] + eve_wrapped_month($a, $b));
-        $new = true;
+        kv_set(sprintf('evewrapm:%04d-%02d', $year, $m), ['at' => $now] + eve_wrapped_month(gmmktime(0, 0, 0, $m, 1, $year), gmmktime(0, 0, 0, $m + 1, 1, $year)));
     }
-    if (!$new && kv_get("evewrap:$year")) return false;
-    kv_set("evewrap:$year", eve_wrapped_make($year));
+    if (!$make) return false;
+    kv_set("evewrap:$year", ['at' => $now] + eve_wrapped_make($year));
     return true;
+}
+
+/* ---------- the job ----------
+   In its own process (src/jobs/wrapped.php), started by the feed job. It used to be the last thing but one in the sync
+   job, so on a big database, where a sync could run into its time limit first, neither the rankings nor all of EVE's
+   year were ever worked out, and the front page had nothing to show on 1 January. */
+function wrapped_due(?int $now = null): bool {
+    if (dt_import() || !stat_ready()['ready']) return false;
+    foreach (wrapped_rank_years() as $year => $ttl) if ((kv_get("wraprank:$year")['at'] ?? 0) < time() - $ttl) return true;
+    $t = eve_wrapped_todo($now);
+    return $t && ($t[1] || $t[2]);
+}
+/** From the feed job, every minute: start it when there's something to do, at most every 10 minutes if it keeps failing. */
+function wrapped_start(): void {
+    if (!function_exists('proc_open') || upd_busy() || (int)kv_get('wrapped_try', 0) > time() - 600 || !wrapped_due() || job_locked('wrapped')) return;
+    kv_set('wrapped_try', time());
+    job_spawn([PHP_BINARY, WL_ROOT . '/src/jobs/wrapped.php'], WL_ROOT . '/data/logs/front-errors.log');   // left to run; it ends by itself
+}
+/** All of it, all of EVE's year first: that's what the front page waits for. */
+function wrapped_run(float $until): void {
+    if (!wrapped_due()) return;
+    $t = microtime(true);
+    if (eve_wrapped_run($until)) wl_log(sprintf("wrapped: all of EVE's year worked out in %.0f s", microtime(true) - $t));
+    wrapped_ranks_run();
 }
 
 /** One month of killmails: by the hour, and the most valuable. 'all' counts every mail stored, to compare with EVE Ref's count. */
 function eve_wrapped_month(int $a, int $b): array {
-    $days = []; $hours = array_fill(0, 24, 0); $solo = 0;
+    $days = []; $hours = array_fill(0, 24, 0);
+    // all of it from the slim km_tv index: a month is some 400,000 mails, and reading those off the disk takes minutes
     foreach (db_all('SELECT (k.t - (k.t % 3600)) h, COUNT(*) c, SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN 1 ELSE 0 END) n,
-        SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN k.value ELSE 0 END) isk, SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN k.solo ELSE 0 END) solo
-        FROM killmails k WHERE k.t >= ? AND k.t < ? GROUP BY (k.t - (k.t % 3600))', [$a, $b]) as $r) {
+        SUM(CASE WHEN k.public = 1 AND k.npc = 0 THEN k.value ELSE 0 END) isk
+        FROM killmails k' . km_tvix() . ' WHERE k.t >= ? AND k.t < ? GROUP BY (k.t - (k.t % 3600))', [$a, $b]) as $r) {
         $d = gmdate('Ymd', (int)$r['h']);
         $days[$d] ??= [0, 0.0, 0];
         $days[$d][0] += (int)$r['n']; $days[$d][1] += (float)$r['isk']; $days[$d][2] += (int)$r['c'];
-        $hours[intdiv((int)$r['h'] % 86400, 3600)] += (int)$r['n']; $solo += (int)$r['solo'];
+        $hours[intdiv((int)$r['h'] % 86400, 3600)] += (int)$r['n'];
     }
+    // km_tv has no solo column; a solo kill has one pilot on it, so the pilots' monthly totals add up to the same
+    $solo = (int)db_val('SELECT SUM(ks) FROM stat WHERE p = ? AND kind = ?', [stat_month($a), STAT_CHAR]);
     $best = km_best('public = 1 AND npc = 0 AND t >= ? AND t < ?', [$a, $b], 'value DESC', 1, true)[0] ?? null;
     return ['days' => $days, 'hours' => $hours, 'solo' => $solo, 'best' => $best ? array_intersect_key($best, array_flip(['id', 't', 'value', 'n_att', 'system_id', 'ship_type_id'])) : null];
 }
@@ -231,7 +270,7 @@ function eve_wrapped_make(int $year): array {
         foreach ($x['hours'] as $h => $n) $hours[$h] += $n;
         if ($x['best'] && (!$best || (float)$x['best']['value'] > (float)$best['value'])) $best = $x['best'];
     }
-    $out = ['eve' => true, 'year' => $year, 'at' => time(), 'kills' => array_sum($months), 'isk' => array_sum(array_column($days, 1)), 'solo' => $solo, 'months' => $months];
+    $out = ['eve' => true, 'year' => $year, 'kills' => array_sum($months), 'isk' => array_sum(array_column($days, 1)), 'solo' => $solo, 'months' => $months];
     // how much of the year is here: day by day against EVE Ref's own count of public killmails
     $want = 0; $got = 0;
     foreach (hist_totals() as $d => $n) if (str_starts_with((string)$d, (string)$year)) { $want += (int)$n; $got += min((int)$n, $days[$d][2] ?? 0); }
@@ -242,10 +281,10 @@ function eve_wrapped_make(int $year): array {
         arsort($hours); $out['hour'] = array_key_first($hours);
     }
     // who, what and where: the monthly totals behind the rankings
-    $in = 'p BETWEEN ? AND ? AND kind = ?';
+    $in = wrapped_months($year) . ' AND kind = ?';
     $sum = fn(int $kind, string $col, int $lim) => array_map(fn($r) => ['id' => (int)$r['eid'], 'n' => (int)$r['n']],
-        db_all("SELECT eid, SUM($col) n FROM stat WHERE $in GROUP BY eid HAVING SUM($col) > 0 ORDER BY SUM($col) DESC LIMIT $lim", [$year * 12, $year * 12 + 11, $kind]));
-    $out['pilots'] = (int)db_val("SELECT COUNT(DISTINCT eid) FROM stat WHERE $in AND k > 0", [$year * 12, $year * 12 + 11, STAT_CHAR]);
+        db_all("SELECT eid, SUM($col) n FROM stat WHERE $in GROUP BY eid HAVING SUM($col) > 0 ORDER BY SUM($col) DESC LIMIT $lim", [$kind]));
+    $out['pilots'] = (int)db_val("SELECT COUNT(DISTINCT eid) FROM stat WHERE $in AND k > 0", [STAT_CHAR]);
     $notPod = fn(array $l) => array_slice(array_values(array_filter($l, fn($r) => !in_array($r['id'], [670, 33328], true))), 0, 3);
     $flown = $notPod($sum(STAT_SHIP, 'k', 5)); $lost = $notPod($sum(STAT_SHIP, 'l', 5));
     $who = ['pilot' => $sum(STAT_CHAR, 'k', 1)[0] ?? null, 'alliance' => $sum(STAT_ALLY, 'k', 1)[0] ?? null,
