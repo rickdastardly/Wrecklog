@@ -52,8 +52,8 @@ function share_meta(string $path): array {
                     . ($s['isk']['eff'] !== null ? " · {$s['isk']['eff']}% efficiency" : '') . ($s['ships']['rd'] ? " · ranked #{$s['ships']['rd']} by kills" : '') . ". On $site.";
                 $image = $what === 'character' ? "$img/characters/$id/portrait?size=256" : "$img/{$what}s/$id/logo?size=256";
             }
-        } elseif ($what === 'wrapped' && ($parts[1] ?? '') === 'eve') {
-            $w = eve_wrapped((int)($parts[2] ?? 0));
+        } elseif ($what === 'wrapped' && (($parts[1] ?? '') === 'eve' || !isset($parts[1]) && !site_current() && eve_wrapped_banner())) {
+            $w = eve_wrapped((int)($parts[2] ?? eve_wrapped_banner()));   // the plain address is all of EVE's too, 1 to 7 January
             $title = "All of EVE: {$w['year']} Wrapped";
             $desc = number_format($w['kills']) . ' kills · ' . isk_text($w['isk']) . ' ISK destroyed' . (isset($w['system']) ? ' · deadliest system: ' . $w['system']['name'] : '') . ". On $site.";
             if ($w['best']) { $image = "$img/types/{$w['best']['ship']['id']}/render?size=512"; $big = true; }

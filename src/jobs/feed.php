@@ -66,4 +66,5 @@ feed_spawn_last($lock);
 // a job that's late (its scheduled task or cron line stopped starting it) or asked for in Site admin is started here
 keep_alive('feed');
 front_refresh_start();   // the front page is read from a file this keeps fresh (built in its own process)
+wrapped_start();   // the year's top pilots and all of EVE's year, when they're due (wrapped.php)
 warm_start();   // cached answers pages found old (bg_refresh), worked out again in their own process
